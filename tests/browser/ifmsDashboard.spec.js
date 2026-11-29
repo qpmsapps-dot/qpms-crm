@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { seed, revealAll } from './fixtures/retailExecutiveFixture.js';
+import { seed } from './fixtures/retailExecutiveFixture.js';
 
-const title = 'Reliance Retail — Executive Operations Report';
+const title = 'Reliance Retail Operations Dashboard';
 test('executive report is complete, bounded, filtered and keeps the shell intact', async ({ page }, info) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const requests = await seed(page);
@@ -9,30 +9,29 @@ test('executive report is complete, bounded, filtered and keeps the shell intact
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
   const sidebar = await page.locator('aside:has(nav)').innerHTML();
-  await expect(page.locator('.er-kpis a')).toHaveCount(6);
+  await expect(page.locator('.rc-kpis a')).toHaveCount(6);
   await expect(page.locator('.er-kpi-training')).not.toContainText('%');
   const calls = requests.filter(r => r.path.endsWith('/dashboard')).length;
   await page.getByLabel('Global reporting state').selectOption('TN');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '3');
   expect(requests.filter(r => r.path.endsWith('/dashboard')).length).toBe(calls);
-  await expect(page.getByLabel('Reporting zone')).toBeDisabled();
+  await expect(page.getByLabel('Reporting zone')).toHaveCount(0);
   await page.getByLabel('Reporting store').selectOption('s0-0');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', 'N/A');
   await page.getByLabel('Reporting store').selectOption('');
-  await revealAll(page);
-  await expect(page.locator('.er-card')).toHaveCount(15);
-  expect(await page.locator('.retail-executive').evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(3000);
-  expect(requests.filter(r => r.path === '/api/training/sessions').every(r => r.params.limit === '6')).toBe(true);
+  await expect(page.locator('.rc-kpi')).toHaveCount(5);
+  await expect(page.locator('.retail-compact > section')).toHaveCount(3);
+  await expect(page.getByRole('tab')).toHaveCount(5);
+  expect(calls).toBe(1);
+  expect(requests.filter(r => r.path === '/api/training/sessions')).toHaveLength(0);
   expect(await page.locator('aside:has(nav)').innerHTML()).toBe(sidebar);
-  const revealed = await page.locator('.er-visible').count();
   await page.screenshot({ path: info.outputPath('executive-desktop-full.png'), fullPage: true });
   await page.evaluate(() => scrollTo(0, 0));
-  expect(await page.locator('.er-visible').count()).toBe(revealed);
   await page.screenshot({ path: info.outputPath('executive-desktop-top.png') });
   const hrefs = await page.locator('.er-kpis a').evaluateAll(nodes => nodes.map(n => n.getAttribute('href')));
-  expect(hrefs).toEqual(['/reliance-retail/attendance', '/reliance-retail/thermography', '/reliance-retail/cmpm', '/reliance-retail/cmpm', '/reliance-retail/deep-cleaning', '/reliance-retail/training']);
-  for (const [i, id] of ['attendance','thermography','cm','pm','cleaning','training'].entries()) {
-    await page.locator('.er-kpi-' + id + ' a').click();
+  expect(hrefs).toEqual(['/reliance-retail/attendance', '/reliance-retail/deep-cleaning', '/reliance-retail/training', '/reliance-retail/cmpm', '/reliance-retail/cmpm', '/reliance-retail/thermography']);
+  for (const [i, id] of ['attendance','cleaning','training','cm','pm','thermography'].entries()) {
+    await (id === 'cm' ? page.getByRole('link', { name: 'View CM', exact: true }) : page.locator('.er-kpi-' + id + ' a')).click();
     await expect(page).toHaveURL(new RegExp(hrefs[i] + '$'));
     await page.goBack();
     await expect(page.getByLabel('Global reporting state')).toHaveValue('TN');
@@ -44,16 +43,15 @@ test('responsive layout and reduced motion work without viewport overflow', asyn
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
   for (const [width, height] of [[1440, 1000], [1127, 701], [768, 1024], [390, 844]]) {
     await page.setViewportSize({ width, height });
-    await revealAll(page);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
     await expect(page.locator('.retail-executive')).toHaveAttribute('data-motion', 'reduced');
-    expect(await page.locator('.er-reveal').first().evaluate(e => getComputedStyle(e).opacity)).toBe('1');
+    await expect(page.locator('.rc-kpi').first()).toBeVisible();
     await page.screenshot({ path: info.outputPath(`executive-${width}.png`), fullPage: true });
   }
 });
 test('partial coverage, empty reports and failure never manufacture percentages', async ({ page }) => {
   await seed(page, { partial: true }); await page.goto('/reliance-retail');
-  await expect(page.locator('.er-kpi-attendance strong')).toHaveAttribute('aria-label', 'N/A');
+  await expect(page.locator('.er-kpi-attendance strong').first()).toHaveAttribute('aria-label', 'N/A');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
   await expect(page.locator('.retail-executive')).not.toContainText(/NaN|Infinity|96\.2%/);
 });
@@ -66,7 +64,7 @@ test('source failure remains explicit and disables export', async ({ page }) => 
 test('empty sources show confirmed zero counts but no invented rates', async ({ page }) => {
   await seed(page, { empty: true }); await page.goto('/reliance-retail');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '0');
-  await expect(page.locator('.er-kpi-attendance strong')).toHaveAttribute('aria-label', 'N/A');
+  await expect(page.locator('.er-kpi-attendance strong').first()).toHaveAttribute('aria-label', 'N/A');
   await expect(page.locator('.er-kpi-cleaning strong')).toHaveAttribute('aria-label', '0');
 });
 test('daily Attendance selector preserves source gaps without new requests', async ({ page }) => {
@@ -93,16 +91,16 @@ test('rapid period changes cannot restore a stale report', async ({ page }) => {
   await expect(page.locator('.er-scope-note')).toContainText('2026-09-01 to 2026-09-30');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '12');
 });
-test('bounded private evidence is authorized on action and denial reveals no image', async ({ page }) => {
-  const requests = await seed(page, { denyPhoto: true }); await page.goto('/reliance-retail');
+test('removed activity panel does not request private training evidence', async ({ page }) => {
+  const requests = await seed(page, { denyPhoto: true });
+  await page.goto('/reliance-retail');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
-  await revealAll(page);
-  await page.getByRole('button', { name: 'View evidence for session' }).click();
-  await expect(page.getByRole('alert')).toContainText('Synthetic evidence denied');
-  await expect(page.locator('.er-evidence-grid img')).toHaveCount(0);
-  expect(requests.filter(r => r.path.includes('/view-url'))).toHaveLength(1);
+  await page.getByRole('tab', { name: 'Training', exact: true }).click();
+  await expect(page.getByRole('tabpanel')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View evidence for session' })).toHaveCount(0);
+  expect(requests.filter(r => r.path === '/api/training/sessions' || r.path.includes('/view-url'))).toHaveLength(0);
 });
-test('private photo preview closes with Escape and export retains source separation', async ({ page }) => {
+test('export retains source separation', async ({ page }) => {
   await seed(page); await page.goto('/reliance-retail');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
   const promise = page.waitForEvent('download');
@@ -111,9 +109,6 @@ test('private photo preview closes with Escape and export retains source separat
   const { default: ExcelJS } = await import('exceljs'); const book = new ExcelJS.Workbook(); await book.xlsx.readFile(await download.path());
   expect(book.getWorksheet('State summary').getRow(1).getCell(5).value).toBe('Source');
   expect(book.getWorksheet('Historical Excel separate')).toBeTruthy();
-  await revealAll(page); await page.getByRole('button', { name: 'View evidence for session' }).click();
-  await page.getByRole('button', { name: 'Synthetic training photo', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible(); await page.keyboard.press('Escape'); await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 test('signed-out and other-business users cannot access the dashboard', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ json: {} })); await page.goto('/reliance-retail');
