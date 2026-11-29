@@ -12,6 +12,18 @@ test('executive report is complete, bounded, filtered and keeps the shell intact
   await expect(page.locator('.rc-kpis a')).toHaveCount(6);
   await expect(page.locator('.er-kpi-training')).not.toContainText('%');
   const calls = requests.filter(r => r.path.endsWith('/dashboard')).length;
+  await expect(page.locator('.er-kpi-attendance strong')).toHaveText(['82%', '80%']);
+  await expect(page.locator('.er-kpi-cleaning strong')).toHaveText('48');
+  await expect(page.locator('.er-kpi-cm strong')).toHaveText(['100%', '50%']);
+  await expect(page.locator('.er-kpi-thermography strong')).toHaveText('12');
+  for (const [region, hk] of [['TN',72], ['KN',76], ['KL',80], ['AP-1',84], ['AP-2',88], ['TG',92]]) {
+    await page.getByLabel('Global reporting state').selectOption(region);
+    await expect(page.locator('.er-kpi-attendance strong')).toHaveText([hk + '%', '80%']);
+    await expect(page.locator('.er-kpi-training strong')).toHaveText('3');
+    await expect(page.locator('.er-kpi-cleaning strong')).toHaveText('8');
+    await expect(page.locator('.er-kpi-thermography strong')).toHaveText('2');
+    await expect(page.locator('.rc-total td')).toHaveText(['2', hk + '%', '80%', '12', '8', '3', '2', '1', '100%', '50%', '3', '2', '2']);
+  }
   await page.getByLabel('Global reporting state').selectOption('TN');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '3');
   expect(requests.filter(r => r.path.endsWith('/dashboard')).length).toBe(calls);
@@ -109,6 +121,17 @@ test('export retains source separation', async ({ page }) => {
   const { default: ExcelJS } = await import('exceljs'); const book = new ExcelJS.Workbook(); await book.xlsx.readFile(await download.path());
   expect(book.getWorksheet('State summary').getRow(1).getCell(5).value).toBe('Source');
   expect(book.getWorksheet('Historical Excel separate')).toBeTruthy();
+  const rows = book.getWorksheet('State summary').getSheetValues().slice(2);
+  expect(new Set(rows.map(r => r[2])).size).toBe(6);
+  for (const row of rows) {
+    expect(row.slice(3,6)).toEqual(['2026-11-01', '2026-11-09', 'Operational']);
+    expect(row[7]).not.toBe('N/A'); // complete synthetic sources supply actual numbers
+  }
+  for (const [name, metric, expected] of [['Training','HK sessions',2], ['Training','MEPC sessions',1], ['Deep Cleaning','Completed',8], ['Thermography','Client approved',2]]) {
+    const matching = rows.filter(r => r[1] === name && r[6] === metric);
+    expect(matching).toHaveLength(6);
+    expect(matching.map(r => r[7])).toEqual(Array(6).fill(expected));
+  }
 });
 test('signed-out and other-business users cannot access the dashboard', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ json: {} })); await page.goto('/reliance-retail');

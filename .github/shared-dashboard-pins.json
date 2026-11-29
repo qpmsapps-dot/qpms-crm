@@ -1,0 +1,12 @@
+{
+  "schema": "shared-integrity.dashboard.v1",
+  "source_commit": "7a9962a2c90f642e4e80f9c2c2216d2fb557eb5f",
+  "files": {
+    "docs/retail-operations-dashboard-redesign.md": "18572f0cc61ba52224b64c7aafab3be35ca57a94",
+    "src/pages/reliance-retail/RetailDashboard.jsx": "bbb4dd9b8815d949c0eaa9a2a565b4dab6b311b2",
+    "src/pages/reliance-retail/retailCompact.css": "9e3f921993d40fb93d7d2c572636b1a90ec2b268",
+    "tests/browser/ifmsDashboard.spec.js": "779ccd5c7293dcc01d0b21200725f12d0e9de902",
+    "tests/browser/retailCombined.spec.js": "dbbaa9dcad67669b808a2338a5031e38b802a0ad",
+    "tests/retailOosAgeingBrowser.test.js": "ff21011b595e80b6ec1ad7d6e008823056aad040"
+  }
+}
