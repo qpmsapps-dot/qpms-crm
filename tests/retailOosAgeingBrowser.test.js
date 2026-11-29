@@ -62,15 +62,17 @@ test('OOS register retained with workflow actions; main dashboard hides OOS duri
   await page.getByRole('button',{name:'Close drawer'}).click();
   await page.setViewportSize({width:1440,height:1000});
   await page.goto(base+'/reliance-retail');
-  await page.getByRole('heading',{name:'Reliance Retail — Executive Operations Report',level:1,exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Reliance Retail Operations Dashboard',level:1,exact:true}).waitFor();
   await expect(page.getByRole('button',{name:'Export report',exact:true})).toBeEnabled();
   assert.equal(await page.getByRole('table',{name:'Twelve-stage OOS state matrix'}).count(),0,
    'OOS must not appear on the main dashboard while under development');
   assert.equal(await page.getByRole('link',{name:'OOS Tracker'}).count(),0,
    'OOS sidebar must not be clickable');
   await page.getByText('Under development',{exact:true}).waitFor();
-  const snapshot=page.getByRole('region',{name:'Module Performance Snapshot',exact:true});
-  assert.deepEqual(await snapshot.getByRole('heading',{level:3}).allTextContents(),['Attendance','Thermography','CM','PM','Deep Cleaning','Training']);
+  const snapshot=page.getByRole('region',{name:'Monthly KPI summary',exact:true});
+  assert.deepEqual(await snapshot.getByRole('heading',{level:2}).allTextContents(),['Attendance','Deep Cleaning','Training','CM/PM','Thermography']);
+  // The compact card combines CM/PM, but both existing report routes remain.
+  assert.deepEqual(await snapshot.getByRole('link').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/reliance-retail/attendance','/reliance-retail/deep-cleaning','/reliance-retail/training','/reliance-retail/cmpm','/reliance-retail/cmpm','/reliance-retail/thermography']);
   await page.screenshot({path:path.join(shots,'main-dashboard-no-oos.png'),fullPage:true});
   await page.goto(base+'/reliance-retail/mis/oos');
   await page.getByText('31 authorized quotations',{exact:true}).waitFor();

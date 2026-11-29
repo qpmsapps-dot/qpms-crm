@@ -31,6 +31,9 @@ for(const role of ['Admin','MIS_OOS']){
  await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/reliance-retail/mis/oos');await page.getByText('7 authorized quotations',{exact:true}).waitFor();
  const options=await page.getByLabel('Geographic state').locator('option').allTextContents();assert.deepEqual(options,['All authorized states',...states]);
  await page.getByLabel('Geographic state').selectOption('TN');await page.getByText('2 authorized quotations',{exact:true}).waitFor();await page.getByLabel('Geographic state').selectOption('');
+ // selectOption dispatches the change; wait for the restored rows before
+ // inspecting badges belonging to regions outside TN.
+ await page.getByText('7 authorized quotations',{exact:true}).waitFor();
  const mark=async()=>{await page.evaluate(()=>{if(document.querySelector('#visual-qa'))return;const p=document.createElement('p');p.id='visual-qa';p.textContent='LOCAL BROWSER CAPTURE - SYNTHETIC DATA - NOT PRODUCTION';p.style='padding:10px;background:#fff4d2;color:#744b00;font-weight:700';document.querySelector('.oos-workspace').prepend(p);});};await mark();
  const capture=async(name,locator)=>{await (locator||page).screenshot({path:path.join(shots,name+'.png'),...(!locator&&name.includes('register')?{fullPage:true}:{})});results.captures.push(name+'.png');};
  const table=page.getByRole('table',{name:'Quotation register'});const structure={kpis:await page.locator('.oos-kpis article p').allTextContents(),headers:await table.locator('th').allTextContents(),states:options};results.roles[role]=structure;
