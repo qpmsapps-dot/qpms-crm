@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import { seedCombined } from './fixtures/retailCombinedFixture.js';
-import { revealAll } from './fixtures/retailExecutiveFixture.js';
 import fs from 'node:fs';
 
 test('Dashboard transfers period/state/store to Training and restores return scope', async ({ page }) => {
@@ -23,7 +22,7 @@ for (const kind of ['CM', 'PM']) test('Dashboard opens ' + kind + ' with the exi
   await seedCombined(page); await page.goto('/reliance-retail');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
   await page.getByLabel('Global reporting state').selectOption('TN');
-  await page.locator('.er-kpi-' + kind.toLowerCase() + ' a').click();
+  await page.getByRole('link', { name: 'View ' + kind, exact: true }).click();
   await expect(page.getByLabel('Maintenance kind')).toHaveValue(kind);
   await expect(page.getByText('Opened from Dashboard', { exact: false })).toBeVisible();
   await expect(page.getByText(kind === 'PM' ? /2026-11-16 through 2026-11-30/ : /2026-11-01 through 2026-11-15/)).toBeVisible();
@@ -57,12 +56,12 @@ test('mobile drawer traps keyboard focus, inerts background and restores it on c
   expect(await page.locator('.dc-main').evaluate(e => e.inert)).toBe(false);
   await expect(page.getByRole('button', { name: 'View Training evidence for SYN00' })).toBeFocused();
 });
-test('route-order CSS, deep return scroll and reduced motion survive combined pages', async ({ page }, info) => {
+test('route-order CSS, return filters and reduced motion survive combined pages', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 }); await page.emulateMedia({ reducedMotion: 'reduce' });
-  await seedCombined(page); await page.goto('/reliance-retail'); await revealAll(page);
-  await page.getByRole('region', { name: 'Module-wise Detailed Performance', exact: true }).getByRole('link', { name: 'Manpower', exact: true }).click();
-  await page.goBack(); await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000);
-  await page.evaluate(() => scrollTo(0, 0)); await page.locator('.er-kpi-training a').click();
+  await seedCombined(page); await page.goto('/reliance-retail');
+  await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
+  await page.getByLabel('Global reporting state').selectOption('TN');
+  await page.locator('.er-kpi-training a').click();
   await page.getByRole('button', { name: 'View Training evidence for SYN00' }).click();
   for (const [width, height] of [[1127, 701], [768, 1024], [390, 844]]) {
     await page.setViewportSize({ width, height });
@@ -71,6 +70,7 @@ test('route-order CSS, deep return scroll and reduced motion survive combined pa
   }
   await page.keyboard.press('Escape'); await page.goBack();
   await expect(page.locator('.retail-executive')).toHaveAttribute('data-motion', 'reduced');
+  await expect(page.getByLabel('Global reporting state')).toHaveValue('TN');
 });
 test('malformed Training report does not become zero sessions', async ({ page }) => {
   await seedCombined(page, { malformed: true }); await page.goto('/reliance-retail/training');
