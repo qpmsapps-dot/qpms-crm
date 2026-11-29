@@ -28,7 +28,7 @@ test('executive report is complete, bounded, filtered and keeps the shell intact
   await page.screenshot({ path: info.outputPath('executive-desktop-full.png'), fullPage: true });
   await page.evaluate(() => scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath('executive-desktop-top.png') });
-  const hrefs = await page.locator('.er-kpis a').evaluateAll(nodes => nodes.map(n => n.getAttribute('href')));
+  const hrefs = await page.locator('.rc-kpis a').evaluateAll(nodes => nodes.map(n => n.getAttribute('href')));
   expect(hrefs).toEqual(['/reliance-retail/attendance', '/reliance-retail/deep-cleaning', '/reliance-retail/training', '/reliance-retail/cmpm', '/reliance-retail/cmpm', '/reliance-retail/thermography']);
   for (const [i, id] of ['attendance','cleaning','training','cm','pm','thermography'].entries()) {
     await (id === 'cm' ? page.getByRole('link', { name: 'View CM', exact: true }) : page.locator('.er-kpi-' + id + ' a')).click();
