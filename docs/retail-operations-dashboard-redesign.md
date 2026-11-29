@@ -20,8 +20,8 @@ candidate. No application authorization or data-source change was needed.
 
 ### Exact authorization changes for independent review
 
-- `.github/shared-dashboard-pins.json` records the six exact dashboard,
-  documentation and browser-test Git blobs, including the corrected OOS test.
+- `.github/shared-dashboard-pins.json` records the seven exact dashboard,
+  documentation and browser-test Git blobs, including both corrected OOS tests.
 - `.github/shared-integrity-pins.json` pins that registry, the updated verifier,
   the added rejection-test file and the shared test workflow. It adds the exact
   merged main commit to the existing integration bases; the immutable historical
@@ -50,6 +50,12 @@ the separate CM and PM destinations are now asserted explicitly. Dashboard
 browser checks additionally reconcile all six regions and Excel values to the
 synthetic source fixture. Unavailable values remain N/A; confirmed source zeroes
 remain zeroes.
+
+The standalone OOS presentation test also waits for all seven authorized rows
+after clearing its TN filter, before counting the original Legacy/12-Stage
+badges. The former immediate count raced the React filter update on Windows
+(zero Legacy badges while the TN-only rows were still displayed). Both badge
+assertions and all later role, evidence, capability and screenshot checks remain.
 
 No backend, database, SQL, mobile, role, shared sidebar/header, dependency or
 production configuration files are modified. Existing production record
