@@ -22,7 +22,7 @@
     "tests/sharedIntegrity.test.js": "febacc3933b6cfbabaa42e8a99b8347304856eea",
     "tests/thermographyFullstackGuard.test.js": "bf74539f025e1b9ab33d2daf3addef5664b1fc06",
     "tests/thermographyReports.test.js": "c2cac5aebf2593cbffd3df89299955a4748175c7",
-    ".github/shared-dashboard-pins.json": "0ccd38567790b34bf77fb51c98088912c2164d17",
+    ".github/shared-dashboard-pins.json": "a27a9136d13a24f4074e27ef539174fc2475a12f",
     "tests/sharedDashboardIntegrity.test.js": "4fa981642a50ddec0279802505c823c4f5815c27"
   }
 }
