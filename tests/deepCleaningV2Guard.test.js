@@ -88,3 +88,11 @@ test('frontend-only Deep Cleaning layout requires every exact blob and preserves
  assert.equal(layout.verifyPayload({...f,workflow:f.workflow+'unreviewed'}).ok,false);
  assert.equal(layout.verifyPayload({...f,manifest:{...f.manifest,files:{...f.manifest.files,extra:hash()}}}).ok,false);
 });
+
+test('current shared Deep Cleaning checkout verifies the complete pinned payload', async()=>{
+ const {verifyCurrent}=await import('../.github/deepCleaningV2Guard.mjs');
+ const {mainBase,verifyCheckout}=await import('../.github/sharedIntegrity.mjs');
+ assert.deepEqual(verifyCurrent(mainBase,true),verifyCheckout(mainBase,true));
+ assert.equal(verifyCurrent(mainBase,true).ok,true);
+ assert.equal(verifyCurrent('0'.repeat(40),true).ok,false);
+});
