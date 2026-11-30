@@ -21,6 +21,23 @@ async function authorizedSnapshot(client,profile,range){
   if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code,reportOperation:e.reportOperation,reportDurationMs:e.reportDurationMs});throw e;
  }
 }
+// Opt in only after the new service-only RPC passes parity and permission checks.
+async function dashboardSnapshot(client,profile,range){
+ if(process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED!=='true')return authorizedSnapshot(client,profile,range);
+ try{
+  return await reportRead('rpc_retail_dashboard_snapshot',async()=>{
+   const {data,error}=await client.rpc('rpc_retail_dashboard_snapshot',{p_actor:profile.id,p_from:range.from,p_to:range.to});
+   if(error)throw error;
+   if(!data||!['stores','fos','attendance','aop','deep_cleaning','images'].every(key=>Array.isArray(data[key]))||!(data.schedules===null||Array.isArray(data.schedules)))throw fail(503,'Invalid lightweight dashboard response.');
+   return data;
+  });
+ }catch(e){
+  if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code});
+  // Only a missing installation may fall back; permission and data failures must not.
+  if(['PGRST202','42883'].includes(e.code))return authorizedSnapshot(client,profile,range);
+  throw e;
+ }
+}
 export async function retailCleaningReport(client,profile,input={}) {
  assertRetailAccess(profile,'deepCleaning');
  if(profile.is_active===false||['INACTIVE','DISABLED'].includes(String(profile.status||'').toUpperCase()))throw fail(403,'Active Retail access required.');
@@ -141,7 +158,7 @@ export async function retailModuleDashboard(client,profile,input={}) {
  if(profile.is_active===false||['INACTIVE','DISABLED'].includes(String(profile.status||'').toUpperCase()))throw fail(403,'Active Retail access required.');
  const range=moduleReportRange(input);
  if(range.from!==range.to.slice(0,7)+'-01'||range.to>indiaToday())throw fail(400,'Select a month-to-date or historical monthly reporting period.');
- const snapshot=await authorizedSnapshot(client,profile,range),modules={};
+ const snapshot=await dashboardSnapshot(client,profile,range),modules={};
  const unavailable=reason=>({status:'unavailable',reason});
  try{
   const scope=attendanceAccess(profile);
