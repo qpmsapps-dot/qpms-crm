@@ -27,7 +27,7 @@ export default function TrainingExportControls({row,rows=[],snapshot,filter,quer
         filter?.fo&&`FO: ${master?.fos?.find(fo=>fo.id===filter.fo)?.full_name||filter.fo}`,
         filter?.store&&`Store: ${master?.stores?.find(store=>store.id===filter.store)?.store_code||filter.store}`,
         query?.trim()&&`Search: ${query.trim()}`].filter(Boolean);
-      await downloadTrainingExport(data,{format,filename:trainingExportFilename({format,month:monthly?month:null,session,...range}),title:row?`${session.trainingClass} Training session`:'HK & MEPC Training',scope:row?`Session ${session.id}`:`${range.from} to ${range.to} (Asia/Kolkata) | ${scopeLabels.length?scopeLabels.join(' | '):'All authorized records'}`});
+      await downloadTrainingExport(data,{format,filename:trainingExportFilename({format,month:monthly?month:null,session,...range}),title:row?`${session.trainingClass} Training session`:'HK, MEPC & Pest Control Training',scope:row?`Session ${session.id}`:`${range.from} to ${range.to} (Asia/Kolkata) | ${scopeLabels.length?scopeLabels.join(' | '):'All authorized records'}`});
       setMessage(`Download prepared: ${data.sessions.length} verified session(s).${data.historical.length?` ${data.historical.length} historical source row(s) listed separately.`:''}${data.warnings.length?' Warnings: '+data.warnings.join(' '):''}`);
     }catch(e){setError(e.response?.data?.message||e.message||'Training export failed. Please retry.');setMessage('');}
     finally{running.current=false;setBusy(false);}
