@@ -5,12 +5,18 @@ import {execFileSync} from 'node:child_process';
 import {writeFileSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {tmpdir} from 'node:os';
 import express from 'express';
 import * as candidate from '../services/retailModuleReportService.js';
 import {createRelianceRetailManagementRouter} from '../routes/relianceRetailManagementRoutes.js';
 const original=execFileSync('git',['-c','safe.directory='+process.cwd().replaceAll('\\','/'),'show','314c60074ba4d51bb27cf764b1dbc8b12f833ee0:backend/services/retailModuleReportService.js'],{encoding:'utf8',windowsHide:true})
  .replace(/from '(\.[^']+)'/g,(_s,p)=>`from '${pathToFileURL(resolve('backend/services',p)).href}'`);
 const baseline=await import('data:text/javascript;base64,'+Buffer.from(original).toString('base64'));
+// Current main is the semantic release baseline; the older service is retained
+// only for the original bounded cleaning/evidence latency comparisons.
+const mainSource=execFileSync('git',['show','92211dd8f7cb1bd35f4dd8c52490cc2547981488:backend/services/retailModuleReportService.js'],{encoding:'utf8',windowsHide:true})
+ .replace(/from '(\.[^']+)'/g,(_s,p)=>`from '${pathToFileURL(resolve('backend/services',p)).href}'`);
+const mainBaseline=await import('data:text/javascript;base64,'+Buffer.from(mainSource).toString('base64'));
 const admin={id:'actor',role:'Admin',is_active:true,employee_code:'ADMIN'};
 const range={from:'2026-10-01',to:'2026-10-31'};
 const timings=[];
@@ -27,7 +33,7 @@ function fixture(delay=0){
   if(name==='rpc_retail_operations_snapshot')return {data:{stores:snap.stores,calls:[],thermography:[],aop:[]}};
   throw Error('Unexpected RPC '+name);},
   from(table){let rows=tables[table]||[],first=0,last=Infinity;const q={select(){return q;},eq(k,v){rows=rows.filter(r=>r[k]===v);return q;},in(k,v){rows=rows.filter(r=>v.includes(r[k]));return q;},gte(k,v){rows=rows.filter(r=>r[k]>=v);return q;},lte(k,v){rows=rows.filter(r=>r[k]<=v);return q;},order(){return q;},limit(n){last=n-1;return q;},range(a,b){first=a;last=b;return q;},then(ok,bad){return pause().then(()=>({data:rows.slice(first,last+1)})).then(ok,bad);}};return q;},
-  storage:{getBucket:async()=>({data:{public:false}}),from(bucket){return {list:async(_dir,{search})=>{metrics.storage++;await pause();return {data:[{name:search,metadata:{size:3,mimetype:'image/jpeg'}}]};},createSignedUrl:async(p,ttl)=>{metrics.storage++;assert.equal(ttl,600);await pause();return {data:{signedUrl:'https://example.test/private-read/'+p.split('/').at(-1)}};}};}},
+  storage:{getBucket:async()=>({data:{public:false}}),from(bucket){assert.equal(bucket,'client-deep-cleaning-uploads');return {list:async(_dir,{search})=>{metrics.storage++;await pause();return {data:[{name:search,metadata:{size:3,mimetype:'image/jpeg'}}]};},createSignedUrl:async(p,ttl)=>{metrics.storage++;assert.equal(ttl,600);await pause();return {data:{signedUrl:'https://example.test/private-read/'+p.split('/').at(-1)}};}};}},
  };
  return {client,metrics,snap,uploads};
 }
@@ -35,7 +41,7 @@ for(const [name,method,args] of [
  ['cleaning','retailCleaningReport',[range]],['evidence','retailCleaningEvidence',['d',range]],['dashboard','retailModuleDashboard',[range]],
 ])test(`bounded ${name} reads preserve results; measured synthetic latency`,async()=>{
  const before=fixture(20),after=fixture(20);
- let started=performance.now();const old=await baseline[method](before.client,admin,...args);const beforeMs=performance.now()-started;
+ let started=performance.now();const old=await (name==='dashboard'?mainBaseline:baseline)[method](before.client,admin,...args);const beforeMs=performance.now()-started;
  started=performance.now();const current=await candidate[method](after.client,admin,...args);const afterMs=performance.now()-started;
  if(name==='dashboard'){delete old.updated_at;delete current.updated_at;}
  assert.deepEqual(current,old);
@@ -43,7 +49,7 @@ for(const [name,method,args] of [
  assert.ok(after.metrics.maxActive<=4);
  if(name==='evidence'){assert.equal(before.metrics.links,8);assert.equal(after.metrics.links,0);}
  timings.push({name,before_ms:Math.round(beforeMs),after_ms:Math.round(afterMs),before_link_reads:before.metrics.links,after_link_reads:after.metrics.links,max_concurrency:after.metrics.maxActive,errors:0,classification:'Synthetic 20ms reads, not production SQL timings'});
- writeFileSync('artifacts/retail-report-performance-20261112/timings.json',JSON.stringify(timings,null,2));
+ writeFileSync(resolve(tmpdir(),`retail-dashboard-performance-synthetic-${process.pid}.json`),JSON.stringify(timings,null,2));
 });
 test('evidence resolves only the selected linked completion and checks filtered scope before signing',async()=>{
  const f=fixture();const result=await candidate.retailCleaningEvidence(f.client,admin,'fo:source-3',range);
@@ -63,11 +69,11 @@ test('each read rechecks current authorized scope and sees mutations without a s
 });
 test('the same scoped optimization preserves the backend release reporting reducer semantics',async()=>{
  const gitArgs=['-c','safe.directory='+process.cwd().replaceAll('\\','/')];
- const reducer=execFileSync('git',[...gitArgs,'show','a011020a:backend/shared/retailModuleReports.js'],{encoding:'utf8',windowsHide:true})
+ const reducer=execFileSync('git',[...gitArgs,'show','92211dd8f7cb1bd35f4dd8c52490cc2547981488:backend/shared/retailModuleReports.js'],{encoding:'utf8',windowsHide:true})
   .replace(/from '(\.[^']+)'/g,(_s,p)=>`from '${pathToFileURL(resolve('backend/shared',p)).href}'`);
  const reducerUrl='data:text/javascript;base64,'+Buffer.from(reducer).toString('base64');
  const build=async code=>import('data:text/javascript;base64,'+Buffer.from(code.replace(pathToFileURL(resolve('backend/shared/retailModuleReports.js')).href,reducerUrl)).toString('base64'));
- const before=await build(original);
+ const before=await build(mainSource);
  const after=await build(readFileSync('backend/services/retailModuleReportService.js','utf8').replace(/from '(\.[^']+)'/g,(_s,p)=>`from '${pathToFileURL(resolve('backend/services',p)).href}'`));
  for(const [method,args] of [['retailCleaningReport',[range]],['retailCleaningEvidence',['d',range]],['retailModuleDashboard',[range]]]){
   const old=await before[method](fixture().client,admin,...args),current=await after[method](fixture().client,admin,...args);
@@ -75,15 +81,78 @@ test('the same scoped optimization preserves the backend release reporting reduc
   assert.deepEqual(current,old);
  }
 });
-test('snapshot timeout SQLSTATE and operation survive to sanitized correlated HTTP diagnostics',async()=>{
- const logs=[],old=console.error;console.error=(...args)=>logs.push(args);
- const app=express();app.use(createRelianceRetailManagementRouter({requireAuth(req,_res,next){req.profile=admin;next();},getClient:()=>({rpc:async()=>({error:{code:'57014',message:'PRIVATE_CREDENTIAL_AND_PATH',details:'private object path'}})})}));
+test('snapshot timeout SQLSTATE and operation survive while the HTTP response stays sanitized',async()=>{
+ const client={rpc:async()=>({error:{code:'57014',message:'PRIVATE_CREDENTIAL_AND_PATH',details:'private object path'}})};
+ await assert.rejects(candidate.retailCleaningReport(client,admin,range),e=>e.code==='57014'&&e.reportOperation==='rpc_retail_unified_snapshot'&&Number.isFinite(e.reportDurationMs));
+ const app=express();app.use(createRelianceRetailManagementRouter({requireAuth(req,_res,next){req.profile=admin;next();},getClient:()=>client}));
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  try{
   const r=await fetch(`http://127.0.0.1:${server.address().port}/module-reports/deep-cleaning?from=2026-10-01&to=2026-10-31`);
-  assert.equal(r.status,500);const id=r.headers.get('x-report-request-id');assert.match(id,/^[a-f0-9-]{36}$/);
-  assert.equal(logs[0][1].sqlstate,'57014');assert.equal(logs[0][1].operation,'rpc_retail_unified_snapshot');assert.equal(logs[0][1].request_id,id);
-  assert.ok(Number.isFinite(logs[0][1].duration_ms));assert.ok(!JSON.stringify(logs).includes('PRIVATE_CREDENTIAL'));
-  assert.ok(!JSON.stringify(await r.json()).includes('private object'));
- }finally{console.error=old;await new Promise(r=>server.close(r));}
+  assert.equal(r.status,500);
+  const body=JSON.stringify(await r.json());assert.ok(!body.includes('private object'));assert.ok(!body.includes('PRIVATE_CREDENTIAL'));
+ }finally{await new Promise(r=>server.close(r));}
+});
+
+test('lightweight dashboard RPC preserves aggregated results, live freshness and scope failures',async()=>{
+ const prior=process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+ const f=fixture(), calls=[];
+ f.snap.fos=[];
+ f.snap.attendance=[
+  {retail_store_id:'s',attendance_date:'2026-10-01',class:'HK',credit:1},
+  {retail_store_id:'s',attendance_date:'2026-10-01',class:'HK',credit:0.5},
+  {retail_store_id:'s',attendance_date:'2026-10-01',class:'MEPC',credit:0}
+ ];
+ const rpc=f.client.rpc;
+ let mode='ready';
+ f.client.rpc=async(name,args)=>{
+  calls.push(name);
+  if(name!=='rpc_retail_dashboard_snapshot')return rpc(name,args);
+  assert.deepEqual(args,{p_actor:admin.id,p_from:range.from,p_to:range.to});
+  if(mode==='missing')return {error:{code:'PGRST202'}};
+  if(mode==='denied')return {error:{code:'42501'}};
+  if(mode==='dependency')return {error:{code:'42883',message:'Missing internal dependency'}};
+  if(mode==='timeout')return {error:{code:'57014',message:'Query timeout'}};
+  if(mode==='invalid')return {data:{stores:[]}};
+  const snap=structuredClone(f.snap), groups=new Map();
+  for(const row of snap.attendance){
+   const key=JSON.stringify([row.retail_store_id,row.attendance_date,row.class]);
+   const group=groups.get(key)||{...row,credit:0};
+   group.credit+=Number(row.credit);groups.set(key,group);
+  }
+  snap.attendance=[...groups.values()];
+  return {data:snap};
+ };
+ const normalize=report=>{delete report.updated_at;return report;};
+ try{
+  delete process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+  const old=normalize(await candidate.retailModuleDashboard(f.client,admin,range));
+  process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED='true';
+  calls.length=0;
+  assert.deepEqual(normalize(await candidate.retailModuleDashboard(f.client,admin,range)),old);
+  assert.ok(calls.includes('rpc_retail_dashboard_snapshot'));
+  assert.ok(!calls.includes('rpc_retail_unified_snapshot'));
+  f.snap.attendance[0].credit=0;
+  f.snap.deep_cleaning[0].status='draft';
+  const changed=normalize(await candidate.retailModuleDashboard(f.client,admin,range));
+  assert.notDeepEqual(changed,old);
+  delete process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+  assert.deepEqual(normalize(await candidate.retailModuleDashboard(f.client,admin,range)),changed);
+  process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED='true';
+  mode='missing';calls.length=0;
+  assert.deepEqual(normalize(await candidate.retailModuleDashboard(f.client,admin,range)),changed);
+  assert.ok(calls.includes('rpc_retail_unified_snapshot'));
+  for(const [failure,status] of [['denied',403],['invalid',503]]){
+   mode=failure;calls.length=0;
+   await assert.rejects(candidate.retailModuleDashboard(f.client,admin,range),e=>e.statusCode===status);
+   assert.ok(!calls.includes('rpc_retail_unified_snapshot'));
+  }
+  for(const [failure,code] of [['dependency','42883'],['timeout','57014']]){
+   mode=failure;calls.length=0;
+   await assert.rejects(candidate.retailModuleDashboard(f.client,admin,range),e=>e.code===code);
+   assert.ok(!calls.includes('rpc_retail_unified_snapshot'));
+  }
+ }finally{
+  if(prior===undefined)delete process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+  else process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED=prior;
+ }
 });

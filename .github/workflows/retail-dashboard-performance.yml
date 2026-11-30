@@ -1,0 +1,47 @@
+name: Retail dashboard performance and security
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'backend/services/retailModuleReportService.js'
+      - 'backend/shared/retailModuleReports.js'
+      - 'backend/tests/retail*'
+      - 'supabase/proposals/retail_dashboard_lightweight_snapshot.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact reviewed payload
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node .github/sharedIntegrity.mjs "$BASE_SHA"
+      - name: Locked dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Preserve dashboard, reports, exports, authorization and error handling
+        run: node --test backend/tests/retailReportPerformance.test.js backend/tests/retailModuleReportService.test.js backend/tests/retailLeadershipRoleScope.test.js backend/tests/retailMisAccess.test.js tests/retailExecutiveReport.test.js tests/deepCleaningExports.test.js
+      - name: Provision isolated PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --show-error --silent --location -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-17
+          npm install --prefix "$RUNNER_TEMP/dashboard-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3
+      - name: Required native permissions, scope, aggregation and freshness
+        env:
+          THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/dashboard-tools
+          THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+          THERMOGRAPHY_NATIVE_OUTPUT_DIR: ${{ runner.temp }}
+        run: node --test backend/tests/retailDashboardSnapshotPostgres.test.js

@@ -35,3 +35,29 @@ test('dashboard content does not replace the optional Training authorization', (
   assert.ok(trainingFiles[p]);
   assert.equal(verifyPayload({ ...combined, hash: x => x === p ? '0'.repeat(40) : combined.hash(x) }).ok, false);
 });
+
+test('shared reporting changes do not activate the absent optional Training release or get authorized', () => {
+  const trainingFiles = JSON.parse(fs.readFileSync('.github/shared-training-pins.json', 'utf8')).files;
+  const p = 'backend/services/trainingService.js';
+  assert.ok(trainingFiles[p]);
+  const result = verifyPayload({ ...fixture, trainingFiles, paths: [...fixture.paths, p], hash: x => {
+    if (!Object.hasOwn(files, x)) throw Error('Unexpected lookup of absent optional file: ' + x);
+    return hash(x);
+  } });
+  assert.equal(result.training, false);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.unexpected, [p]);
+  assert.deepEqual(result.missing, []);
+});
+test('partial Training release and inaccessible protected blobs fail closed without throwing', () => {
+  const trainingFiles = JSON.parse(fs.readFileSync('.github/shared-training-pins.json', 'utf8')).files;
+  const marker = '.github/trainingV2Guard.mjs';
+  const result = verifyPayload({ ...fixture, trainingFiles, paths: [...fixture.paths, marker], hash: p => {
+    if (p === marker) throw Error('Missing blob');
+    return hash(p);
+  } });
+  assert.equal(result.training, true);
+  assert.equal(result.ok, false);
+  assert.ok(result.missing.includes('.github/training-v2-pins.json'));
+  assert.ok(result.mismatched.includes(marker));
+});

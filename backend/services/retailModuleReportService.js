@@ -3,7 +3,7 @@ import {assertRetailAccess,retailAccess} from './relianceRetailManagementService
 import {canonicalActivityStore,cleaningReport,completedTrainingReport,submittedCleaningReport} from '../shared/retailModuleReports.js';
 import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAccessService.js';
 import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
-import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance} from '../shared/retailAttendance.js';
+import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance,storeKey} from '../shared/retailAttendance.js';
 import {attendanceAccess} from './retailAttendanceService.js';
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
@@ -19,6 +19,23 @@ async function authorizedSnapshot(client,profile,range){
  try{return await reportRead('rpc_retail_unified_snapshot',()=>unifiedSnapshot(client,profile,range));}catch(e){
   if(['PGRST202','42P01','42883'].includes(e.code))throw Object.assign(fail(503,'Existing Retail reporting infrastructure awaits separate authorized database setup.'),{code:e.code,reportOperation:e.reportOperation,reportDurationMs:e.reportDurationMs});
   if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code,reportOperation:e.reportOperation,reportDurationMs:e.reportDurationMs});throw e;
+ }
+}
+// Opt in only after the new service-only RPC passes parity and permission checks.
+async function dashboardSnapshot(client,profile,range){
+ if(process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED!=='true')return authorizedSnapshot(client,profile,range);
+ try{
+  return await reportRead('rpc_retail_dashboard_snapshot',async()=>{
+   const {data,error}=await client.rpc('rpc_retail_dashboard_snapshot',{p_actor:profile.id,p_from:range.from,p_to:range.to});
+   if(error)throw error;
+   if(!data||!['stores','fos','attendance','aop','deep_cleaning','images'].every(key=>Array.isArray(data[key]))||!(data.schedules===null||Array.isArray(data.schedules)))throw fail(503,'Invalid lightweight dashboard response.');
+   return data;
+  });
+ }catch(e){
+  if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code});
+  // Only a missing installation may fall back; permission and data failures must not.
+  if(e.code==='PGRST202')return authorizedSnapshot(client,profile,range);
+  throw e;
  }
 }
 export async function retailCleaningReport(client,profile,input={}) {
@@ -141,10 +158,18 @@ export async function retailModuleDashboard(client,profile,input={}) {
  if(profile.is_active===false||['INACTIVE','DISABLED'].includes(String(profile.status||'').toUpperCase()))throw fail(403,'Active Retail access required.');
  const range=moduleReportRange(input);
  if(range.from!==range.to.slice(0,7)+'-01'||range.to>indiaToday())throw fail(400,'Select a month-to-date or historical monthly reporting period.');
- const snapshot=await authorizedSnapshot(client,profile,range),modules={};
+ const snapshot=await dashboardSnapshot(client,profile,range),modules={};
  const unavailable=reason=>({status:'unavailable',reason});
  try{
-  const scope=attendanceAccess(profile),stores=snapshot.stores.filter(s=>canonicalActivityStore(snapshot.stores,{retail_store_id:s.id,store_code:s.store_code})&&(!scope.state||stateLabel(s.state)===scope.state));
+  const scope=attendanceAccess(profile);
+  // Build a request-local canonical code inventory once; duplicate codes remain excluded.
+  const codes=new Map(),idsWithoutCode=new Map();
+  for(const s of snapshot.stores){
+   const code=storeKey(s.store_code);
+   codes.set(code,(codes.get(code)||0)+1);
+   idsWithoutCode.set(s.id,(idsWithoutCode.get(s.id)||0)+1);
+  }
+  const stores=snapshot.stores.filter(s=>(storeKey(s.store_code)?codes.get(storeKey(s.store_code))===1:idsWithoutCode.get(s.id)===1)&&(!scope.state||stateLabel(s.state)===scope.state));
   const ids=new Set(stores.map(s=>s.id));
   const summary=summarizeAttendance({stores,attendance:(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id)),aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)),cutoff:range.to});
   modules.attendance={status:'ready',rows:summary.states,total:summary.total};
