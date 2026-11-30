@@ -87,3 +87,60 @@ test('snapshot timeout SQLSTATE and operation survive to sanitized correlated HT
   assert.ok(!JSON.stringify(await r.json()).includes('private object'));
  }finally{console.error=old;await new Promise(r=>server.close(r));}
 });
+
+test('lightweight dashboard RPC preserves aggregated results, live freshness and scope failures',async()=>{
+ const prior=process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+ const f=fixture(), calls=[];
+ f.snap.fos=[];
+ f.snap.attendance=[
+  {retail_store_id:'s',attendance_date:'2026-10-01',class:'HK',credit:1},
+  {retail_store_id:'s',attendance_date:'2026-10-01',class:'HK',credit:0.5},
+  {retail_store_id:'s',attendance_date:'2026-10-01',class:'MEPC',credit:0}
+ ];
+ const rpc=f.client.rpc;
+ let mode='ready';
+ f.client.rpc=async(name,args)=>{
+  calls.push(name);
+  if(name!=='rpc_retail_dashboard_snapshot')return rpc(name,args);
+  assert.deepEqual(args,{p_actor:admin.id,p_from:range.from,p_to:range.to});
+  if(mode==='missing')return {error:{code:'PGRST202'}};
+  if(mode==='denied')return {error:{code:'42501'}};
+  if(mode==='invalid')return {data:{stores:[]}};
+  const snap=structuredClone(f.snap), groups=new Map();
+  for(const row of snap.attendance){
+   const key=JSON.stringify([row.retail_store_id,row.attendance_date,row.class]);
+   const group=groups.get(key)||{...row,credit:0};
+   group.credit+=Number(row.credit);groups.set(key,group);
+  }
+  snap.attendance=[...groups.values()];
+  return {data:snap};
+ };
+ const normalize=report=>{delete report.updated_at;return report;};
+ try{
+  delete process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+  const old=normalize(await candidate.retailModuleDashboard(f.client,admin,range));
+  process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED='true';
+  calls.length=0;
+  assert.deepEqual(normalize(await candidate.retailModuleDashboard(f.client,admin,range)),old);
+  assert.ok(calls.includes('rpc_retail_dashboard_snapshot'));
+  assert.ok(!calls.includes('rpc_retail_unified_snapshot'));
+  f.snap.attendance[0].credit=0;
+  f.snap.deep_cleaning[0].status='draft';
+  const changed=normalize(await candidate.retailModuleDashboard(f.client,admin,range));
+  assert.notDeepEqual(changed,old);
+  delete process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+  assert.deepEqual(normalize(await candidate.retailModuleDashboard(f.client,admin,range)),changed);
+  process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED='true';
+  mode='missing';calls.length=0;
+  assert.deepEqual(normalize(await candidate.retailModuleDashboard(f.client,admin,range)),changed);
+  assert.ok(calls.includes('rpc_retail_unified_snapshot'));
+  for(const [failure,status] of [['denied',403],['invalid',503]]){
+   mode=failure;calls.length=0;
+   await assert.rejects(candidate.retailModuleDashboard(f.client,admin,range),e=>e.statusCode===status);
+   assert.ok(!calls.includes('rpc_retail_unified_snapshot'));
+  }
+ }finally{
+  if(prior===undefined)delete process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED;
+  else process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED=prior;
+ }
+});
