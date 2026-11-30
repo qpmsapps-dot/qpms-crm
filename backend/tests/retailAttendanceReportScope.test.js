@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {retailAttendanceReport} from '../services/retailAttendanceService.js';
+import {retailAttendanceReport,uploadedAttendanceCutoff} from '../services/retailAttendanceService.js';
 import {indiaToday} from '../shared/retailAttendance.js';
 
 const admin={id:'admin',role:'Admin',status:'Active',is_active:true};
@@ -47,4 +47,20 @@ test('explicit cutoff skips latest-date discovery and an empty result preserves 
   assert.equal(explicit.batches.length,0);
   const empty=fixture({empty:true}),report=await retailAttendanceReport(empty.client,admin);
   assert.equal(report.cutoff,indiaToday(new Date(Date.now()-86400000)));
+});
+
+test('uploaded cutoff ignores future, previous-month and superseded records and counts zero-credit uploads',()=>{
+  const row=(attendance_date,extra={})=>({attendance_date,class:'HK',credit:0,...extra});
+  assert.equal(uploadedAttendanceCutoff([row('2026-11-29'),row('2026-11-30',{superseded_at:'2026-11-30T00:00:00Z'}),row('2026-12-01')],'2026-11-30'),'2026-11-29');
+  assert.equal(uploadedAttendanceCutoff([row('2026-11-30')],'2026-12-01'),null);
+  assert.equal(uploadedAttendanceCutoff([row('2026-12-01')],'2026-12-02'),'2026-12-01');
+});
+test('MTD reporting clips targets to the uploaded date but daily selection is preserved',async()=>{
+  const f=fixture();
+  f.client.rpc=async()=>({data:{attendance:[{retail_store_id:'store-0',attendance_date:'2026-10-29',class:'HK',credit:0}],aop:[],latest_date:'2026-10-29'}});
+  const report=await retailAttendanceReport(f.client,admin,{cutoff:'2026-10-30'});
+  assert.equal(report.cutoff,'2026-10-29');
+  assert.equal(report.requested_cutoff,'2026-10-30');
+  const daily=await retailAttendanceReport(f.client,admin,{cutoff:'2026-10-30',view:'daily'});
+  assert.equal(daily.cutoff,'2026-10-30');
 });
