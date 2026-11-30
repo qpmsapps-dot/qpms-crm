@@ -41,6 +41,6 @@ test('unavailable schedules stay unavailable; unmatched evidence never completes
 });
 test('completed training counts unique canonical HK/MEPC sessions by state/store, without scheduled records',()=>{
  const session=(id,code,category,status='submitted')=>({id,store_code_snapshot:code,category:{code:category},status});
- const report=completedTrainingReport([session('a','P1','hk'),session('b','T1','technical_mep'),session('c','A1','hk'),session('draft','T1','hk','draft'),session('unknown','X','hk'),session('other','T1','other')],stores);
- assert.deepEqual(report.total,{hk:2,mepc:1});assert.deepEqual(report.states.find(s=>s.state==='TN'),{state:'TN',hk:1,mepc:1});assert.equal(report.exceptions.length,2);assert.equal(report.stores.find(s=>s.store_code==='P1').hk,1);
+ const report=completedTrainingReport([session('a','P1','hk'),session('b','T1','technical_mep'),session('c','A1','hk'),session('pc','T1','pest_control'),session('draft','T1','hk','draft'),session('unknown','X','hk'),session('other','T1','other')],stores);
+ assert.deepEqual(report.total,{hk:2,mepc:1,pc:1});assert.deepEqual(report.states.find(s=>s.state==='TN'),{state:'TN',hk:1,mepc:1,pc:1});assert.equal(report.exceptions.length,2);assert.equal(report.stores.find(s=>s.store_code==='P1').hk,1);
 });
