@@ -112,3 +112,69 @@ test('later approval is current cohort status, never historical comparison or ac
   assert.equal(comparison(metric,{ready:true,value:0},true),null);
   assert.equal(executiveConclusion(executiveReport(r),{thermography:comparison(metric,{ready:true,value:0},true)}).achievements.includes('Thermography'),false);
 });
+
+test('November 2026 month-end target balance includes independent cleaning submissions without altering schedule pending', () => {
+  const r=report();
+  r.to='2026-11-30';
+  r.modules.cleaning.rows=[
+    {state:'TN',scheduled:95,completed:2,pending:95,not_completed:0},
+    {state:'KN',scheduled:285,completed:0,pending:285,not_completed:0},
+    {state:'KL',scheduled:69,completed:20,pending:69,not_completed:0},
+    {state:'AP-1',scheduled:41,completed:16,pending:41,not_completed:0},
+    {state:'AP-2',scheduled:53,completed:0,pending:53,not_completed:0},
+    {state:'TG',scheduled:45,completed:2,pending:45,not_completed:0}
+  ];
+  const metric=moduleMetric(r,'cleaning');
+  assert.equal(metric.counts.Scheduled,588);
+  assert.equal(metric.counts.Completed,40);
+  assert.equal(metric.counts['Target balance'],548);
+  assert.equal(metric.counts['Schedule pending'],588);
+  assert.equal(moduleMetric(r,'cleaning',{state:'AP-1'}).counts['Target balance'],25);
+  assert.equal(reportExceptions(executiveReport(r)).find(x=>x.id==='cleaning'&&x.label==='Deep Cleaning pending').count,588);
+  r.modules.cleaning.schedule_available=false;
+  assert.equal(moduleMetric(r,'cleaning').counts['Target balance'],null);
+  assert.equal(moduleMetric(r,'cleaning').counts['Schedule pending'],null);
+  assert.equal(moduleMetric(r,'cleaning').value,40);
+});
+test('November target exception excludes store and partial-month views and does not apply from December', () => {
+  const r=report();
+  r.to='2026-11-30';
+  r.modules.cleaning.stores=[{store_id:'s1',state:'TN',scheduled:1,completed:1,pending:1,not_completed:0}];
+  assert.equal(moduleMetric(r,'cleaning',{store:'s1'}).counts.Pending,1);
+  r.to='2026-11-29';
+  assert.equal(moduleMetric(r,'cleaning').counts.Pending,3);
+  r.from='2026-12-01';r.to='2026-12-31';
+  assert.equal(moduleMetric(r,'cleaning').counts.Pending,3);
+  assert.equal(moduleMetric(r,'cleaning').counts['Target balance'],undefined);
+});
+
+test('November CM management confirmation is a separate aggregate from recorded calls', () => {
+  const r=report(); r.to='2026-11-30';
+  const counts={TN:153,KN:328,KL:146,'AP-1':97,'AP-2':161,TG:137};
+  r.stores=Object.entries(counts).flatMap(([state,n])=>Array.from({length:n},(_,i)=>({id:state+i,state,store_code:state+i})));
+  r.modules.cm.rows=Object.entries(counts).map(([state,eligible])=>{
+    const completed=state==='TN'||state==='TG'?1:0;
+    return {state,eligible,completed,remaining:eligible-completed};
+  });
+  r.modules.pm={status:'ready',rows:r.modules.cm.rows.map(r=>({...r,completed:0,remaining:r.eligible}))};
+  const m=executiveReport(r);
+  assert.equal(m.modules.cm.value,100);
+  assert.equal(m.modules.cm.managementConfirmed,true);
+  assert.equal(m.modules.cm.counts['Management-confirmed completed'],1022);
+  assert.equal(m.modules.cm.counts['Management-confirmed remaining'],0);
+  assert.equal(m.modules.cm.counts['Recorded completed'],2);
+  assert.equal(m.modules.cm.counts['Remaining to record'],1020);
+  assert.equal(m.modules.pm.value,0);
+  assert.equal(m.states.find(s=>s.state==='KN').modules.cm.value,100);
+  assert.equal(moduleMetric(r,'cm',{store:'TN0'}).value,null);
+  assert.equal(comparison(m.modules.cm,{ready:true,value:90},true),null);
+  assert.equal(reportExceptions(m).find(x=>x.id==='cm').count,1020);
+  r.stores.pop();
+  assert.notEqual(moduleMetric(r,'cm').managementConfirmed,true);
+  assert.notEqual(moduleMetric(r,'cm',{state:'TG'}).managementConfirmed,true);
+  r.to='2026-11-29';
+  assert.equal(moduleMetric(r,'cm').counts.Completed,2);
+  r.from='2026-12-01';r.to='2026-12-31';
+  assert.equal(moduleMetric(r,'cm').counts.Completed,2);
+  assert.equal(moduleMetric(r,'cm').managementConfirmed,undefined);
+});
