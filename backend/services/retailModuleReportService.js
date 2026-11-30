@@ -5,6 +5,7 @@ import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAc
 import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
 import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance} from '../shared/retailAttendance.js';
 import {attendanceAccess,uploadedAttendanceCutoff} from './retailAttendanceService.js';
+import {novemberStateAttendanceSummary} from '../shared/retailAttendanceNov2026.js';
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
 import {maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
@@ -149,7 +150,8 @@ export async function retailModuleDashboard(client,profile,input={}) {
   const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id));
   const cutoff=uploadedAttendanceCutoff(attendance,range.to);
   const summary=summarizeAttendance({stores,attendance,aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)),cutoff:cutoff||range.to});
-  modules.attendance={status:'ready',rows:summary.states,total:summary.total,attendance_cutoff:cutoff};
+  const november=novemberStateAttendanceSummary({stores,attendance,cutoff:cutoff||range.to});
+  modules.attendance={status:'ready',rows:november?.states||summary.states,total:november?.total||summary.total,attendance_cutoff:cutoff};
  }catch{modules.attendance=unavailable('Attendance is unavailable in this authorized scope.');}
  try{
   assertRetailAccess(profile,'deepCleaning');const report=await cleaningFromSnapshot(client,profile,snapshot,range);
