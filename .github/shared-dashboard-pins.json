@@ -1,6 +1,6 @@
 {
   "schema": "shared-integrity.dashboard.v1",
-  "source_commit": "a8a40698b250734b40d5c7afd83d3df2b7868d4b",
+  "source_commit": "410050344cb7fe1d22c98454e38797a2791b9bfe",
   "files": {
     "docs/retail-operations-dashboard-redesign.md": "0a3f3d5e70d3b94b52e0c8f644800532e6f41ea4",
     "src/pages/reliance-retail/RetailDashboard.jsx": "56fb16fcfc396db4fcba13adb6b957f182fb1bc0",
@@ -16,6 +16,6 @@
     "tests/deepCleaningExports.test.js": "40904699b610e6275b14aed42dd76d228154f988",
     ".github/deepCleaningV2Guard.mjs": "c293d9ce3e9bde080945fe704e1dccd0ec49dd59",
     "tests/browser/hkMisWorkspace.spec.js": "6c78fa83690eefd0d4404b9d5ee5c73595ed7088",
-    "tests/deepCleaningV2Guard.test.js": "3697a3195bb28ea5175a3fe9f6bcb26794ff34a3"
+    "tests/deepCleaningV2Guard.test.js": "f001779890972ea1cbf861558772d2b454c7548a"
   }
 }
