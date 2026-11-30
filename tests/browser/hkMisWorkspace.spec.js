@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
+import {readFile} from 'node:fs/promises';
 import { indiaToday } from '../../backend/shared/retailAttendance.js';
 
 // Synthetic responses only: validates the actual HK-MIS route, not production credentials.
@@ -68,6 +70,15 @@ async function seed(page, states = ['TN']) {
       status: states.includes(url.searchParams.get('state')) ? 200 : 403,
       json: states.includes(url.searchParams.get('state')) ? { result: cleaning } : { message: 'Outside assigned state.' },
     });
+    if (url.pathname.endsWith('/module-reports/deep-cleaning')) {
+      const state=url.searchParams.get('state');
+      if(!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
+      return route.fulfill({json:{report:{from:url.searchParams.get('from'),to:url.searchParams.get('to'),stores:[permittedStore],submissions:cleaning.rows.map(r=>({...r,store:permittedStore})),schedules:null}}});
+    }
+    if (url.pathname.endsWith('/module-reports/deep-cleaning/cleaning-tn-1/evidence')) {
+      if(!states.includes(url.searchParams.get('state')))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
+      return route.fulfill({json:{uploads:[]}});
+    }
     return route.fulfill({ json: { result: {} } });
   });
   return requests;
@@ -104,7 +115,7 @@ test('HK MIS sees only the five Reliance Retail pages, reports and nonfinancial 
   expect(requests.every(x => x.method === 'GET')).toBe(true);
 });
 test('HK MIS state-only Excel and PPT reports retain the permitted store and never financial fields', async ({ page }) => {
-  await seed(page);
+  const requests=await seed(page);
   await page.goto('/reliance-retail/mis/attendance-hk');
   await expect(page.getByRole('heading', { name: 'Attendance', exact: true })).toBeVisible();
   const excelDownload = page.waitForEvent('download');
@@ -125,7 +136,16 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
   await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true })).toBeVisible();
   const cleaningPpt = page.waitForEvent('download');
   await page.getByRole('button', { name: 'PowerPoint' }).click();
-  expect((await cleaningPpt).suggestedFilename()).toMatch(/Retail_HK_MIS_TN_cleaning\.pptx$/);
+  const exported=await cleaningPpt;
+  expect(exported.suggestedFilename()).toMatch(/Retail_HK_MIS_TN_cleaning\.pptx$/);
+  const zip=await JSZip.loadAsync(await readFile(await exported.path()));
+  const slides=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p));
+  expect(slides).toHaveLength(1);
+  const xml=await zip.file(slides[0]).async('string');
+  for(const label of ['DEEP CLEANING','TN100','Synthetic TN Store','BEFORE','AFTER','Garamond','No image recorded'])expect(xml).toContain(label);
+  expect(xml).not.toMatch(/myQPMS|Reliance Retail|payable|petrol|reimbursement|rate_per_km|2026-/i);
+  expect(requests.filter(x=>x.path.includes('/module-reports/deep-cleaning')).length).toBe(2);
+  expect(requests.filter(x=>x.path.includes('/module-reports/deep-cleaning')).every(x=>x.state==='TN'&&x.method==='GET')).toBe(true);
 });
 test('HK MIS unknown module and missing authorized states fail closed', async ({ page }) => {
   const requests = await seed(page, []);
