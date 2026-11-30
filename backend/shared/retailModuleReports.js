@@ -50,25 +50,41 @@ export function summarizeCleaningReports(submissions, schedules, filter = {}) {
 export function cleaningReport(snapshot, filter = {}) {
   const stores = snapshot.stores || [], exceptions = [];
   const visible = store => (!filter.state || reportingState(store.state) === reportingState(filter.state)) && (!filter.store || store.id === filter.store);
+  // Index evidence once per report; preserve source order and strict identity matching.
+  const imagesBySubmission = new Map();
+  for (const image of snapshot.images || []) {
+    if (!image.uploaded || Number.isNaN(image.submission_id)) continue;
+    const images = imagesBySubmission.get(image.submission_id) || [];
+    images.push(image);
+    imagesBySubmission.set(image.submission_id, images);
+  }
   const submissions = (snapshot.deep_cleaning || []).flatMap(row => {
     const store = canonicalActivityStore(stores,row);
     if (!store) { exceptions.push({id:row.id,reason:'Ambiguous, conflicting or unknown canonical Store Code'}); return []; }
     if (!visible(store)) return [];
-    const images = (snapshot.images || []).filter(i => i.submission_id === row.id && i.uploaded);
+    const images = imagesBySubmission.get(row.id) || [];
     return [{...row,store,reporting_state:reportingState(store.state),before_count:images.filter(i=>storeKey(i.photo_type)==='BEFORE').length,after_count:images.filter(i=>storeKey(i.photo_type)==='AFTER').length}];
   });
+  const submissionsByStore = new Map();
+  for (const submission of submissions) {
+    if (Number.isNaN(submission.store.id)) continue;
+    const rows = submissionsByStore.get(submission.store.id) || [];
+    rows.push(submission);
+    submissionsByStore.set(submission.store.id, rows);
+  }
   const schedules = snapshot.schedules == null ? null : snapshot.schedules.flatMap(plan => {
     const store = canonicalActivityStore(stores,plan);
     if (!store) { exceptions.push({id:plan.id,reason:'Ambiguous, conflicting or unknown canonical Store Code'}); return []; }
     if (!visible(store)) return [];
-    const matches = [...new Map(submissions.filter(s => {
+    const storeSubmissions = submissionsByStore.get(store.id) || [];
+    const matches = [...new Map(storeSubmissions.filter(s => {
       const exactDate=s.deep_cleaning_date===plan.scheduled_date;
       const verifiedSource=plan.metadata?.verified_submission_id===s.id&&!s.schedule_id&&s.retail_store_id===store.id&&s.metadata?.contract_version==='cleaning-independent.phase1b.v1'&&s.status==='submitted'&&s.final_outcome==='Completed';
       const automatic=verifiedSource&&plan.metadata.verified_link_contract==='cleaning-match.v2'&&exactDate;
       const manual=verifiedSource&&plan.metadata.verified_link_contract==='cleaning-match.manual.v2'&&plan.metadata.verified_actual_date===s.deep_cleaning_date&&plan.metadata.manual_reason?.length>=20;
       return s.store.id===store.id&&(s.schedule_id===plan.id&&exactDate||automatic||manual)&&completed(s.status)&&!['NOT DONE','NOT COMPLETED'].includes(storeKey(s.final_outcome));
     }).map(s=>[s.id,s])).values()];
-    const recordedNotDone = submissions.some(s => s.store.id === store.id && s.schedule_id === plan.id && s.deep_cleaning_date === plan.scheduled_date && completed(s.status) && ['NOT DONE','NOT COMPLETED'].includes(storeKey(s.final_outcome)));
+    const recordedNotDone = storeSubmissions.some(s => s.store.id === store.id && s.schedule_id === plan.id && s.deep_cleaning_date === plan.scheduled_date && completed(s.status) && ['NOT DONE','NOT COMPLETED'].includes(storeKey(s.final_outcome)));
     const status = storeKey(plan.status), terminal = ['CANCELLED','NOT DONE','NOT COMPLETED'].includes(status);
     const effective = status === 'CANCELLED' ? 'Cancelled' : ['NOT DONE','NOT COMPLETED'].includes(status) ? 'Not Completed' : !terminal && matches.length ? 'Completed' : recordedNotDone ? 'Not Completed' : ['PLANNED','SCHEDULED','COMPLETED'].includes(status) ? 'Scheduled' : 'Unknown';
     const source=matches[0];
