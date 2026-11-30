@@ -294,6 +294,19 @@ async function asDataUrl(url) {
   });
 }
 async function exportPowerPoint(module,report,state,from,to) {
+  if(module==='cleaning'){
+    // Use the same freshly scoped report and evidence authorization as the main
+    // Deep Cleaning module; never infer photo type from upload order.
+    const {loadCleaningExport,collectCleaningExport,cleaningExportFilename}=await import('../../utils/deepCleaningExport.js');
+    const {downloadCleaningExport}=await import('../../utils/deepCleaningExportFiles.js');
+    const loaded=await loadCleaningExport({request:authenticatedApiRequest,from,to,filter:{state}});
+    const legacyIds=new Set(submittedCleaning(report).map(r=>r.id));
+    const authorizedIds=new Set(loaded.rows.map(r=>r.id));
+    if([...legacyIds].some(id=>!authorizedIds.has(id)))throw Error('Cleaning report scope changed. Refresh or use the Deep Cleaning module to export.');
+    const data=await collectCleaningExport({...loaded,rows:loaded.rows.filter(r=>legacyIds.has(r.id)),linkedRows:[],request:authenticatedApiRequest,photos:true});
+    await downloadCleaningExport(data,{format:'pptx',filename:cleaningExportFilename({format:'pptx',range:loaded.range})});
+    return;
+  }
   const {default:PptxGenJS}=await import('pptxgenjs');
   const pptx=new PptxGenJS();pptx.layout='LAYOUT_WIDE';pptx.author='QPMS';
   const records=module==='cleaning'?submittedCleaning(report):trainingRows(report);
