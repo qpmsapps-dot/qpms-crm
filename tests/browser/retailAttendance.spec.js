@@ -14,7 +14,8 @@ function source(cutoff, view, state, partial = false) {
   return {...summarizeAttendance({stores,attendance,aop,cutoff,view,state}),trend,
    can_upload:true,available_states:['KN','TN'],latest_imported_date:cutoff,trend_latest_imported_date:cutoff};
 }
-async function seed(page, { partial = false, empty = false, fail = false, delay = 0 } = {}) {
+async function seed(page, { partial = false, empty = false, fail = false, delay = 0, cutoffGap = false, holdSummary = false } = {}) {
+  let releaseSummary;const summaryGate=holdSummary?new Promise(resolve=>{releaseSummary=resolve;}):null;
   await page.addInitScript(()=>{
     localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-admin',profileId:'synthetic-profile',name:'Local Test Admin',role:'Admin',rawRole:'Admin',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
     sessionStorage.setItem('qpms-crm-backend-token','synthetic-local-test-token');
@@ -26,9 +27,11 @@ async function seed(page, { partial = false, empty = false, fail = false, delay 
       return route.fulfill({json:{report:{...summarizeAttendanceExceptions([],{from:url.searchParams.get('view')==='daily'?to:to.slice(0,7)+'-01',to}),note:'Synthetic legacy imports have unavailable punch times.'}}});
     }
     if(url.pathname.endsWith('/attendance/summary')) {
+      if(summaryGate)await summaryGate;
       if(delay) await new Promise(resolve=>setTimeout(resolve,delay));
       if(fail) return route.fulfill({status:503,json:{message:'Synthetic service unavailable'}});
       let report=source(url.searchParams.get('cutoff') || '2026-10-20',url.searchParams.get('view'),url.searchParams.get('state')||'',partial);
+      if(cutoffGap){const requested=url.searchParams.get('cutoff')||'2026-11-30',daily=url.searchParams.get('view')==='daily';report={...source(daily?requested:'2026-11-29',daily?'daily':'mtd',url.searchParams.get('state')||'',daily),requested_cutoff:requested,attendance_cutoff:'2026-11-29',latest_imported_date:'2026-11-29'};}
       if(empty){report={...summarizeAttendance({stores:[],attendance:[],aop:[],cutoff:url.searchParams.get('cutoff') || '2026-10-20',view:url.searchParams.get('view')}),can_upload:true,available_states:[],latest_imported_date:null};}
       return route.fulfill({json:{report}});
     }
@@ -36,6 +39,7 @@ async function seed(page, { partial = false, empty = false, fail = false, delay 
     return route.fulfill({json:{}});
   });
   await page.goto('/reliance-retail/attendance', { waitUntil: 'domcontentloaded' });
+  return {releaseSummary};
 }
 
 test('attendance picker and drop use the inclusive 15 MiB boundary without reading workbook contents', async({page})=>{
@@ -159,4 +163,22 @@ test('partial import confirmation, retained history and downloadable source exce
   const ExcelJS=(await import('exceljs')).default;const book=new ExcelJS.Workbook();await book.xlsx.readFile(await file.path());
   expect(book.getWorksheet('Source rows').getRow(5).getCell(4).value).toBe('Goods Receiving');
   expect(book.getWorksheet('Exceptions').rowCount).toBe(3);
+});
+
+// Synthetic browser/export acceptance: requested date remains selected on refresh.
+test('requested and uploaded dates remain distinct in the UI, daily selection and XLSX',async({page})=>{
+ await seed(page,{cutoffGap:true});
+ await expect(page.getByLabel('Attendance cutoff date')).toHaveValue('2026-11-30');
+ await expect(page.getByText('Selected reporting date: 2026-11-30',{exact:false})).toBeVisible();
+ await expect(page.getByText('Attendance updated through: 2026-11-29',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await expect(page.getByLabel('Attendance cutoff date')).toHaveValue('2026-11-30');
+ const download=page.waitForEvent('download');await page.getByRole('button',{name:'Export',exact:true}).click();
+ const file=await download;expect(file.suggestedFilename()).toContain('mtd-2026-11-29-states.xlsx');
+ const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook();await book.xlsx.readFile(await file.path());
+ expect(book.worksheets[0].getRow(2).getCell(2).value).toBe('2026-11-30');
+ expect(book.worksheets[0].getRow(3).getCell(2).value).toBe('2026-11-29');
+ await page.getByRole('tab',{name:'Daily View'}).click();
+ await expect(page.getByLabel('Attendance cutoff date')).toHaveValue('2026-11-30');
+ await expect(page.getByText(/Incomplete attendance or AOP coverage/)).toBeVisible();
 });

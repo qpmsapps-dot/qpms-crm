@@ -100,7 +100,7 @@ export default function RetailAttendance() {
     // Reset server-request state on filter changes; cleanup prevents stale responses.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setBusy(true); setError(''); setReport(null); setDrill(null); setEmployeeStore(null);
-    retailAttendanceApi.summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
+    retailAttendanceApi.summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.requested_cutoff || r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
   }, [cutoff, view, state, refresh]);
   useEffect(() => {
@@ -120,7 +120,8 @@ export default function RetailAttendance() {
   const aop = attendanceAopCoverage(report);
   const temporaryStateAop = report?.state_aop_source === 'nov_2026_central_mis_temporary';
   const states = report?.available_states?.length ? report.available_states : isPlatformAdmin(user)?STATE_OPTIONS:[];
-  const period = view === 'daily' ? cutoff : `${cutoff.slice(0,7)}-01 to ${cutoff}`;
+  const effectiveCutoff = report?.cutoff || cutoff;
+  const period = view === 'daily' ? effectiveCutoff : `${effectiveCutoff.slice(0,7)}-01 to ${effectiveCutoff}`;
   return <div className="retail-report retail-attendance-workspace rr-attendance-page text-slate-800">{entryScope?.store&&<p role="status">Dashboard period and state applied. This Attendance endpoint does not support a store filter; use the store summary for drill-down.</p>}
     <header className="rr-attendance-page-header">
       <div className="rr-attendance-page-title"><h1 ref={headingRef} tabIndex={-1}>Reliance Retail Attendance</h1>
@@ -156,12 +157,14 @@ export default function RetailAttendance() {
     {error&&<div role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-800">
       {error}<button className={`${button} ml-3`} onClick={()=>setRefresh(n=>n+1)}>Retry</button></div>}
     {report&&<>
+      <p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || cutoff}<br/>Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p>
       <RetailAttendanceTrend report={report}/>
       <RetailAttendanceKpis report={report}/>
       <RetailAttendanceExceptions cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>
       <RetailAttendanceSummary report={report} onState={setDrill} onExport={exportReport}/>
       {!total.complete&&<details className="rr-attendance-caution" role="status">
         <summary><AlertTriangle size={14} className="inline mr-1"/>Incomplete attendance or AOP coverage — verified percentages are N/A</summary>
+        <p>{report.aop_scope_note}</p>
         <p>Missing attendance dates: {total.missing_dates.join(', ')||'None'}. Missing approved AOP dates: {total.missing_aop.join(', ')||'None'}.
          Missing uploads must not be counted as employee absence. AOP configured for {aop.configured} of {aop.stores} authorized {temporaryStateAop ? 'reporting states' : 'stores'}.</p>
       </details>}

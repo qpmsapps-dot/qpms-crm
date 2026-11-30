@@ -38,11 +38,15 @@ export function attendanceExportRows(report, scope = 'states') {
     key.includes('aop') ? attendanceAopValue(report, row, key) ?? 'N/A' :
       (row.missing_aop.length && key.includes('target')) || (key.endsWith('_pct') && row[key] == null) ? 'N/A' : row[key] ?? ''))];
 }
+export function attendancePeriodRows(report) {
+  return [['Selected reporting date',report.requested_cutoff || report.cutoff],['Attendance updated through',report.attendance_cutoff || 'No uploads for the selected month'],['Calculation cutoff',report.cutoff],['AOP scope',report.aop_scope_note || 'Approved AOP in authorized scope']];
+}
 export async function exportRetailAttendance(report, scope) {
   const ExcelJS = (await import('exceljs')).default;
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Attendance');
   sheet.addRow(['Reliance Retail Attendance', report.view, report.cutoff]);
+  sheet.addRows(attendancePeriodRows(report));
   sheet.addRow(['Missing attendance dates', report.total.missing_dates.join(', ')]);
   sheet.addRow(['Missing AOP dates', report.total.missing_aop.join(', ')]);
   const coverage = attendanceAopCoverage(report);

@@ -1,5 +1,6 @@
 import {assertRetailMis,RETAIL_MIS_MODULES,retailOosState} from '../shared/retailMisAccess.js';
-import {summarizeAttendance} from '../shared/retailAttendance.js';
+import {indiaToday,validDate,stateLabel} from '../shared/retailAttendance.js';
+import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,liveAttendance} from '../shared/retailAttendanceReporting.js';
 import {parseQuotation} from './retailQuotationImport.js';
 import {assertScopedQuotation} from '../shared/retailMisAccess.js';
 export async function misRpc(client,name,args){const {data,error}=await client.rpc(name,args);if(error){const statusCode=({'42501':403,'22023':400,'22007':400,'22008':400,'22P02':400,'22003':400,'23514':400,'23505':409,'40001':409,P0001:409,PGRST202:503,'42883':503}[error.code])||503;throw Object.assign(Error(statusCode===503?'Retail MIS capability unavailable; no result can be confirmed.':error.message),{statusCode});}return data;}
@@ -17,8 +18,16 @@ export async function signMisTrainingEvidence(client,profile,access,module,sessi
  return {url:result.data.signedUrl,expires_in:120};
 }
 export async function retailMisReport(client,profile,access,module,input={}){
- assertRetailMis(access,module);const today=new Date(Date.now()+330*60000).toISOString().slice(0,10),to=input.to||today,from=input.from||to.slice(0,7)+'-01';
- if(module.startsWith('attendance-')&&from!==to.slice(0,7)+'-01')throw Object.assign(Error('Attendance targets require a month-start to cutoff reporting period.'),{statusCode:400});
+ assertRetailMis(access,module);
+ if(profile.is_active===false||profile.status&&String(profile.status).toUpperCase()!=='ACTIVE')throw Object.assign(Error('Active verified Retail account required.'),{statusCode:403});
+ const today=indiaToday(),to=input.to||today,from=input.from||(input.view==='daily'?to:to.slice(0,7)+'-01');
+ if(module.startsWith('attendance-')){
+  validDate(to);validDate(from);
+  if(to>today||from>to||input.view&&!['daily','mtd'].includes(input.view))throw Object.assign(Error('Select a valid attendance reporting period.'),{statusCode:400});
+ }
+ const requestedState=input.state?(stateLabel(input.state)==='KN'?'KA':stateLabel(input.state)):null;
+ if(module.startsWith('attendance-')&&requestedState)assertRetailMis(access,module,requestedState);
+ if(module.startsWith('attendance-')&&from!==(input.view==='daily'?to:to.slice(0,7)+'-01'))throw Object.assign(Error('Attendance targets require a month-start to cutoff reporting period.'),{statusCode:400});
  if(['training-hk','training-mepc'].includes(module))return misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_from:from,p_to:to,p_state:input.state||null});
  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
  if(module==='dashboard'){
@@ -26,7 +35,20 @@ export async function retailMisReport(client,profile,access,module,input={}){
   const hk=reports[0].counts.completed_sessions,mepc=reports[1].counts.completed_sessions;
   result.rows=(result.rows||[{}]).map(row=>({...row,existing_training_sessions:hk+mepc,hk_training_completed:hk,mepc_training_completed:mepc}));
  }
- if(module.startsWith('attendance-')){const kind=module==='attendance-hk'?'HK':'MEPC';result.summary=summarizeAttendance({stores:result.stores,attendance:result.rows,aop:result.aop.map(a=>({...a,hk_count:kind==='HK'?a.hk_count:0,mepc_count:kind==='MEPC'?a.mepc_count:0,aop_class:null})),cutoff:to});}
+ if(module.startsWith('attendance-')){
+  const kind=module==='attendance-hk'?'HK':'MEPC',catalogStores=result.stores;
+  const storeId=input.store_id||input.store;
+  if(storeId&&!catalogStores.some(s=>s.id===storeId))throw Object.assign(Error('Store is outside your authorized scope.'),{statusCode:403});
+  result.stores=catalogStores.filter(s=>(!requestedState||s.state===requestedState)&&(!storeId||s.id===storeId));
+  const ids=new Set(result.stores.map(s=>s.id));
+  result.rows=result.rows.filter(r=>ids.has(r.retail_store_id)&&r.class===kind&&liveAttendance(r)&&r.attendance_date>=from&&r.attendance_date<=to);
+  result.aop=result.aop.filter(a=>ids.has(a.retail_store_id)).map(a=>({...a,hk_count:kind==='HK'?a.hk_count:null,mepc_count:kind==='MEPC'?a.mepc_count:null}));
+  const latest=uploadedAttendanceCutoff(result.rows,to,[kind]),cutoff=input.view==='daily'?to:latest||to;
+  result.to=cutoff;result.requested_cutoff=to;result.attendance_cutoff=latest;
+  result.summary=authorizedAttendanceSummary({stores:result.stores,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff,view:input.view||'mtd'});
+  Object.assign(result.summary,{requested_cutoff:to,attendance_cutoff:latest});
+  result.trend=authorizedAttendanceTrend({stores:result.stores,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff});
+ }
  return result;
 }
 export async function retailMisQuotation(client,profile,access,bytes,name,save,environment,reviewed){

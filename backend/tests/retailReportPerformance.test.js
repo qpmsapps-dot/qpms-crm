@@ -20,6 +20,11 @@ const mainBaseline=await import('data:text/javascript;base64,'+Buffer.from(mainS
 const admin={id:'actor',role:'Admin',is_active:true,employee_code:'ADMIN'};
 const range={from:'2026-10-01',to:'2026-10-31'};
 const timings=[];
+function verifyAndRemoveAddedAttendanceMetadata(report){
+ const {attendance_cutoff,requested_cutoff,aop_scope_note,...metrics}=report.modules.attendance;
+ assert.equal(attendance_cutoff,null);assert.equal(requested_cutoff,range.to);assert.match(aop_scope_note,/store-level/);
+ report.modules.attendance=metrics;
+}
 function fixture(delay=0){
  const schedule=i=>({id:'plan-'+i,retail_store_id:'s',store_code:'T1',state:'TN',scheduled_date:'2026-10-01',status:'Scheduled',metadata:{retail_fo_completion:{source_id:'source-'+i}}});
  const snap={stores:[{id:'s',store_code:'T1',store_name:'Synthetic',state:'TN'}],attendance:[],aop:[],images:[],
@@ -43,7 +48,7 @@ for(const [name,method,args] of [
  const before=fixture(20),after=fixture(20);
  let started=performance.now();const old=await (name==='dashboard'?mainBaseline:baseline)[method](before.client,admin,...args);const beforeMs=performance.now()-started;
  started=performance.now();const current=await candidate[method](after.client,admin,...args);const afterMs=performance.now()-started;
- if(name==='dashboard'){delete old.updated_at;delete current.updated_at;}
+ if(name==='dashboard'){delete old.updated_at;delete current.updated_at;verifyAndRemoveAddedAttendanceMetadata(current);}
  assert.deepEqual(current,old);
  if(name!=='dashboard')assert.ok(afterMs<beforeMs*.8,`${beforeMs} -> ${afterMs}`);
  assert.ok(after.metrics.maxActive<=4);
@@ -77,7 +82,7 @@ test('the same scoped optimization preserves the backend release reporting reduc
  const after=await build(readFileSync('backend/services/retailModuleReportService.js','utf8').replace(/from '(\.[^']+)'/g,(_s,p)=>`from '${pathToFileURL(resolve('backend/services',p)).href}'`));
  for(const [method,args] of [['retailCleaningReport',[range]],['retailCleaningEvidence',['d',range]],['retailModuleDashboard',[range]]]){
   const old=await before[method](fixture().client,admin,...args),current=await after[method](fixture().client,admin,...args);
-  if(method==='retailModuleDashboard'){delete old.updated_at;delete current.updated_at;}
+  if(method==='retailModuleDashboard'){delete old.updated_at;delete current.updated_at;verifyAndRemoveAddedAttendanceMetadata(current);}
   assert.deepEqual(current,old);
  }
 });

@@ -6,9 +6,9 @@ import { hydrateAttendanceExceptionTimes } from './retailAttendanceExceptionSour
 import { acquireAttendancePreviewSlot, parseAttendanceWorkbookStreaming } from './retailAttendanceXlsx.js';
 import {compactPreviewSummary,encodeAttendanceSource,decodeAttendanceSource,previewDatabase} from './retailAttendancePreviewAudit.js';
 import { retailAccess, assertRetailAccess } from './relianceRetailManagementService.js';
-import { ATTENDANCE_MAX_FILE_BYTES, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, summarizeAttendance, indiaToday } from '../shared/retailAttendance.js';
-import {retailAttendanceTrend} from '../shared/retailAttendanceTrend.js';
-import {novemberStateAttendanceSummary} from '../shared/retailAttendanceNov2026.js';
+import { ATTENDANCE_MAX_FILE_BYTES, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, indiaToday } from '../shared/retailAttendance.js';
+import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend} from '../shared/retailAttendanceReporting.js';
+export {uploadedAttendanceCutoff} from '../shared/retailAttendanceReporting.js';
 import {retailMisRole,assertRetailMis} from '../shared/retailMisAccess.js';
 import {isRetailLeadership} from '../shared/retailSouthHeadAccess.js';
 
@@ -148,12 +148,13 @@ async function pages(makeQuery, read = data) {
   }
   throw attendanceError(413, 'Result exceeds the reporting limit. Narrow the selected scope.');
 }
-async function scopedStores(client, profile, state = '', read = data) {
+async function scopedStores(client, profile, state = '', read = data, inventory = null) {
   const scope = attendanceAccess(profile);
   if (state && scope.state && reportingState(state) !== reportingState(scope.state)) throw attendanceError(403, 'State is outside your authorized Retail scope.');
   // Only the authoritative state grants supplied by the Retail middleware.
   const allowedStates=scope.states ? new Set(scope.states) : null;
   const stores = await pages(() => client.from('reliance_retail_store_master').select('id,store_code,store_name,state,status').order('id'), read);
+  if(inventory)inventory.stores=stores;
   if(scope.mis&&stores.some(s=>(scope.mis.role==='CENTRAL_MIS'||scope.mis.states.includes(s.state))&&stores.filter(d=>storeKey(d.store_code)===storeKey(s.store_code)).length!==1))throw attendanceError(409,'Ambiguous canonical Store Code; reconcile Store Master before attendance operations.');
   if(scope.mis)return stores.filter(s=>(scope.mis.role==='CENTRAL_MIS'||scope.mis.states.includes(s.state))&&(!state||s.state===state));
   return stores.filter(s => (!scope.state || stateLabel(s.state) === scope.state) && (!allowedStates || allowedStates.has(s.state)) && (!state || reportingState(s.state) === reportingState(state)));
@@ -217,74 +218,32 @@ export async function commitRetailAttendance(client, profile, input) {
 }
 
 export async function retailAttendanceReport(client, profile, input = {}) {
-  let cutoff = input.cutoff ? validDate(input.cutoff) : null;
-  if (cutoff && cutoff > indiaToday()) throw attendanceError(400, 'Future attendance cutoff is not supported.');
+  const requestedCutoff = input.cutoff ? validDate(input.cutoff) : indiaToday();
+  if (requestedCutoff > indiaToday()) throw attendanceError(400, 'Future attendance cutoff is not supported.');
   if (input.view && !['daily', 'mtd'].includes(input.view)) throw attendanceError(400, 'Invalid attendance view.');
-  const scope = attendanceAccess(profile);
-  const allStores = await scopedStores(client, profile);
+  const scope = attendanceAccess(profile),inventory={};
+  const allStores = await scopedStores(client, profile,'',data,inventory);
   const states = [...new Set(allStores.map(s => reportingState(s.state)))].filter(s => STATE_OPTIONS.includes(s)).sort();
   const requestedState = input.state ? reportingState(input.state) : '';
   if (requestedState && !STATE_OPTIONS.includes(requestedState)) throw attendanceError(400, 'Invalid reporting state.');
-  if (requestedState && scope.state && requestedState !== reportingState(scope.state)) throw attendanceError(403, 'State is outside your authorized scope.');
-  const selected = allStores.filter(s => !requestedState || reportingState(s.state) === requestedState);
-  if (!cutoff) {
-    // Keep PostgREST URLs bounded as Store Master grows. Each batch stays inside
-    // the actor's selected scope; the newest result across batches is the cutoff.
-    for (let from = 0; from < selected.length; from += 100) {
-      const latest = await data(client.from('retail_employee_daily_attendance').select('attendance_date').in('retail_store_id', selected.slice(from, from + 100).map(s => s.id)).is('superseded_at', null).order('attendance_date', {ascending:false}).limit(1));
-      const date = latest?.[0]?.attendance_date;
-      if (date && (!cutoff || date > cutoff)) cutoff = date;
-    }
-    cutoff ||= indiaToday(new Date(Date.now() - 86400000));
-  }
-  const from = input.view === 'daily' ? cutoff : `${cutoff.slice(0, 7)}-01`;
-  const source = await data(client.rpc('rpc_retail_attendance_report_source', { p_store_ids: selected.map(s => s.id), p_from: from, p_to: cutoff }));
-  const visibleStores=selected.filter(s => s.status === 'Active' || source.attendance.some(r => r.retail_store_id === s.id) || source.aop.some(r => r.retail_store_id === s.id));
-  const summary = summarizeAttendance({ stores: visibleStores,
-    attendance: source.attendance, aop: source.aop, cutoff, view: input.view || 'mtd' });
-  // November-only Central MIS override changes state totals, not store AOP records
-  // or attendance imports. Remove this overlay after approved store totals are ready.
-  const november = novemberStateAttendanceSummary({
-    stores: visibleStores, attendance: source.attendance, cutoff, view: input.view || 'mtd'
-  });
-  if (november) {
-    summary.states = november.states;
-    summary.total = november.total;
-    summary.state_aop_source = november.state_aop_source;
-    summary.mepc_target_policy = 'Temporary November 2026 state AOP: daily HK and MEPC targets stay at full AOP; MEPC MTD eligible days = elapsed days minus floor((elapsed days - 1)/7). Weekly offs reduce only the cumulative required man-days, never uploaded actuals or a specific day\'s AOP.';
-  }
-  // Daily summary retains its original one-day employee-count scope. A separate
-  // authorized month read supplies the trend without changing that daily contract.
-  const trendSource=input.view==='daily'
-    ? await data(client.rpc('rpc_retail_attendance_report_source', {
-      p_store_ids: selected.map(s=>s.id),p_from:`${cutoff.slice(0,7)}-01`,p_to:cutoff
-     }))
-    : source;
-  let trend=retailAttendanceTrend({stores:visibleStores,attendance:trendSource.attendance,aop:trendSource.aop,cutoff});
-  if (november) {
-    trend = trend.map(point => {
-      const stateDay = novemberStateAttendanceSummary({
-        stores: visibleStores, attendance: trendSource.attendance, cutoff: point.date, view: 'daily'
-      }).total;
-      const observed = point.has_attendance_upload;
-      return {
-        ...point,
-        hk_actual: observed ? stateDay.hk_actual : null,
-        mepc_actual: observed ? stateDay.mepc_actual : null,
-        total_actual: observed ? stateDay.total_actual : null,
-        hk_target: stateDay.hk_target,
-        mepc_target: stateDay.mepc_target,
-        total_target: stateDay.total_target,
-        hk_pct: observed ? stateDay.hk_pct : null,
-        mepc_pct: observed ? stateDay.mepc_pct : null,
-        overall_pct: observed ? stateDay.overall_pct : null,
-        complete: observed && stateDay.complete,
-      };
-    });
-  }
-  return { ...summary, trend,trend_latest_imported_date:trendSource.latest_date,
-    employee_counts: source.employee_counts || null, available_states: states, latest_imported_date: source.latest_date, can_upload: scope.admin,
-    aop_mapping_blocked: 'Budget workbook has conflicting proposed/current/WO and regional sources. Approved sheet, component totals and effective dates must be confirmed before AOP import.' };
+  if(requestedState&&!states.includes(requestedState))throw attendanceError(403,'State is outside your authorized scope.');
+  const storeId=input.store_id||input.store;
+  if(storeId&&!allStores.some(s=>s.id===storeId&&(!requestedState||reportingState(s.state)===requestedState)))throw attendanceError(403,'Store is outside your authorized scope.');
+  const selected = allStores.filter(s => (!requestedState || reportingState(s.state) === requestedState)&&(!storeId||s.id===storeId));
+  const from = input.view === 'daily' ? requestedCutoff : requestedCutoff.slice(0,7)+'-01';
+  const args={p_store_ids:selected.map(s=>s.id),p_from:from,p_to:requestedCutoff};
+  const source = await data(client.rpc('rpc_retail_attendance_report_source',args));
+  const trendSource=input.view==='daily'?await data(client.rpc('rpc_retail_attendance_report_source',{...args,p_from:requestedCutoff.slice(0,7)+'-01'})):source;
+  const latestUploaded=uploadedAttendanceCutoff(trendSource.attendance,requestedCutoff);
+  const cutoff=input.view==='daily'?requestedCutoff:latestUploaded||requestedCutoff;
+  const visibleStores=selected.filter(s=>s.status==='Active'||source.attendance.some(r=>r.retail_store_id===s.id)||source.aop.some(r=>r.retail_store_id===s.id));
+  const authorizedStates=scope.states||scope.mis?.states||(scope.state?[scope.state]:allStores.map(s=>s.state));
+  const options={stores:visibleStores,coverageStores:selected,catalogStores:inventory.stores,authorizedStates,attendance:source.attendance,aop:source.aop,cutoff,view:input.view||'mtd'};
+  const summary=authorizedAttendanceSummary(options);
+  const trend=authorizedAttendanceTrend({...options,attendance:trendSource.attendance,aop:trendSource.aop});
+  return {...summary,requested_cutoff:requestedCutoff,attendance_cutoff:latestUploaded,trend,trend_latest_imported_date:latestUploaded,
+    employee_counts:source.employee_counts||null,available_states:states,latest_imported_date:latestUploaded,can_upload:scope.admin,
+    aop_mapping_blocked:'Budget workbook has conflicting proposed/current/WO and regional sources. Approved sheet, component totals and effective dates must be confirmed before AOP import.'};
 }
 
 export async function retailAttendanceEmployees(client, profile, input) {

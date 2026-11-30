@@ -113,8 +113,9 @@ test('removed activity panel does not request private training evidence', async 
   expect(requests.filter(r => r.path === '/api/training/sessions' || r.path.includes('/view-url'))).toHaveLength(0);
 });
 test('export retains source separation', async ({ page }) => {
-  await seed(page); await page.goto('/reliance-retail');
+  await seed(page,{attendanceCutoff:'2026-11-08'}); await page.goto('/reliance-retail');
   await expect(page.locator('.er-kpi-training strong')).toHaveAttribute('aria-label', '18');
+  await expect(page.locator('.er-kpi-attendance')).toContainText('Attendance updated through: 2026-11-08');
   const promise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export report', exact: true }).click();
   const download = await promise; expect(download.suggestedFilename()).toBe('Retail_Executive_Operations.xlsx');
@@ -124,7 +125,8 @@ test('export retains source separation', async ({ page }) => {
   const rows = book.getWorksheet('State summary').getSheetValues().slice(2);
   expect(new Set(rows.map(r => r[2])).size).toBe(6);
   for (const row of rows) {
-    expect(row.slice(3,6)).toEqual(['2026-11-01', '2026-11-09', 'Operational']);
+    expect(row.slice(3,6)).toEqual(['2026-11-01', row[1]==='Attendance'?'2026-11-08':'2026-11-09', 'Operational']);
+    if(row[1]==='Attendance'&&row[6]==='Credits / applicable mandays')expect(row[8]).toContain('Selected reporting date: 2026-11-09');
     expect(row[7]).not.toBe('N/A'); // complete synthetic sources supply actual numbers
   }
   for (const [name, metric, expected] of [['Training','HK sessions',2], ['Training','MEPC sessions',1], ['Deep Cleaning','Completed',8], ['Thermography','Client approved',2]]) {

@@ -185,3 +185,49 @@ test('Training reads more than 1000 employee envelopes and retains separate HK/M
  const result=await retailCompletedTraining(client,{...admin,employee_code:'ADMIN'},range);
  assert.equal(result.rows.length,1201);assert.deepEqual(result.total,{hk:601,mepc:600});
 });
+
+test('November dashboard uses uploaded date and the existing Central MIS state targets',async()=>{
+ const {client}=trainingFixture(0);
+ const attendance=Array.from({length:29},(_,i)=>['HK','MEPC'].map(kind=>({retail_store_id:'s',attendance_date:'2026-11-'+String(i+1).padStart(2,'0'),class:kind,credit:1}))).flat();
+ client.rpc=async name=>name==='rpc_retail_unified_snapshot'?{data:{...snapshot,stores:[...snapshot.stores,{id:'py',store_code:'PY1',state:'PY'}],attendance,aop:[]}}:{error:{code:'42P01'}};
+ const result=await retailModuleDashboard(client,{...admin,employee_code:'ADMIN'},{from:'2026-11-01',to:'2026-11-30'});
+ const report=result.modules.attendance;
+ assert.equal(report.attendance_cutoff,'2026-11-29');
+ assert.equal(report.rows[0].hk_target,296.5*29);
+ assert.equal(report.rows[0].mepc_target,56*25);
+ assert.equal(report.rows[0].complete,true);
+ assert.equal(report.rows[0].hk_actual,29);
+ assert.equal(result.to,'2026-11-30');
+});
+
+test('November dashboard does not use combined TN/PY targets for a TN-only authorized scope',async()=>{
+ const {client}=trainingFixture(0);
+ const stores=[...snapshot.stores,{id:'py',store_code:'PY1',state:'PY'},{id:'kl',store_code:'KL1',state:'KL'}];
+ const attendance=stores.flatMap(s=>['HK','MEPC'].map(kind=>({retail_store_id:s.id,attendance_date:'2026-11-01',class:kind,credit:s.id==='s'?1:99})));
+ client.rpc=async name=>name==='rpc_retail_unified_snapshot'?{data:{...snapshot,stores,attendance,aop:[]}}:{error:{code:'42P01'}};
+ const profile={id:'branch',auth_user_id:'branch-auth',employee_code:'BH1',role:'Branch Head',business:'Reliance Retail',status:'Active',is_active:true,web_access_enabled:true,_retailRoleStates:['TN']};
+ const result=await retailModuleDashboard(client,profile,{from:'2026-11-01',to:'2026-11-02'});
+ const report=result.modules.attendance;
+ assert.equal(report.status,'ready');
+ assert.deepEqual(report.rows.map(r=>r.state),['TN']);
+ assert.equal(report.total.hk_actual,1);
+ assert.equal(report.total.mepc_actual,1);
+ assert.equal(report.total.hk_target,0);
+ assert.equal(report.total.mepc_target,0);
+ assert.equal(report.total.hk_pct,null);
+ assert.equal(report.total.mepc_pct,null);
+});
+test('November dashboard applies combined targets only with both geographic grants',async()=>{
+ const {client}=trainingFixture(0);
+ const stores=[...snapshot.stores,{id:'py',store_code:'PY1',state:'PY'},{id:'kl',store_code:'KL1',state:'KL'}];
+ const attendance=stores.flatMap(s=>['HK','MEPC'].map(kind=>({retail_store_id:s.id,attendance_date:'2026-11-01',class:kind,credit:s.id==='kl'?99:1})));
+ client.rpc=async name=>name==='rpc_retail_unified_snapshot'?{data:{...snapshot,stores,attendance,aop:[]}}:{error:{code:'42P01'}};
+ const profile={id:'branch',auth_user_id:'branch-auth',employee_code:'BH1',role:'Branch Head',business:'Reliance Retail',status:'Active',is_active:true,web_access_enabled:true,_retailRoleStates:['TN','PY']};
+ const report=(await retailModuleDashboard(client,profile,{from:'2026-11-01',to:'2026-11-02'})).modules.attendance;
+ assert.deepEqual(report.rows.map(r=>r.state),['TN']);
+ assert.equal(report.total.hk_actual,2);
+ assert.equal(report.total.mepc_actual,2);
+ assert.equal(report.total.hk_target,296.5);
+ assert.equal(report.total.mepc_target,56);
+ assert.equal(report.total.complete,true);
+});

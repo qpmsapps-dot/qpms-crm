@@ -1,3 +1,4 @@
+import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
@@ -58,6 +59,7 @@ function SimpleTable({ columns, rows, empty = 'No authorized records found.' }) 
 // Use the same audited attendance aggregation as the MIS backend. Never turn
 // missing attendance/AOP coverage into a zero-percent data point.
 function dailyAttendanceTrend(report) {
+  if(Array.isArray(report?.trend))return report.trend.map(point=>({date:point.date,value:point.hk_pct}));
   if (!report?.summary?.cutoff || !Array.isArray(report.stores) ||
       !Array.isArray(report.rows) || !Array.isArray(report.aop)) return [];
   return monthDates(report.summary.cutoff).map(date => {
@@ -143,10 +145,10 @@ function AttendanceView({ report }) {
     return [...values].sort((a,b) => a[0].localeCompare(b[0]));
   }, [report]);
   const max = Math.max(1,...daily.map(x => x[1]));
-  return <><Metrics items={[
+  return <><p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || report.to || report.summary?.cutoff} | Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p><Metrics items={[
     {label:'HK Attendance',value:percent(total.hk_pct),note:'State total, verified coverage only'},
     {label:'HK Actual',value:fmt(total.hk_actual),note:'Attended employee-days'},
-    {label:'HK Target',value:fmt(total.hk_target),note:'Approved AOP for the selected period'},
+    {label:'HK Target',value:total.missing_aop?.length?'N/A':fmt(total.hk_target),note:report.summary?.aop_scope_note||'Approved AOP for the selected period'},
     {label:'Data Coverage',value:total.complete ? 'Complete' : 'Incomplete',note:'Missing source data is never counted as absent'},
   ]}/>
     <section className={CARD}><h2 className="font-semibold">Daily HK attendance trend</h2>
@@ -164,7 +166,7 @@ function AttendanceView({ report }) {
     <h2 className="font-semibold">Store-wise HK attendance</h2>
     <SimpleTable columns={[
       {key:'store_code',label:'Store Code'}, {key:'store_name',label:'Store'},
-      {key:'hk_actual',label:'Actual'}, {key:'hk_target',label:'Target'},
+      {key:'hk_actual',label:'Actual'}, {key:'hk_target',label:'Target',render:r=>r.missing_aop?.length?'N/A':fmt(r.hk_target)},
       {key:'hk_pct',label:'Attendance %',render:r=>percent(r.hk_pct)},
       {key:'complete',label:'Coverage',render:r=>r.complete?'Complete':'Incomplete'},
     ]} rows={(report?.summary?.stores || []).map(s=>({...s,id:s.id}))}/></>;
@@ -269,7 +271,7 @@ function RecordsView({ report, module }) {
 }
 
 function excelRows(module, report) {
-  if(module==='attendance-hk')return {name:'HK Attendance',headers:['Store Code','Store','State','HK Actual','HK Target','HK Attendance %','Coverage'],rows:(report?.summary?.stores||[]).map(r=>[r.store_code,r.store_name,r.state,r.hk_actual,r.hk_target,r.hk_pct,r.complete?'Complete':'Incomplete'])};
+  if(module==='attendance-hk')return {name:'HK Attendance',headers:['Store Code','Store','State','HK Actual','HK Target','HK Attendance %','Coverage'],rows:(report?.summary?.stores||[]).map(r=>[r.store_code,r.store_name,r.state,r.hk_actual,r.missing_aop?.length?'N/A':r.hk_target,r.hk_pct??'N/A',r.complete?'Complete':'Incomplete'])};
   if(module==='operations')return {name:'FO Attendance',headers:['FO Code','FO Name','State','Attendance','Start Day','End Day','Online','Visited Sites'],rows:(report?.officers||[]).map(r=>[r.employee_code,r.name,r.state,r.day_status,dayTime(r.start_time),dayTime(r.end_time),r.online?'Yes':'No',r.visited_count]),extra:{name:'Site Visits',headers:['FO Code','FO Name','Site Name','Check-In','Check-Out','Status'],rows:siteVisits(report).map(v=>[v.employee_code,v.employee_name,v.site_name,dayTime(v.check_in_time),dayTime(v.check_out_time),v.status])}};
   if(module==='cleaning')return {name:'Deep Cleaning',headers:['Store Code','Store','State','Scheduled','Cleaning Date','Status','Source','FO Code'],rows:(report?.rows||[]).map(r=>[r.store_code||'',r.store_name||'',r.state||'',r.scheduled_date||'',r.deep_cleaning_date||'',r.status||'',r.source_kind||'',r.submitted_by_employee_code||''])};
   if(module==='training-hk')return {name:'HK Training',headers:['Store Code','Store','State','Date','Trainer','Topics','Status'],rows:trainingRows(report).map(r=>[r.store_code||'',r.store_name||'',r.state||'',r.training_date||'',r.trainer_name_snapshot||'',(r.topic_names||[]).join(', '),r.status||''])};
@@ -281,6 +283,7 @@ async function exportExcel(module,report,state) {
   const book=new ExcelJS.Workbook(),data=excelRows(module,report);
   const sheet=book.addWorksheet(data.name);sheet.addRow(data.headers);
   data.rows.forEach(row=>sheet.addRow(row));
+  if(module==='attendance-hk'&&report.summary){const summary=book.addWorksheet('Attendance summary');summary.addRows(attendancePeriodRows(report.summary));if(Array.isArray(report.summary.states)&&Array.isArray(report.summary.total?.missing_aop))summary.addRows(attendanceExportRows(report.summary));else summary.addRow(['Summary','Unavailable: incomplete reporting response.']);}
   if(data.extra){const extra=book.addWorksheet(data.extra.name);extra.addRow(data.extra.headers);data.extra.rows.forEach(row=>extra.addRow(row));}
   await downloadUnified(book,'Retail_HK_MIS_'+state+'_'+module+'.xlsx');
 }

@@ -61,3 +61,18 @@ test('partial Training release and inaccessible protected blobs fail closed with
   assert.ok(result.missing.includes('.github/training-v2-pins.json'));
   assert.ok(result.mismatched.includes(marker));
 });
+
+test('attendance revision requires every reviewed blob and retains optional Training isolation',()=>{
+ const registry='.github/shared-attendance-cutoff-pins.json';
+ const attendanceFiles=JSON.parse(fs.readFileSync(registry,'utf8')).files;
+ const trainingFiles=JSON.parse(fs.readFileSync('.github/shared-training-pins.json','utf8')).files;
+ const combined={...files,...attendanceFiles,...pins.files};
+ const candidate={...fixture,trainingFiles,attendanceFiles,paths:[...Object.keys(combined),manifestPath,workflowPath],hash:p=>combined[p]||hash(p)};
+ assert.equal(verifyPayload(candidate).ok,true);assert.equal(verifyPayload(candidate).training,false);
+ for(const p of [...Object.keys(attendanceFiles),registry]){
+  assert.equal(verifyPayload({...candidate,paths:candidate.paths.filter(x=>x!==p)}).ok,false,p);
+  assert.equal(verifyPayload({...candidate,hash:x=>x===p?'0'.repeat(40):candidate.hash(x)}).ok,false,p);
+ }
+ for(const p of ['backend/server.js','Mobile_FO_V2/lib/main.dart','.github/trainingV2Guard.mjs','supabase/migrations/unauthorized.sql'])assert.equal(verifyPayload({...candidate,paths:[...candidate.paths,p]}).ok,false,p);
+ for(const [from,to] of [['node --test','echo skipped'],['contents: read','contents: write']])assert.equal(verifyPayload({...candidate,workflow:candidate.workflow.replace(from,to)}).ok,false);
+});

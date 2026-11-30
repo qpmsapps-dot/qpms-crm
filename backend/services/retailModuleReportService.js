@@ -3,8 +3,9 @@ import {assertRetailAccess,retailAccess} from './relianceRetailManagementService
 import {canonicalActivityStore,cleaningReport,completedTrainingReport,submittedCleaningReport} from '../shared/retailModuleReports.js';
 import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAccessService.js';
 import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
-import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance,storeKey} from '../shared/retailAttendance.js';
+import {indiaToday,validDate,stateLabel,reportingState,storeKey} from '../shared/retailAttendance.js';
 import {attendanceAccess} from './retailAttendanceService.js';
+import {uploadedAttendanceCutoff,authorizedAttendanceSummary} from '../shared/retailAttendanceReporting.js';
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
 import {maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
@@ -162,6 +163,7 @@ export async function retailModuleDashboard(client,profile,input={}) {
  const unavailable=reason=>({status:'unavailable',reason});
  try{
   const scope=attendanceAccess(profile);
+  const grantedStates=scope.states?new Set(scope.states.map(stateLabel)):null;
   // Build a request-local canonical code inventory once; duplicate codes remain excluded.
   const codes=new Map(),idsWithoutCode=new Map();
   for(const s of snapshot.stores){
@@ -169,10 +171,12 @@ export async function retailModuleDashboard(client,profile,input={}) {
    codes.set(code,(codes.get(code)||0)+1);
    idsWithoutCode.set(s.id,(idsWithoutCode.get(s.id)||0)+1);
   }
-  const stores=snapshot.stores.filter(s=>(storeKey(s.store_code)?codes.get(storeKey(s.store_code))===1:idsWithoutCode.get(s.id)===1)&&(!scope.state||stateLabel(s.state)===scope.state));
+  const stores=snapshot.stores.filter(s=>(storeKey(s.store_code)?codes.get(storeKey(s.store_code))===1:idsWithoutCode.get(s.id)===1)&&(!scope.state||stateLabel(s.state)===scope.state)&&(!grantedStates||grantedStates.has(stateLabel(s.state))));
   const ids=new Set(stores.map(s=>s.id));
-  const summary=summarizeAttendance({stores,attendance:(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id)),aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)),cutoff:range.to});
-  modules.attendance={status:'ready',rows:summary.states,total:summary.total};
+  const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id));
+  const cutoff=uploadedAttendanceCutoff(attendance,range.to);
+  const summary=authorizedAttendanceSummary({stores,catalogStores:snapshot.stores,authorizedStates:scope.states||(scope.state?[scope.state]:snapshot.stores.map(s=>s.state)),attendance,aop:snapshot.aop||[],cutoff:cutoff||range.to});
+  modules.attendance={status:'ready',rows:summary.states,total:summary.total,attendance_cutoff:cutoff,requested_cutoff:range.to,aop_scope_note:summary.aop_scope_note};
  }catch{modules.attendance=unavailable('Attendance is unavailable in this authorized scope.');}
  try{
   assertRetailAccess(profile,'deepCleaning');const report=await cleaningFromSnapshot(client,profile,snapshot,range);

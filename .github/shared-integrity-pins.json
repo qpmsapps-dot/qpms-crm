@@ -6,7 +6,8 @@
     "696a9792df7a2a92d078c00d69bf7de14ffec1d2",
     "280466d91c4adf01f7bc5551361b8d1dffe1ce17",
     "6f7303be1827e737f86f8ae962490b64daf1eba8",
-    "92211dd8f7cb1bd35f4dd8c52490cc2547981488"
+    "92211dd8f7cb1bd35f4dd8c52490cc2547981488",
+    "3a7b3714f4a0982edade41d3bff53431eb3849ab"
   ],
   "files": {
     ".github/retailAttendanceCorrectionGuard.mjs": "f59345fc306c6e78e9cbaca4afcb61cee97a0830",
@@ -14,7 +15,7 @@
     ".github/shared-integrity-probes.json": "bdfd8321fc58b3d902e37f97280f72a7f30eb22d",
     ".github/shared-training-pins.json": "d25c292fe250f39336df197d9810cbf2dcea53ea",
     ".github/sharedHistoricalChecks.mjs": "3e20a330d6e7799dde79fa388ebcece8810c19f0",
-    ".github/sharedIntegrity.mjs": "c651755b112251a3c5117d3dc153e3660551d675",
+    ".github/sharedIntegrity.mjs": "743099b9cfec412b06800b3ef63dce0dc4cf70ef",
     ".github/thermographyV2Guard.mjs": "ce6f95dd7fdea71c078e3ac6365ae3f316e8078d",
     ".github/workflows/shared-ci-integrity.yml": "c203b4321a9317ee3d482c99df1552e3825f48a1",
     "docs/SHARED_CI_INTEGRITY_REMEDIATION.md": "6ae385aa538a357d87457727f51ec57858d633e5",
@@ -24,12 +25,13 @@
     "tests/thermographyFullstackGuard.test.js": "bf74539f025e1b9ab33d2daf3addef5664b1fc06",
     "tests/thermographyReports.test.js": "c2cac5aebf2593cbffd3df89299955a4748175c7",
     ".github/shared-dashboard-pins.json": "a27a9136d13a24f4074e27ef539174fc2475a12f",
-    "tests/sharedDashboardIntegrity.test.js": "a93c33789f46a0cc3ecce6a237062c7e62dbad41",
-    "backend/services/retailModuleReportService.js": "b26fe08a6025b72055956185fc7b7d51145cdf67",
+    "tests/sharedDashboardIntegrity.test.js": "f461a9030c5af7134c4dadf214f4d1534bb18766",
+    "backend/services/retailModuleReportService.js": "61197dfd19621baee2fb48ff868386a61de23f18",
     "backend/shared/retailModuleReports.js": "def40a4597533ce10b941fead2be1fb9edc5e955",
-    "backend/tests/retailReportPerformance.test.js": "87833b276312f26951cdd1f3b82af783b02d5854",
+    "backend/tests/retailReportPerformance.test.js": "0c2969ef346f74d2d23d42ffd475572b3f6b0273",
     "supabase/proposals/retail_dashboard_lightweight_snapshot.sql": "21f9037c676ccb55f6dbb796df74efed8fa03c66",
     "backend/tests/retailDashboardSnapshotPostgres.test.js": "e7c2491a169992946fdd48af73ec9c232fd39ce9",
-    ".github/workflows/retail-dashboard-performance.yml": "4638749f475a3d3da4361b684d3b896f408b7123"
+    ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e",
+    ".github/shared-attendance-cutoff-pins.json": "139fb28ce6aa491694f0e3eb1c3329e25a660185"
   }
 }
