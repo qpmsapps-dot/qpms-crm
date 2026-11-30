@@ -4,7 +4,7 @@ const text=value=>String(notRecorded(value));
 const date=value=>value&&/^\d{4}-\d{2}-\d{2}/.test(value)&&!Number.isNaN(Date.parse(value))?new Date(value):notRecorded(null);
 function stateTotals(sessions) {
   const states=new Map();
-  for(const s of sessions){const state=text(s.state),row=states.get(state)||{state,hk:0,mepc:0,pc:0};row[s.trainingClass==='HK'?'hk':s.trainingClass==='MEPC'?'mepc':'pc']++;states.set(state,row);}
+  for(const s of sessions){const state=text(s.state),row=states.get(state)||{state,hk:0,mepc:0,pc:0};{const key=({HK:'hk',MEPC:'mepc','Pest Control':'pc'})[s.trainingClass];if(!key)throw Error('Unknown training class');row[key]++;};states.set(state,row);}
   return [...states.values()].sort((a,b)=>a.state.localeCompare(b.state));
 }
 export async function buildTrainingWorkbook(data,{title,scope}) {
@@ -23,7 +23,7 @@ export async function buildTrainingWorkbook(data,{title,scope}) {
   sheet('Summary',['Metric / State','HK sessions','MEPC sessions','Pest Control sessions','Total / Value'],[
     [title,'','','',scope],['Verified sessions',data.sessions.filter(s=>s.trainingClass==='HK').length,data.sessions.filter(s=>s.trainingClass==='MEPC').length,data.sessions.filter(s=>s.trainingClass==='Pest Control').length,data.sessions.length],
     ...stateTotals(data.sessions).map(s=>[s.state,s.hk,s.mepc,s.pc,s.hk+s.mepc+s.pc]),
-    ['Historical Excel rows (separate) ,'','','',data.historical.length],['Attendee note','','','','An empty optional register is Not recorded, not zero attendees.'],
+    ['Historical Excel rows (separate)','','','',data.historical.length],['Attendee note','','','','An empty optional register is Not recorded, not zero attendees.'],
     ['Evidence note','','','References require a new authorized request through myQPMS. No signed Storage links are included.']
   ]);
   sheet('Sessions',['Session ID','Training Date','Class','State','Zone','Historical Zone ID','Historical FO ID','Store Code','Store Name','Trainer','Trainer Employee Code','Attendee Count','Status','Submission Timestamp','Evidence Count'],data.sessions.map(s=>[
