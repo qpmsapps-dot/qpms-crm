@@ -3,9 +3,9 @@ import {assertRetailAccess,retailAccess} from './relianceRetailManagementService
 import {canonicalActivityStore,cleaningReport,completedTrainingReport,submittedCleaningReport} from '../shared/retailModuleReports.js';
 import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAccessService.js';
 import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
-import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance} from '../shared/retailAttendance.js';
-import {attendanceAccess,uploadedAttendanceCutoff} from './retailAttendanceService.js';
-import {novemberStateAttendanceSummary} from '../shared/retailAttendanceNov2026.js';
+import {indiaToday,validDate,stateLabel,reportingState,storeKey} from '../shared/retailAttendance.js';
+import {attendanceAccess} from './retailAttendanceService.js';
+import {uploadedAttendanceCutoff,authorizedAttendanceSummary} from '../shared/retailAttendanceReporting.js';
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
 import {maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
@@ -20,6 +20,23 @@ async function authorizedSnapshot(client,profile,range){
  try{return await reportRead('rpc_retail_unified_snapshot',()=>unifiedSnapshot(client,profile,range));}catch(e){
   if(['PGRST202','42P01','42883'].includes(e.code))throw Object.assign(fail(503,'Existing Retail reporting infrastructure awaits separate authorized database setup.'),{code:e.code,reportOperation:e.reportOperation,reportDurationMs:e.reportDurationMs});
   if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code,reportOperation:e.reportOperation,reportDurationMs:e.reportDurationMs});throw e;
+ }
+}
+// Opt in only after the new service-only RPC passes parity and permission checks.
+async function dashboardSnapshot(client,profile,range){
+ if(process.env.RETAIL_LIGHTWEIGHT_DASHBOARD_ENABLED!=='true')return authorizedSnapshot(client,profile,range);
+ try{
+  return await reportRead('rpc_retail_dashboard_snapshot',async()=>{
+   const {data,error}=await client.rpc('rpc_retail_dashboard_snapshot',{p_actor:profile.id,p_from:range.from,p_to:range.to});
+   if(error)throw error;
+   if(!data||!['stores','fos','attendance','aop','deep_cleaning','images'].every(key=>Array.isArray(data[key]))||!(data.schedules===null||Array.isArray(data.schedules)))throw fail(503,'Invalid lightweight dashboard response.');
+   return data;
+  });
+ }catch(e){
+  if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code});
+  // Only a missing installation may fall back; permission and data failures must not.
+  if(e.code==='PGRST202')return authorizedSnapshot(client,profile,range);
+  throw e;
  }
 }
 export async function retailCleaningReport(client,profile,input={}) {
@@ -142,27 +159,24 @@ export async function retailModuleDashboard(client,profile,input={}) {
  if(profile.is_active===false||['INACTIVE','DISABLED'].includes(String(profile.status||'').toUpperCase()))throw fail(403,'Active Retail access required.');
  const range=moduleReportRange(input);
  if(range.from!==range.to.slice(0,7)+'-01'||range.to>indiaToday())throw fail(400,'Select a month-to-date or historical monthly reporting period.');
- const snapshot=await authorizedSnapshot(client,profile,range),modules={};
+ const snapshot=await dashboardSnapshot(client,profile,range),modules={};
  const unavailable=reason=>({status:'unavailable',reason});
  try{
   const scope=attendanceAccess(profile);
-  const grantedStates=scope.states ? new Set(scope.states.map(stateLabel)) : null;
-  const stores=snapshot.stores.filter(s=>canonicalActivityStore(snapshot.stores,{retail_store_id:s.id,store_code:s.store_code})&&(!scope.state||stateLabel(s.state)===scope.state)&&(!grantedStates||grantedStates.has(stateLabel(s.state))));
+  const grantedStates=scope.states?new Set(scope.states.map(stateLabel)):null;
+  // Build a request-local canonical code inventory once; duplicate codes remain excluded.
+  const codes=new Map(),idsWithoutCode=new Map();
+  for(const s of snapshot.stores){
+   const code=storeKey(s.store_code);
+   codes.set(code,(codes.get(code)||0)+1);
+   idsWithoutCode.set(s.id,(idsWithoutCode.get(s.id)||0)+1);
+  }
+  const stores=snapshot.stores.filter(s=>(storeKey(s.store_code)?codes.get(storeKey(s.store_code))===1:idsWithoutCode.get(s.id)===1)&&(!scope.state||stateLabel(s.state)===scope.state)&&(!grantedStates||grantedStates.has(stateLabel(s.state))));
   const ids=new Set(stores.map(s=>s.id));
-  const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id)&&!r.superseded_at&&['HK','MEPC'].includes(r.class));
+  const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id));
   const cutoff=uploadedAttendanceCutoff(attendance,range.to);
-  const summary=summarizeAttendance({stores,attendance,aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)&&!r.superseded_at),cutoff:cutoff||range.to});
-  // The installed snapshot authorizes complete geographic states, not zones.
-  // November TN targets combine TN and PY; never apply them to one geography.
-  // If canonical identity or an additional role constraint removes stores from
-  // an included reporting region, use only its approved store-level budgets.
-  const geographies=new Set(stores.map(s=>stateLabel(s.state)));
-  const regions=new Set(stores.map(s=>reportingState(s.state)));
-  const completeRegionScope=stores.length>0&&!scope.mis&&
-   (!regions.has('TN')||(geographies.has('TN')&&geographies.has('PY')))&&
-   snapshot.stores.every(s=>!regions.has(reportingState(s.state))||ids.has(s.id));
-  const november=completeRegionScope?novemberStateAttendanceSummary({stores,attendance,cutoff:cutoff||range.to}):null;
-  modules.attendance={status:'ready',rows:november?.states||summary.states,total:november?.total||summary.total,attendance_cutoff:cutoff};
+  const summary=authorizedAttendanceSummary({stores,catalogStores:snapshot.stores,authorizedStates:scope.states||(scope.state?[scope.state]:snapshot.stores.map(s=>s.state)),attendance,aop:snapshot.aop||[],cutoff:cutoff||range.to});
+  modules.attendance={status:'ready',rows:summary.states,total:summary.total,attendance_cutoff:cutoff,requested_cutoff:range.to,aop_scope_note:summary.aop_scope_note};
  }catch{modules.attendance=unavailable('Attendance is unavailable in this authorized scope.');}
  try{
   assertRetailAccess(profile,'deepCleaning');const report=await cleaningFromSnapshot(client,profile,snapshot,range);

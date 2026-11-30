@@ -27,33 +27,26 @@ function fixture({empty=false}={}) {
   };
   return {client,batches,rpcCalls};
 }
-test('default Attendance cutoff batches all 851 stores and uses the latest date across every batch',async()=>{
-  const f=fixture(),report=await retailAttendanceReport(f.client,admin);
-  assert.equal(report.cutoff,'2026-10-30');
-  assert.equal(f.batches.length,9);
-  assert.deepEqual(f.batches.flat(),stores.map(s=>s.id));
-  assert.equal(f.rpcCalls[0].p_store_ids.length,851);
+test('default period stays in the current month and retains all 851 authorized stores',async()=>{
+ const f=fixture(),report=await retailAttendanceReport(f.client,admin);
+ assert.equal(report.requested_cutoff,indiaToday());assert.equal(report.cutoff,indiaToday());
+ assert.equal(f.batches.length,0);assert.equal(f.rpcCalls[0].p_store_ids.length,851);
+ assert.equal(f.rpcCalls[0].p_from,indiaToday().slice(0,7)+'-01');
 });
-test('default cutoff excludes stores outside the selected state',async()=>{
-  const f=fixture(),report=await retailAttendanceReport(f.client,admin,{state:'TN'});
-  assert.equal(report.cutoff,'2026-10-29');
-  assert.equal(f.batches.flat().length,850);
-  assert.equal(f.batches.flat().includes('store-850'),false);
-  assert.equal(f.rpcCalls[0].p_store_ids.includes('store-850'),false);
+test('default period excludes stores outside the selected state',async()=>{
+ const f=fixture();await retailAttendanceReport(f.client,admin,{state:'TN'});
+ assert.equal(f.rpcCalls[0].p_store_ids.length,850);assert.equal(f.rpcCalls[0].p_store_ids.includes('store-850'),false);
 });
-test('explicit cutoff skips latest-date discovery and an empty result preserves the existing fallback',async()=>{
-  const explicit=fixture();
-  await retailAttendanceReport(explicit.client,admin,{cutoff:'2026-10-31'});
-  assert.equal(explicit.batches.length,0);
-  const empty=fixture({empty:true}),report=await retailAttendanceReport(empty.client,admin);
-  assert.equal(report.cutoff,indiaToday(new Date(Date.now()-86400000)));
+test('explicit dates and an empty month never fall back to a prior month',async()=>{
+ const f=fixture({empty:true});const report=await retailAttendanceReport(f.client,admin,{cutoff:'2026-11-30'});
+ assert.equal(report.cutoff,'2026-11-30');assert.equal(report.attendance_cutoff,null);assert.equal(f.batches.length,0);
 });
 
 test('uploaded cutoff ignores future, previous-month and superseded records and counts zero-credit uploads',()=>{
   const row=(attendance_date,extra={})=>({attendance_date,class:'HK',credit:0,...extra});
   assert.equal(uploadedAttendanceCutoff([row('2026-11-29'),row('2026-11-30',{superseded_at:'2026-11-30T00:00:00Z'}),row('2026-12-01')],'2026-11-30'),'2026-11-29');
-  assert.equal(uploadedAttendanceCutoff([row('2026-11-30')],'2026-12-01'),null);
-  assert.equal(uploadedAttendanceCutoff([row('2026-12-01')],'2026-12-02'),'2026-12-01');
+  assert.equal(uploadedAttendanceCutoff([row('2026-11-30')],'2026-12-01',['HK','MEPC'],'2026-12-02'),null);
+  assert.equal(uploadedAttendanceCutoff([row('2026-12-01')],'2026-12-02',['HK','MEPC'],'2026-12-02'),'2026-12-01');
 });
 test('MTD reporting clips targets to the uploaded date but daily selection is preserved',async()=>{
   const f=fixture();

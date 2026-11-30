@@ -1,3 +1,4 @@
+import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
@@ -58,6 +59,7 @@ function SimpleTable({ columns, rows, empty = 'No authorized records found.' }) 
 // Use the same audited attendance aggregation as the MIS backend. Never turn
 // missing attendance/AOP coverage into a zero-percent data point.
 function dailyAttendanceTrend(report) {
+  if(Array.isArray(report?.trend))return report.trend.map(point=>({date:point.date,value:point.hk_pct}));
   if (!report?.summary?.cutoff || !Array.isArray(report.stores) ||
       !Array.isArray(report.rows) || !Array.isArray(report.aop)) return [];
   return monthDates(report.summary.cutoff).map(date => {
@@ -281,6 +283,7 @@ async function exportExcel(module,report,state) {
   const book=new ExcelJS.Workbook(),data=excelRows(module,report);
   const sheet=book.addWorksheet(data.name);sheet.addRow(data.headers);
   data.rows.forEach(row=>sheet.addRow(row));
+  if(module==='attendance-hk'&&report.summary){const summary=book.addWorksheet('Attendance summary');summary.addRows(attendancePeriodRows(report.summary));summary.addRows(attendanceExportRows(report.summary));}
   if(data.extra){const extra=book.addWorksheet(data.extra.name);extra.addRow(data.extra.headers);data.extra.rows.forEach(row=>extra.addRow(row));}
   await downloadUnified(book,'Retail_HK_MIS_'+state+'_'+module+'.xlsx');
 }

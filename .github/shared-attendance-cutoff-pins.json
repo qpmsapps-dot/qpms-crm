@@ -1,11 +1,22 @@
 {
   "schema": "shared-integrity.attendance-cutoff.v1",
-  "source_commit": "c0e142a13598c51b50008bee68ec861d0571d042",
+  "source_commit": "8f615cab9f1f1a67b119f356a27824b9fa718066",
   "files": {
-    "backend/services/retailAttendanceService.js": "79262e3f7e03dfd8d4d96fe86d9c69c6f81c52e3",
-    "backend/services/retailModuleReportService.js": "8621ad0847353c9ff287268e4303f72d8d63a464",
-    "backend/tests/retailAttendanceReportScope.test.js": "07649242ea5ccb281b5154c43e0ced3e5bfe29e1",
+    "backend/services/retailAttendanceService.js": "0420d5c7d31809b11cd70db63798719fbb02557f",
+    "backend/services/retailModuleReportService.js": "61197dfd19621baee2fb48ff868386a61de23f18",
+    "backend/services/retailMisService.js": "f6af618f024f1e75e132115044359dec0c9f4909",
+    "backend/shared/retailAttendanceReporting.js": "400accee96a410899a6f52b55987fe366524fce8",
+    "backend/tests/retailAttendanceReportScope.test.js": "88499f6458a61e8c87008eab3332fe806483e6de",
     "backend/tests/retailModuleReportService.test.js": "641479e8f76b5d241fb1fc226c44e8303b39e207",
-    "src/pages/reliance-retail/RetailDashboard.jsx": "79ec1c6aab0f60de454d063ee22e1bbf7bc93bd0"
+    "backend/tests/retailAttendancePhase4.test.js": "d9d57df4ce4f6713c97bbd7933695a6b78e99992",
+    "backend/tests/retailReportPerformance.test.js": "0c2969ef346f74d2d23d42ffd475572b3f6b0273",
+    "src/pages/reliance-retail/RetailDashboard.jsx": "1ca548a55f52a8359870b3e7e75e51a69be2c8e0",
+    "src/pages/reliance-retail/RetailAttendance.jsx": "aadf36e3d068ad289dc98708048996388253c515",
+    "src/pages/reliance-retail/RetailHkMisWorkspace.jsx": "67d08375e902fd41d9de692a9a8e8a138de8f16b",
+    "src/pages/reliance-retail/RetailMisWorkspace.jsx": "6694b0f4cadebbf173cc51c83eaeb37cb91e3588",
+    "src/utils/retailAttendanceExport.js": "7daad54f4d7ff1707f113ed11d0f6d1acd643902",
+    "tests/browser/retailAttendance.spec.js": "6019a76fd3c001696726e88b8978e87ab5430b48",
+    ".github/workflows/retail-attendance-exceptions.yml": "e14e559fc79de4aadec4f08ddda9506b95e1263a",
+    ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e"
   }
 }

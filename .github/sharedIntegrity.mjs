@@ -42,17 +42,18 @@ export function reviewedWorkflow(source,manifestHash,guardHash){
 export function verifyPayload({base,paths,pins,hash,workflow,baseWorkflow,manifestHash,trainingFiles={},dashboardFiles={},attendanceFiles={},baseMatchesShared=false}){
  const validBase=[mainBase,...(pins.integrationBases||[])].includes(base)||baseMatchesShared;
  const validManifest=pins.schema==='shared-integrity.v1'&&pins.base_sha===mainBase;
- const attendance=Object.keys(attendanceFiles).length>0;
- const training=Object.keys(trainingFiles).some(p=>paths.includes(p)&&!Object.hasOwn(pins.files||{},p)&&!Object.hasOwn(attendanceFiles,p));
+ // An edited shared application service is not proof that the optional Training release is present.
+ // Any partial or unapproved payload still fails the exact path/blob comparison below.
+ const training=['.github/trainingV2Guard.mjs','.github/workflows/reliance-training-v2.yml','.github/training-v2-pins.json'].some(p=>Object.hasOwn(trainingFiles,p)&&paths.includes(p));
  const dashboard=Object.keys(dashboardFiles).some(p=>paths.includes(p)&&!Object.hasOwn(pins.files||{},p));
  const files={...(training?trainingFiles:{}),...(dashboard?dashboardFiles:{}),...attendanceFiles,...pins.files};
  const expected=[...Object.keys(files),manifestPath,workflowPath];
  const missing=expected.filter(p=>!paths.includes(p));
  const unexpected=paths.filter(p=>!expected.includes(p));
- const mismatched=Object.keys(files).filter(p=>hash(p)!==files[p]);
+ const mismatched=Object.keys(files).filter(p=>{if(!paths.includes(p))return false;try{return hash(p)!==files[p];}catch{return true;}});
  let workflowMatches=false;
  try{workflowMatches=normalize(workflow)===reviewedWorkflow(baseWorkflow,manifestHash,hash(guardPath));}catch{/* fail closed */}
- return {ok:validBase&&validManifest&&workflowMatches&&!missing.length&&!unexpected.length&&!mismatched.length,validBase,validManifest,workflowMatches,training,dashboard,attendance,missing,unexpected,mismatched};
+ return {ok:validBase&&validManifest&&workflowMatches&&!missing.length&&!unexpected.length&&!mismatched.length,validBase,validManifest,workflowMatches,training,dashboard,missing,unexpected,mismatched};
 }
 export function verifyCheckout(base=mainBase,working=true){
  const paths=git(['diff','--name-only',mainBase,...(working?[]:['HEAD'])]).trim().split('\n').filter(Boolean);
@@ -71,8 +72,13 @@ export function verifyCheckout(base=mainBase,working=true){
  let baseMatchesShared=false;
  if(base&&![mainBase,...(pins.integrationBases||[])].includes(base)){
   const delta=git(['diff','--name-only',mainBase,base]).trim().split('\n').filter(Boolean);
-  const expected=[...Object.keys(pins.files),manifestPath,workflowPath];
-  baseMatchesShared=delta.length===expected.length&&expected.every(p=>delta.includes(p)&&git(['rev-parse',`${base}:${p}`]).trim()===hash(p));
+  // An integrated base may contain the complete reviewed dashboard and/or Training payload.
+  // Compare the exact path set and immutable bytes at that base; never trust a subset.
+  const baseHash=p=>git(['rev-parse',`${base}:${p}`]).trim();
+  try{
+   const sameRegistries=[manifestPath,guardPath,'.github/shared-training-pins.json','.github/shared-dashboard-pins.json'].every(p=>baseHash(p)===hash(p));
+   baseMatchesShared=sameRegistries&&verifyPayload({base:mainBase,paths:delta,pins,hash:baseHash,workflow:show(base,workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:baseHash(manifestPath),trainingFiles,dashboardFiles}).ok;
+  }catch{baseMatchesShared=false;}
  }
  return verifyPayload({base,paths:[...new Set(paths)],pins,hash,workflow:read(workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:hash(manifestPath),trainingFiles,dashboardFiles,attendanceFiles,baseMatchesShared});
 }
