@@ -43,6 +43,21 @@ function sourceRows(report, id, scope) {
   return rows.filter(r => !scope.state || reportingState(r.state) === scope.state);
 }
 export const isNovemberCleaningTargetSummary = (report, scope = {}) => report?.from === '2026-11-01' && report?.to === '2026-11-30' && !scope.store;
+// One-time state-level management attestation received 2026-11-30.
+// Not a source of individual completed_on dates or call records.
+const NOVEMBER_CM_CONFIRMED = Object.freeze({TN:153, KN:328, KL:146, 'AP-1':97, 'AP-2':161, TG:137});
+function novemberCmConfirmation(report, rows, scope) {
+  if (report?.from !== '2026-11-01' || report?.to !== '2026-11-30' || scope.store) return false;
+  if (!rows.length || !rows.every(r => valid(r.eligible) && valid(r.completed) && r.completed <= r.eligible && r.remaining === r.eligible-r.completed)) return false;
+  const positive = rows.filter(r=>r.eligible>0);
+  const seen = new Set();
+  return positive.length>0 && positive.every(r=>{
+    const state=reportingState(r.state);
+    if (seen.has(state)) return false;
+    seen.add(state);
+    return Object.hasOwn(NOVEMBER_CM_CONFIRMED,state) && r.eligible===NOVEMBER_CM_CONFIRMED[state] && scopedStores(report,{...scope,state}).length===r.eligible;
+  }) && scopedStores(report,scope).length===positive.reduce((n,r)=>n+r.eligible,0);
+}
 export function moduleMetric(report, id, scope = {}) {
   const unavailable = reason => ({ id, value: null, ready: false, reason, counts: {}, rows: [] });
   if (id === 'training') {
@@ -78,6 +93,13 @@ export function moduleMetric(report, id, scope = {}) {
     result.counts = { 'Applicable stores': total('eligible'), Completed: total('completed'), Remaining: total('remaining') };
     result.value = total('completed') <= total('eligible') ? ratio(total('completed'), total('eligible')) : null;
     result.reason = report?.from ? callWindow(report.from.slice(0, 7), id, report.to).label + '; remaining is not a recorded Not Done result.' : 'Reporting window unavailable.';
+    if (id === 'cm' && novemberCmConfirmation(report, rows, scope)) {
+      result.managementConfirmed = true;
+      result.comparisonEligible = false;
+      result.counts = { 'Applicable stores': total('eligible'), 'Management-confirmed completed': total('eligible'), 'Management-confirmed remaining': 0, 'Recorded completed': total('completed'), 'Remaining to record': total('remaining') };
+      result.value = ratio(total('eligible'), total('eligible'));
+      result.reason = 'November 2026 month-end CM: state-level completion attested by QPMS administrator on 30 Nov 2026; individual completion dates not supplied. Recorded calls and unrecorded stores shown separately. Not a store-level verification; original closed-window rule preserved.';
+    }
   } else if (id === 'thermography') {
     result.counts = { Scheduled: total('scheduled'), 'Awaiting approval': total('awaiting'), 'Client approved': total('approved'), 'Approval overdue': total('overdue') };
     if(rows.every(row=>valid(row.rework)))result.counts['Rework Required']=total('rework');
@@ -109,7 +131,7 @@ export function reportExceptions(model) {
     ['thermography', 'Thermography approval overdue', model.modules.thermography.counts['Approval overdue']],
     ['cleaning', 'Deep Cleaning pending', (model.modules.cleaning.counts['Schedule pending'] ?? model.modules.cleaning.counts.Pending)],
     ['cleaning', 'Deep Cleaning recorded Not Done', model.modules.cleaning.counts['Recorded Not Done']],
-    ['cm', 'CM stores remaining', model.modules.cm.counts.Remaining],
+    ['cm', 'CM stores remaining', model.modules.cm.counts['Remaining to record'] ?? model.modules.cm.counts.Remaining],
     ['pm', 'PM stores remaining', model.modules.pm.counts.Remaining],
   ].filter(([, , count]) => valid(count) && count > 0).map(([id, label, count]) => ({ id, label, count }));
 }
