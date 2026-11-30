@@ -42,6 +42,7 @@ function sourceRows(report, id, scope) {
   if(!rows)return null;
   return rows.filter(r => !scope.state || reportingState(r.state) === scope.state);
 }
+export const isNovemberCleaningTargetSummary = (report, scope = {}) => report?.from === '2026-11-01' && report?.to === '2026-11-30' && !scope.store;
 export function moduleMetric(report, id, scope = {}) {
   const unavailable = reason => ({ id, value: null, ready: false, reason, counts: {}, rows: [] });
   if (id === 'training') {
@@ -67,6 +68,12 @@ export function moduleMetric(report, id, scope = {}) {
     result.segments = valid(completed)?[{name:'Submitted reports',value:completed,color:'#22b573'}]:null;
     if(report.modules.cleaning.schedule_available===false){result.counts.Scheduled=null;result.counts.Pending=null;result.counts['Recorded Not Done']=null;}
     result.reason = 'Completed counts unique submitted reports by actual cleaning date, independently of schedules or FO verification. Scheduled and Pending retain schedule matching rules.';
+    if (isNovemberCleaningTargetSummary(report, scope)) {
+      const target = result.counts.Scheduled;
+      const balance = valid(target) && valid(completed) ? target - completed : null;
+      result.counts = { Scheduled: target, Completed: completed, 'Target balance': balance, 'Schedule pending': result.counts.Pending, 'Recorded Not Done': result.counts['Recorded Not Done'] };
+      result.reason = 'November 2026 only: target balance equals scheduled target minus all submitted reports (including independent reports); it is not the outstanding scheduled visits. Schedule pending retains the original matching rule. From December, strict schedule matching applies.';
+    }
   } else if (id === 'cm' || id === 'pm') {
     result.counts = { 'Applicable stores': total('eligible'), Completed: total('completed'), Remaining: total('remaining') };
     result.value = total('completed') <= total('eligible') ? ratio(total('completed'), total('eligible')) : null;
@@ -100,7 +107,7 @@ export function reportExceptions(model) {
   return [
     ['thermography', 'Thermography awaiting client approval', model.modules.thermography.counts['Awaiting approval']],
     ['thermography', 'Thermography approval overdue', model.modules.thermography.counts['Approval overdue']],
-    ['cleaning', 'Deep Cleaning pending', model.modules.cleaning.counts.Pending],
+    ['cleaning', 'Deep Cleaning pending', (model.modules.cleaning.counts['Schedule pending'] ?? model.modules.cleaning.counts.Pending)],
     ['cleaning', 'Deep Cleaning recorded Not Done', model.modules.cleaning.counts['Recorded Not Done']],
     ['cm', 'CM stores remaining', model.modules.cm.counts.Remaining],
     ['pm', 'PM stores remaining', model.modules.pm.counts.Remaining],
