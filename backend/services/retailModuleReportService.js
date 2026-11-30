@@ -3,7 +3,7 @@ import {assertRetailAccess,retailAccess} from './relianceRetailManagementService
 import {canonicalActivityStore,cleaningReport,completedTrainingReport,submittedCleaningReport} from '../shared/retailModuleReports.js';
 import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAccessService.js';
 import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
-import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance} from '../shared/retailAttendance.js';
+import {indiaToday,validDate,stateLabel,reportingState,summarizeAttendance,storeKey} from '../shared/retailAttendance.js';
 import {attendanceAccess} from './retailAttendanceService.js';
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
@@ -144,7 +144,15 @@ export async function retailModuleDashboard(client,profile,input={}) {
  const snapshot=await authorizedSnapshot(client,profile,range),modules={};
  const unavailable=reason=>({status:'unavailable',reason});
  try{
-  const scope=attendanceAccess(profile),stores=snapshot.stores.filter(s=>canonicalActivityStore(snapshot.stores,{retail_store_id:s.id,store_code:s.store_code})&&(!scope.state||stateLabel(s.state)===scope.state));
+  const scope=attendanceAccess(profile);
+  // Build a request-local canonical code inventory once; duplicate codes remain excluded.
+  const codes=new Map(),idsWithoutCode=new Map();
+  for(const s of snapshot.stores){
+   const code=storeKey(s.store_code);
+   codes.set(code,(codes.get(code)||0)+1);
+   idsWithoutCode.set(s.id,(idsWithoutCode.get(s.id)||0)+1);
+  }
+  const stores=snapshot.stores.filter(s=>(storeKey(s.store_code)?codes.get(storeKey(s.store_code))===1:idsWithoutCode.get(s.id)===1)&&(!scope.state||stateLabel(s.state)===scope.state));
   const ids=new Set(stores.map(s=>s.id));
   const summary=summarizeAttendance({stores,attendance:(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id)),aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)),cutoff:range.to});
   modules.attendance={status:'ready',rows:summary.states,total:summary.total};
