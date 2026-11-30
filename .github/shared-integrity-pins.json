@@ -24,6 +24,12 @@
     "tests/thermographyFullstackGuard.test.js": "bf74539f025e1b9ab33d2daf3addef5664b1fc06",
     "tests/thermographyReports.test.js": "c2cac5aebf2593cbffd3df89299955a4748175c7",
     ".github/shared-dashboard-pins.json": "a27a9136d13a24f4074e27ef539174fc2475a12f",
-    "tests/sharedDashboardIntegrity.test.js": "6d6b1417bba645345a21dd85c09d89ba37dc507e"
+    "tests/sharedDashboardIntegrity.test.js": "a93c33789f46a0cc3ecce6a237062c7e62dbad41",
+    "backend/services/retailModuleReportService.js": "b26fe08a6025b72055956185fc7b7d51145cdf67",
+    "backend/shared/retailModuleReports.js": "def40a4597533ce10b941fead2be1fb9edc5e955",
+    "backend/tests/retailReportPerformance.test.js": "87833b276312f26951cdd1f3b82af783b02d5854",
+    "supabase/proposals/retail_dashboard_lightweight_snapshot.sql": "21f9037c676ccb55f6dbb796df74efed8fa03c66",
+    "backend/tests/retailDashboardSnapshotPostgres.test.js": "e7c2491a169992946fdd48af73ec9c232fd39ce9",
+    ".github/workflows/retail-dashboard-performance.yml": "4638749f475a3d3da4361b684d3b896f408b7123"
   }
 }

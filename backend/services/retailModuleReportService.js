@@ -34,7 +34,7 @@ async function dashboardSnapshot(client,profile,range){
  }catch(e){
   if(e.code==='42501')throw Object.assign(fail(403,'Verified Retail state/store permission required.'),{code:e.code});
   // Only a missing installation may fall back; permission and data failures must not.
-  if(['PGRST202','42883'].includes(e.code))return authorizedSnapshot(client,profile,range);
+  if(e.code==='PGRST202')return authorizedSnapshot(client,profile,range);
   throw e;
  }
 }

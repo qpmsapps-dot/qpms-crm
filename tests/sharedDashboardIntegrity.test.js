@@ -38,7 +38,7 @@ test('dashboard content does not replace the optional Training authorization', (
 
 test('shared reporting changes do not activate the absent optional Training release or get authorized', () => {
   const trainingFiles = JSON.parse(fs.readFileSync('.github/shared-training-pins.json', 'utf8')).files;
-  const p = 'backend/services/retailModuleReportService.js';
+  const p = 'backend/services/trainingService.js';
   assert.ok(trainingFiles[p]);
   const result = verifyPayload({ ...fixture, trainingFiles, paths: [...fixture.paths, p], hash: x => {
     if (!Object.hasOwn(files, x)) throw Error('Unexpected lookup of absent optional file: ' + x);
