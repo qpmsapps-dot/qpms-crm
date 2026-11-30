@@ -145,12 +145,23 @@ export async function retailModuleDashboard(client,profile,input={}) {
  const snapshot=await authorizedSnapshot(client,profile,range),modules={};
  const unavailable=reason=>({status:'unavailable',reason});
  try{
-  const scope=attendanceAccess(profile),stores=snapshot.stores.filter(s=>canonicalActivityStore(snapshot.stores,{retail_store_id:s.id,store_code:s.store_code})&&(!scope.state||stateLabel(s.state)===scope.state));
+  const scope=attendanceAccess(profile);
+  const grantedStates=scope.states ? new Set(scope.states.map(stateLabel)) : null;
+  const stores=snapshot.stores.filter(s=>canonicalActivityStore(snapshot.stores,{retail_store_id:s.id,store_code:s.store_code})&&(!scope.state||stateLabel(s.state)===scope.state)&&(!grantedStates||grantedStates.has(stateLabel(s.state))));
   const ids=new Set(stores.map(s=>s.id));
-  const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id));
+  const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id)&&!r.superseded_at&&['HK','MEPC'].includes(r.class));
   const cutoff=uploadedAttendanceCutoff(attendance,range.to);
-  const summary=summarizeAttendance({stores,attendance,aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)),cutoff:cutoff||range.to});
-  const november=novemberStateAttendanceSummary({stores,attendance,cutoff:cutoff||range.to});
+  const summary=summarizeAttendance({stores,attendance,aop:(snapshot.aop||[]).filter(r=>ids.has(r.retail_store_id)&&!r.superseded_at),cutoff:cutoff||range.to});
+  // The installed snapshot authorizes complete geographic states, not zones.
+  // November TN targets combine TN and PY; never apply them to one geography.
+  // If canonical identity or an additional role constraint removes stores from
+  // an included reporting region, use only its approved store-level budgets.
+  const geographies=new Set(stores.map(s=>stateLabel(s.state)));
+  const regions=new Set(stores.map(s=>reportingState(s.state)));
+  const completeRegionScope=stores.length>0&&!scope.mis&&
+   (!regions.has('TN')||(geographies.has('TN')&&geographies.has('PY')))&&
+   snapshot.stores.every(s=>!regions.has(reportingState(s.state))||ids.has(s.id));
+  const november=completeRegionScope?novemberStateAttendanceSummary({stores,attendance,cutoff:cutoff||range.to}):null;
   modules.attendance={status:'ready',rows:november?.states||summary.states,total:november?.total||summary.total,attendance_cutoff:cutoff};
  }catch{modules.attendance=unavailable('Attendance is unavailable in this authorized scope.');}
  try{
