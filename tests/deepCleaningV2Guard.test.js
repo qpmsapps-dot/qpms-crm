@@ -94,5 +94,5 @@ test('current shared Deep Cleaning checkout verifies the complete pinned payload
  const {mainBase,verifyCheckout}=await import('../.github/sharedIntegrity.mjs');
  assert.deepEqual(verifyCurrent(mainBase,true),verifyCheckout(mainBase,true));
  assert.equal(verifyCurrent(mainBase,true).ok,true);
- assert.equal(verifyCurrent('0'.repeat(40),true).ok,false);
+ assert.throws(()=>verifyCurrent('0'.repeat(40),true),/bad object|Command failed/);
 });
