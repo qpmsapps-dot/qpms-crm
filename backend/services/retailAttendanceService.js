@@ -216,6 +216,18 @@ export async function commitRetailAttendance(client, profile, input) {
     p_reason: String(input.reason || '').trim().slice(0, 500), p_preview_key: input.preview_key }));
 }
 
+// Limit MTD calculations to actual uploaded dates in the requested month.
+export function uploadedAttendanceCutoff(attendance, requestedCutoff) {
+  const from = requestedCutoff.slice(0, 7) + '-01';
+  let latest = null;
+  for (const row of attendance) {
+    const date = row.attendance_date;
+    if (!row.superseded_at && ['HK', 'MEPC'].includes(row.class) && typeof date === 'string' &&
+        date >= from && date <= requestedCutoff && (!latest || date > latest)) latest = date;
+  }
+  return latest;
+}
+
 export async function retailAttendanceReport(client, profile, input = {}) {
   let cutoff = input.cutoff ? validDate(input.cutoff) : null;
   if (cutoff && cutoff > indiaToday()) throw attendanceError(400, 'Future attendance cutoff is not supported.');
@@ -239,6 +251,9 @@ export async function retailAttendanceReport(client, profile, input = {}) {
   }
   const from = input.view === 'daily' ? cutoff : `${cutoff.slice(0, 7)}-01`;
   const source = await data(client.rpc('rpc_retail_attendance_report_source', { p_store_ids: selected.map(s => s.id), p_from: from, p_to: cutoff }));
+  const requestedCutoff = cutoff;
+  const latestUploaded = uploadedAttendanceCutoff(source.attendance, cutoff);
+  if (input.view !== 'daily' && latestUploaded) cutoff = latestUploaded;
   const visibleStores=selected.filter(s => s.status === 'Active' || source.attendance.some(r => r.retail_store_id === s.id) || source.aop.some(r => r.retail_store_id === s.id));
   const summary = summarizeAttendance({ stores: visibleStores,
     attendance: source.attendance, aop: source.aop, cutoff, view: input.view || 'mtd' });
@@ -282,7 +297,7 @@ export async function retailAttendanceReport(client, profile, input = {}) {
       };
     });
   }
-  return { ...summary, trend,trend_latest_imported_date:trendSource.latest_date,
+  return { ...summary, requested_cutoff: requestedCutoff, attendance_cutoff: latestUploaded, trend,trend_latest_imported_date:trendSource.latest_date,
     employee_counts: source.employee_counts || null, available_states: states, latest_imported_date: source.latest_date, can_upload: scope.admin,
     aop_mapping_blocked: 'Budget workbook has conflicting proposed/current/WO and regional sources. Approved sheet, component totals and effective dates must be confirmed before AOP import.' };
 }
