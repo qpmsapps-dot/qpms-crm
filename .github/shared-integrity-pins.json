@@ -25,6 +25,6 @@
     "tests/thermographyReports.test.js": "c2cac5aebf2593cbffd3df89299955a4748175c7",
     ".github/shared-dashboard-pins.json": "a27a9136d13a24f4074e27ef539174fc2475a12f",
     "tests/sharedDashboardIntegrity.test.js": "635fbd059ebbc6e862d7cbc3019826878c491780",
-    ".github/shared-attendance-cutoff-pins.json": "a30a85187f2f27a06590d3d1982f0d2e5f8ef8d2"
+    ".github/shared-attendance-cutoff-pins.json": "1c86d6ff84b9927feb016589e56d1c2105e9973f"
   }
 }
