@@ -27,6 +27,7 @@ export function trainingOverview(rows) {
     total: operational.length,
     hk: operational.filter(r => r.training_class === 'HK').length,
     mepc: operational.filter(r => r.training_class === 'MEPC').length,
+    pc: operational.filter(r => r.training_class === 'PC').length,
     attendees: known.reduce((n, r) => n + r.attendee_count, 0),
     attendeeCoverage: known.length,
     withEvidence: operational.filter(r => trainingEvidenceState(r) === 'Available').length,
