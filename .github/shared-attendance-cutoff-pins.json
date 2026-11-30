@@ -1,0 +1,11 @@
+{
+  "schema": "shared-integrity.attendance-cutoff.v1",
+  "source_commit": "763c8eddf8ebf0042478d7e1d2501f8179aa3c4e",
+  "files": {
+    "backend/services/retailAttendanceService.js": "79262e3f7e03dfd8d4d96fe86d9c69c6f81c52e3",
+    "backend/services/retailModuleReportService.js": "919b40f93595d7f5f3b2daa961bc81a8bb66c65d",
+    "backend/tests/retailAttendanceReportScope.test.js": "07649242ea5ccb281b5154c43e0ced3e5bfe29e1",
+    "backend/tests/retailModuleReportService.test.js": "ce593f1aae272a41f61aa9f779b1cd308cc6e49b",
+    "src/pages/reliance-retail/RetailDashboard.jsx": "79ec1c6aab0f60de454d063ee22e1bbf7bc93bd0"
+  }
+}
