@@ -35,51 +35,44 @@ export async function buildCleaningWorkbook(data,{title,scope}) {
   sheet('Warnings',['Warning'],data.warnings.length?data.warnings.map(w=>[w]):[['No export warnings. Photographs are embedded in PowerPoint, not Excel.']]);
   return book;
 }
-export async function buildCleaningPresentation(data,{title,scope}) {
-  const {default:PptxGenJS}=await import('pptxgenjs'),pptx=new PptxGenJS();pptx.layout='LAYOUT_WIDE';pptx.author='myQPMS';pptx.company='QPMS';pptx.title=title;pptx.subject='Reliance Retail Deep Cleaning';pptx.lang='en-IN';pptx.theme={headFontFace:'Aptos',bodyFontFace:'Aptos',lang:'en-IN'};
-  const chunks=(items,n)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
-  const slide=heading=>{const s=pptx.addSlide();s.background={color:'FFFFFF'};s.addText(heading,{x:.55,y:.35,w:12.2,h:.9,fontSize:29,bold:true,color:'185AA6',margin:0,fit:'resize'});s.addText('myQPMS | Reliance Retail Deep Cleaning',{x:.55,y:7.08,w:12,h:.22,fontSize:10,color:'64748B',margin:0});return s;};
-  const pages=(heading,items)=>{const lines=items.flatMap(item=>text(item).match(/.{1,88}(?:\s|$)|.{1,88}/g)||['']);for(const batch of chunks(lines,10)){const s=slide(heading);s.addText(batch.join('\n'),{x:.6,y:1.55,w:12,h:5.15,fontSize:18,color:'183153',margin:0,paraSpaceAfterPt:10,valign:'top'});}};
-  pages(title,[scope,`${data.records.length} persisted submitted records`,'Actual cleaning dates; independent of scheduled KPIs.',data.plans?`${data.plans.filter(p=>p.status!=='Cancelled').length} schedules | ${data.plans.filter(p=>p.status==='Completed'&&p.submissionIds.length).length} completed schedules`:'Schedule data unavailable',...(!data.records.length?['No submitted records match this selection.']:[])]);
-  for(const group of chunks(cleaningScheduleTotals(data),8))slide('State-wise scheduled work').addTable([['State','Schedules','Completed','Pending','Reports'],...group.map(r=>[r.state,r.scheduled,r.done,r.pending,r.reports])],{x:.6,y:1.55,w:12,h:4.9,fontSize:16,border:{pt:.5,color:'DCE5F1'},autoPage:false});
-  for(const group of chunks(data.plans||[],8))slide('Scheduled store completion').addTable([['Store','Scheduled','Actual visit','Status','FO'],...group.map(p=>[`${text(p.storeCode)} - ${text(p.storeName)}`,text(p.scheduledDate),text(p.actualDate),p.status,text(p.fo||p.employeeCode)])],{x:.6,y:1.55,w:12,h:4.9,fontSize:13,border:{pt:.5,color:'DCE5F1'},autoPage:false});
-  for(const group of chunks(cleaningExportTotals(data.records,'state'),10))slide('State-wise overview').addTable([['State','Submitted records'],...group.map(g=>[g.state,g.count])],{x:.6,y:1.55,w:12,h:4.9,fontSize:18,border:{pt:.5,color:'DCE5F1'},autoPage:false});
-  for(const group of chunks(cleaningExportTotals(data.records,'store'),8))slide('Store-wise overview').addTable([['State','Store Code','Store Name','Records'],...group.map(g=>[g.state,g.storeCode,g.storeName,g.count])],{x:.6,y:1.55,w:12,h:4.9,fontSize:16,border:{pt:.5,color:'DCE5F1'},autoPage:false});
+export async function buildCleaningPresentation(data) {
+  const {default:PptxGenJS}=await import('pptxgenjs'),pptx=new PptxGenJS();
+  pptx.layout='LAYOUT_WIDE';pptx.title='Deep Cleaning';pptx.subject='Deep Cleaning';pptx.lang='en-IN';
+  pptx.author='';pptx.company='';pptx.theme={headFontFace:'Garamond',bodyFontFace:'Garamond',lang:'en-IN'};
+  const addSlide=(record)=>{
+    const s=pptx.addSlide();s.background={color:'FFFFFF'};
+    s.addText('DEEP CLEANING',{x:.45,y:.25,w:12.43,h:.52,fontFace:'Garamond',fontSize:30,bold:true,color:'185AA6',align:'center',margin:0});
+    if(record)s.addText(`Store Code: ${text(record.storeCode)} | Store Name: ${text(record.storeName)}`,{x:.45,y:.86,w:12.43,h:.45,fontFace:'Garamond',fontSize:20,bold:true,color:'183153',align:'center',margin:0,fit:'shrink'});
+    return s;
+  };
   const ordered=[...data.records,...(data.linkedRecords||[])].sort((a,b)=>text(a.state).localeCompare(text(b.state))||text(a.storeCode).localeCompare(text(b.storeCode))||text(a.date).localeCompare(text(b.date)));
   for(const r of ordered) {
-    pages(`Deep Cleaning | ${text(r.storeCode)}`,[`Store: ${text(r.storeName)}`,`Scope: ${text(r.scope||'Actual-period report')}`,`State: ${text(r.state)} | Scheduled date: ${text(r.scheduledDate)} | Actual cleaning date: ${text(r.date)}`,`FO: ${text(r.fo)} | Employee code: ${text(r.employeeCode)}`,`Status: ${text(r.status)} | Submitted: ${text(r.submittedAt)}`,`Submission: ${r.id}`,`Evidence: ${r.evidenceStatus}`]);
-    // Align independently ordered before/after photographs for visual review.
-    // Matching positions do not assert that two photographs depict the same area.
-    const before=r.evidence.filter(e=>e.type==='before'&&e.image);
-    const after=r.evidence.filter(e=>e.type==='after'&&e.image);
-    const count=Math.max(before.length,after.length);
-    if(!count)pages(`Photo evidence | ${text(r.storeCode)}`,[
-      'No authorized Before or After photographs available in this export.',
-      r.evidenceStatus,'See export warnings for missing evidence or access failures.'
-    ]);
+    // Preserve evidence order within each category, including unavailable slots.
+    // Position is a presentation convention, not verification of the same area.
+    const before=r.evidence.filter(e=>e.type==='before');
+    const after=r.evidence.filter(e=>e.type==='after');
+    const count=Math.max(1,before.length,after.length);
     for(let i=0;i<count;i++){
-      const sheet=slide(`Deep Cleaning Evidence | ${text(r.storeCode)}`);
-      sheet.addText(`Store Code: ${text(r.storeCode)}  |  Visit Date: ${text(r.date)}  |  Evidence uploaded: ${text(r.uploadedAt)}`,{
-        x:.6,y:1.15,w:12.1,h:.35,fontSize:13,color:'183153',margin:0,fit:'shrink'
-      });
-      sheet.addText('BEFORE',{x:.6,y:1.6,w:5.85,h:.35,fontSize:17,bold:true,color:'185AA6',align:'center'});
-      sheet.addText('AFTER',{x:6.85,y:1.6,w:5.85,h:.35,fontSize:17,bold:true,color:'185AA6',align:'center'});
-      const pair=[[before[i],.6,'Before'],[after[i],6.85,'After']];
-      for(const [e,x,label] of pair){
-        if(!e){sheet.addText('No corresponding image',{x,y:2.15,w:5.85,h:3.6,fontSize:13,color:'64748B',align:'center',valign:'mid'});continue;}
-        sheet.addImage({data:e.image,...containTrainingPhoto(e.width,e.height,x,2.1,5.85,3.85)});
-        sheet.addText(`${label} Image ${i+1}`,{x,y:6.05,w:5.85,h:.3,fontSize:13,bold:true,color:'183153',align:'center',margin:0});
-        sheet.addNotes(`Submission ${r.id}; ${label}; evidence ${e.id}; ${e.reference}. Display-order alignment only; not a verified image pair.`);
+      const s=addSlide(r);
+      const notes=[`Submission ${r.id}; images aligned by sequence only, not verified pairs.`,r.evidenceStatus||'Evidence status unavailable'];
+      if(r.scope&&r.scope!=='Actual-period report')notes.push(r.scope);
+      for(const [e,x,label] of [[before[i],.45,'BEFORE'],[after[i],6.84,'AFTER']]){
+        const w=6.04;
+        s.addText(label,{x,y:1.43,w,h:.40,fontFace:'Garamond',fontSize:23,bold:true,color:'185AA6',align:'center',margin:0});
+        if(e?.image)s.addImage({data:e.image,...containTrainingPhoto(e.width,e.height,x,1.95,w,5.17)});
+        else s.addText(e?'Image unavailable':'No image recorded',{x,y:1.95,w,h:5.17,fontFace:'Garamond',fontSize:18,color:'64748B',align:'center',valign:'mid',margin:0});
+        if(e)notes.push(`${label}; evidence ${e.id}; ${e.reference}; ${e.access}`);
       }
-      sheet.addText('Images aligned by sequence only; locations are not independently matched.',{
-        x:.6,y:6.55,w:12,h:.25,fontSize:9,color:'64748B',margin:0
-      });
+      if(i===0){
+        const supporting=r.evidence.filter(e=>!['before','after'].includes(e.type));
+        notes.push(...supporting.map(e=>`Supporting evidence: ${text(e.type)} | ${text(e.fileName)} | ${e.access}`));
+        notes.push('Supporting files remain available through the authenticated dashboard.');
+      }
+      if(r===ordered[ordered.length-1]&&i===count-1)notes.push(...(data.warnings||[]));
+      s.addNotes(notes.join('\n'));
     }
-    const supporting=r.evidence.filter(e=>!['before','after'].includes(e.type));
-    pages(`Supporting evidence | ${text(r.storeCode)}`,supporting.length?supporting.map(e=>`${text(e.type)} | ${text(e.fileName)} | ${e.access}`):['Supporting evidence: Not recorded or unavailable.']);
-    for(const batch of chunks(supporting.filter(e=>e.image),2)){const s=slide(`Supporting photograph | ${text(r.storeCode)}`);for(const [i,e] of batch.entries()){const x=.6+i*6.15,w=batch.length===1?12:5.85;s.addImage({data:e.image,...containTrainingPhoto(e.width,e.height,x,1.6,w,4.5)});s.addText(text(e.fileName),{x,y:6.25,w,h:.45,fontSize:12,margin:0,fit:'resize'});}}
   }
-  pages('Evidence access and export warnings',['Supporting documents remain available through the authenticated dashboard. PDFs are listed, not embedded. No temporary signed URLs are retained.',...(data.warnings.length?data.warnings:['No export warnings.'])]);
+  if(!ordered.length){const s=addSlide();s.addText('No submitted records match this selection.',{x:.45,y:2.6,w:12.43,h:.7,fontFace:'Garamond',fontSize:20,color:'64748B',align:'center'});s.addNotes((data.warnings||[]).join('\n'));}
   return pptx;
 }
 export async function downloadCleaningExport(data,{format,filename,...options}) {
