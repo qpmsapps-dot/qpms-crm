@@ -60,7 +60,7 @@ test('completed Training totals read beyond 200 rows in bounded batches and reta
  tables.training_sessions.push({...tables.training_sessions[0],id:'outside-envelope'});
  tables.training_sessions[0].access_client_code='other';
  const result=await retailCompletedTraining(client,{...admin,employee_code:'ADMIN'},range);
- assert.equal(result.complete,true);assert.equal(result.rows.length,500);assert.deepEqual(result.total,{hk:250,mepc:250});
+ assert.equal(result.complete,true);assert.equal(result.rows.length,500);assert.deepEqual(result.total,{hk:250,mepc:250,pc:0});
  assert.equal(calls.filter(c=>c.table==='training_sessions').length,3);assert.ok(calls.filter(c=>c.table==='training_sessions').every(c=>c.last-c.first<200));
 });
 test('dashboard uses scoped actual data and keeps absent CM/PM/Thermography sources unavailable',async()=>{
@@ -174,7 +174,7 @@ test('legacy Training identities resolve only inside the preserved employee/clie
  tables.training_sessions[2]={...tables.training_sessions[2],retail_store_id:null,store_code_snapshot:null,store_id:'unknown'};
  tables.training_sessions.push({...tables.training_sessions[0],id:'outside-envelope'});
  const report=await retailCompletedTraining(client,{...admin,employee_code:'ADMIN'},range);
- assert.equal(report.rows.length,3);assert.equal(report.exceptions.length,1);assert.deepEqual(report.total,{hk:1,mepc:2});
+ assert.equal(report.rows.length,3);assert.equal(report.exceptions.length,1);assert.deepEqual(report.total,{hk:1,mepc:2,pc:0});
  assert.ok(!report.rows.some(r=>r.id==='outside-envelope'));
  tables.store_master[0].state='KA';
  assert.equal((await retailCompletedTraining(client,{...admin,employee_code:'ADMIN'},range)).rows.length,2);
@@ -183,5 +183,22 @@ test('legacy Training identities resolve only inside the preserved employee/clie
 test('Training reads more than 1000 employee envelopes and retains separate HK/MEPC counts',async()=>{
  const {client}=trainingFixture(1201);
  const result=await retailCompletedTraining(client,{...admin,employee_code:'ADMIN'},range);
- assert.equal(result.rows.length,1201);assert.deepEqual(result.total,{hk:601,mepc:600});
+ assert.equal(result.rows.length,1201);assert.deepEqual(result.total,{hk:601,mepc:600,pc:0});
+});
+
+test('Pest Control reporting uses the same authorized employee and client envelope and dashboard counts',async()=>{
+ const {client,tables}=trainingFixture(4);
+ tables.training_categories.push({id:'pc',code:'pest_control'},{id:'other',code:'unknown_category'});
+ tables.training_sessions[0].category_id='pc';
+ tables.training_sessions[1].category_id='pc';tables.training_sessions[1].access_client_code='other';
+ tables.training_sessions[2].category_id='other';
+ tables.training_sessions.push({...tables.training_sessions[0],id:'outside-pc-envelope'});
+ const profile={...admin,employee_code:'ADMIN'};
+ const result=await retailCompletedTraining(client,profile,range);
+ assert.deepEqual(result.total,{hk:0,mepc:1,pc:1});
+ assert.equal(result.exceptions.length,1);
+ assert.ok(!result.rows.some(r=>r.id==='outside-pc-envelope'||r.id==='training-1'));
+ const dashboard=await retailModuleDashboard(client,profile,range);
+ assert.equal(dashboard.modules.pest_training.status,'ready');
+ assert.equal(dashboard.modules.pest_training.rows[0].completed,1);
 });
