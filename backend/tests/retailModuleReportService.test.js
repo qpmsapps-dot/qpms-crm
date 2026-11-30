@@ -185,3 +185,17 @@ test('Training reads more than 1000 employee envelopes and retains separate HK/M
  const result=await retailCompletedTraining(client,{...admin,employee_code:'ADMIN'},range);
  assert.equal(result.rows.length,1201);assert.deepEqual(result.total,{hk:601,mepc:600});
 });
+
+test('November dashboard uses uploaded date and the existing Central MIS state targets',async()=>{
+ const {client}=trainingFixture(0);
+ const attendance=Array.from({length:29},(_,i)=>['HK','MEPC'].map(kind=>({retail_store_id:'s',attendance_date:'2026-11-'+String(i+1).padStart(2,'0'),class:kind,credit:1}))).flat();
+ client.rpc=async name=>name==='rpc_retail_unified_snapshot'?{data:{...snapshot,attendance,aop:[]}}:{error:{code:'42P01'}};
+ const result=await retailModuleDashboard(client,{...admin,employee_code:'ADMIN'},{from:'2026-11-01',to:'2026-11-30'});
+ const report=result.modules.attendance;
+ assert.equal(report.attendance_cutoff,'2026-11-29');
+ assert.equal(report.rows[0].hk_target,296.5*29);
+ assert.equal(report.rows[0].mepc_target,56*25);
+ assert.equal(report.rows[0].complete,true);
+ assert.equal(report.rows[0].hk_actual,29);
+ assert.equal(result.to,'2026-11-30');
+});
