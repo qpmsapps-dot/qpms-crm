@@ -85,7 +85,28 @@ test('individual and monthly XLSX/PPTX are genuine packages with correct typed d
     const reopened=new ExcelJS.Workbook();await reopened.xlsx.load(bytes);assert.equal(reopened.worksheets.length,7);assert.equal(reopened.getWorksheet('Submissions').getCell('C2').value,'0012');assert.ok(reopened.getWorksheet('Submissions').getCell('E2').value instanceof Date);assert.equal(reopened.getWorksheet('Submissions').getCell('J2').value,3);
     const deck=await buildCleaningPresentation(data,options),ppt=await deck.write({outputType:'nodebuffer'});await writeFile(path.join(out,`SYNTHETIC_${mode}.pptx`),ppt);
     for(const packageBytes of [bytes,ppt]){const zip=await JSZip.loadAsync(packageBytes);const xml=(await Promise.all(Object.keys(zip.files).filter(p=>p.endsWith('.xml')||p.endsWith('.rels')).map(p=>zip.file(p).async('string')))).join('\n');assert.equal(xml.includes('NEVER_RETAIN'),false);assert.equal(xml.includes('https://example.invalid'),false);assert.ok(xml.includes('0012'));}
-    const zip=await JSZip.loadAsync(ppt);assert.ok(Object.keys(zip.files).some(p=>p.startsWith('ppt/media/')));const slides=(await Promise.all(Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).map(p=>zip.file(p).async('string')))).join('');assert.ok(slides.includes('BEFORE'));assert.ok(slides.includes('AFTER'));assert.ok(slides.includes('SYNTHETIC_checklist.pdf'));
+    const zip=await JSZip.loadAsync(ppt);assert.ok(Object.keys(zip.files).some(p=>p.startsWith('ppt/media/')));const slides=(await Promise.all(Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).map(p=>zip.file(p).async('string')))).join('');assert.ok(slides.includes('BEFORE'));assert.ok(slides.includes('AFTER'));assert.equal(slides.includes('SYNTHETIC_checklist.pdf'),false);const notes=(await Promise.all(Object.keys(zip.files).filter(p=>/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(p)).map(p=>zip.file(p).async('string')))).join('');assert.ok(notes.includes('SYNTHETIC_checklist.pdf'));
   }
   assert.match(cleaningExportFilename({format:'xlsx',month:'2026-11',range}),/2026-11.xlsx$/);
+});
+
+test('PPT is photo-only with one comparison per slide and Garamond, including missing sides',async()=>{
+ const data=await collectCleaningExport({rows:[row()],params:range,request:fixture().request,photos:true,readPhoto});
+ const record=data.records[0];const before=record.evidence.find(e=>e.type==='before');
+ record.evidence.push({...before,id:'extra-before'});
+ const deck=await buildCleaningPresentation(data,{title:'Private test title',scope:'November 2026'});
+ const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}));
+ const names=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).sort();
+ assert.equal(names.length,2);
+ const slides=await Promise.all(names.map(p=>zip.file(p).async('string')));
+ for(const xml of slides){
+  for(const label of ['DEEP CLEANING','Store Code: 0012','Store Name:','BEFORE','AFTER','Garamond'])assert.ok(xml.includes(label),label);
+  for(const label of ['Reliance Retail','myQPMS','QPMS','2026-11','Synthetic FO','Supporting evidence','State-wise','Private test title'])assert.equal(xml.includes(label),false,label);
+ }
+ assert.equal((slides[0].match(/<p:pic>/g)||[]).length,2);
+ assert.equal((slides[1].match(/<p:pic>/g)||[]).length,1);
+ assert.ok(slides[1].includes('No image recorded'));
+ const empty=await buildCleaningPresentation({records:[],warnings:['No records']});
+ const emptyZip=await JSZip.loadAsync(await empty.write({outputType:'nodebuffer'}));
+ assert.equal(Object.keys(emptyZip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).length,1);
 });

@@ -1,6 +1,6 @@
 {
   "schema": "shared-integrity.dashboard.v1",
-  "source_commit": "10cb028a458c40e51e832a0df970fd7b8139b864",
+  "source_commit": "410050344cb7fe1d22c98454e38797a2791b9bfe",
   "files": {
     "docs/retail-operations-dashboard-redesign.md": "0a3f3d5e70d3b94b52e0c8f644800532e6f41ea4",
     "src/pages/reliance-retail/RetailDashboard.jsx": "56fb16fcfc396db4fcba13adb6b957f182fb1bc0",
@@ -10,6 +10,12 @@
     "tests/retailOosAgeingBrowser.test.js": "ff21011b595e80b6ec1ad7d6e008823056aad040",
     "tests/retailOosUiPresentationBrowser.test.js": "0780ee3a756664316e64cb27e2989e4ff974609e",
     "src/utils/retailExecutiveReport.js": "64bddfe3aaac0d2b9d77fda92b2804aa0cc10ef9",
-    "tests/retailExecutiveReport.test.js": "820bcf97e3d358d38dc0627b6dba03d9e34024d0"
+    "tests/retailExecutiveReport.test.js": "820bcf97e3d358d38dc0627b6dba03d9e34024d0",
+    "src/utils/deepCleaningExportFiles.js": "ff0193ddce41adcdf91342cfbad3d71edc0d6be8",
+    "src/pages/reliance-retail/RetailHkMisWorkspace.jsx": "bc9b8d034e14b81c277c34373f960f65611df063",
+    "tests/deepCleaningExports.test.js": "40904699b610e6275b14aed42dd76d228154f988",
+    ".github/deepCleaningV2Guard.mjs": "c293d9ce3e9bde080945fe704e1dccd0ec49dd59",
+    "tests/browser/hkMisWorkspace.spec.js": "6c78fa83690eefd0d4404b9d5ee5c73595ed7088",
+    "tests/deepCleaningV2Guard.test.js": "f001779890972ea1cbf861558772d2b454c7548a"
   }
 }

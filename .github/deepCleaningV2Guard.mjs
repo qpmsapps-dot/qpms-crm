@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {verifyCheckout as verifySharedCheckout} from './sharedIntegrity.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {approvedBase as correctionBase,manifestPath as correctionManifest,verifyCurrent as verifyCorrection} from './retailAttendanceCorrectionGuard.mjs';
@@ -91,6 +92,9 @@ function verifyCompletedChain(working){
  return {...current,ok:current.ok&&historicalCompleted.ok,historicalCompleted};
 }
 export function verifyCurrent(base,working=false){
+ // Current shared releases use the complete exact-blob authorization contract.
+ // Historical releases retain their original independent verifier below.
+ if(fs.existsSync('.github/shared-integrity-pins.json'))return verifySharedCheckout(base,working);
  if(base===correctionBase&&fs.existsSync(correctionManifest))return verifyCorrection(base,working);
  if(base===attendanceBase&&fs.existsSync(attendanceManifest))return verifyAttendance(base,working);
  if(base===percentageBase&&fs.existsSync(percentageManifest))return verifyPercentage(base,working);
