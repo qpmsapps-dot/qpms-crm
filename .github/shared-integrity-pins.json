@@ -3,7 +3,8 @@
   "base_sha": "eff30bf06e8d9c66c9fc03be8e5b7b9866b0bab4",
   "integrationBases": [
     "6db290b91612663c2b66c1b7ce2d7a1fb7ce817d",
-    "696a9792df7a2a92d078c00d69bf7de14ffec1d2"
+    "696a9792df7a2a92d078c00d69bf7de14ffec1d2",
+    "280466d91c4adf01f7bc5551361b8d1dffe1ce17"
   ],
   "files": {
     ".github/retailAttendanceCorrectionGuard.mjs": "f59345fc306c6e78e9cbaca4afcb61cee97a0830",
@@ -20,7 +21,7 @@
     "tests/sharedIntegrity.test.js": "febacc3933b6cfbabaa42e8a99b8347304856eea",
     "tests/thermographyFullstackGuard.test.js": "bf74539f025e1b9ab33d2daf3addef5664b1fc06",
     "tests/thermographyReports.test.js": "c2cac5aebf2593cbffd3df89299955a4748175c7",
-    ".github/shared-dashboard-pins.json": "155ac980749b406cb66c1bffc2809c674ab47d7f",
+    ".github/shared-dashboard-pins.json": "1b36ba891f9e40677cad88d39fe27df57d9342a5",
     "tests/sharedDashboardIntegrity.test.js": "4fa981642a50ddec0279802505c823c4f5815c27"
   }
 }
