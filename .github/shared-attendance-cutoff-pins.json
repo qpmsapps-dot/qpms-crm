@@ -12,7 +12,7 @@
     "backend/tests/retailReportPerformance.test.js": "0c2969ef346f74d2d23d42ffd475572b3f6b0273",
     "src/pages/reliance-retail/RetailDashboard.jsx": "1ca548a55f52a8359870b3e7e75e51a69be2c8e0",
     "src/pages/reliance-retail/RetailAttendance.jsx": "aadf36e3d068ad289dc98708048996388253c515",
-    "src/pages/reliance-retail/RetailHkMisWorkspace.jsx": "bc0b1d12dcbdaa2494d3f92747b039c5f5eb5af9",
+    "src/pages/reliance-retail/RetailHkMisWorkspace.jsx": "caed2ddca1306fca4f788fb6623245e1378001f0",
     "src/pages/reliance-retail/RetailMisWorkspace.jsx": "4ed2a44f5e26016c891cd449f84853af8247ea52",
     "src/utils/retailAttendanceExport.js": "7daad54f4d7ff1707f113ed11d0f6d1acd643902",
     "tests/browser/retailAttendance.spec.js": "6019a76fd3c001696726e88b8978e87ab5430b48",

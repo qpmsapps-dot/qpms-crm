@@ -32,6 +32,6 @@
     "supabase/proposals/retail_dashboard_lightweight_snapshot.sql": "21f9037c676ccb55f6dbb796df74efed8fa03c66",
     "backend/tests/retailDashboardSnapshotPostgres.test.js": "e7c2491a169992946fdd48af73ec9c232fd39ce9",
     ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e",
-    ".github/shared-attendance-cutoff-pins.json": "7d664387f789732c52e1377e3faca75c1df9e47f"
+    ".github/shared-attendance-cutoff-pins.json": "d9677927341d85fd0685043ef265c0965ff68f84"
   }
 }

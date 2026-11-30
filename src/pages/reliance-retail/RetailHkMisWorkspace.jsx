@@ -145,7 +145,7 @@ function AttendanceView({ report }) {
     return [...values].sort((a,b) => a[0].localeCompare(b[0]));
   }, [report]);
   const max = Math.max(1,...daily.map(x => x[1]));
-  return <><p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || report.to} | Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p><Metrics items={[
+  return <><p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || report.to || report.summary?.cutoff} | Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p><Metrics items={[
     {label:'HK Attendance',value:percent(total.hk_pct),note:'State total, verified coverage only'},
     {label:'HK Actual',value:fmt(total.hk_actual),note:'Attended employee-days'},
     {label:'HK Target',value:total.missing_aop?.length?'N/A':fmt(total.hk_target),note:report.summary?.aop_scope_note||'Approved AOP for the selected period'},
@@ -283,7 +283,7 @@ async function exportExcel(module,report,state) {
   const book=new ExcelJS.Workbook(),data=excelRows(module,report);
   const sheet=book.addWorksheet(data.name);sheet.addRow(data.headers);
   data.rows.forEach(row=>sheet.addRow(row));
-  if(module==='attendance-hk'&&report.summary){const summary=book.addWorksheet('Attendance summary');summary.addRows(attendancePeriodRows(report.summary));summary.addRows(attendanceExportRows(report.summary));}
+  if(module==='attendance-hk'&&report.summary){const summary=book.addWorksheet('Attendance summary');summary.addRows(attendancePeriodRows(report.summary));if(Array.isArray(report.summary.states)&&Array.isArray(report.summary.total?.missing_aop))summary.addRows(attendanceExportRows(report.summary));else summary.addRow(['Summary','Unavailable: incomplete reporting response.']);}
   if(data.extra){const extra=book.addWorksheet(data.extra.name);extra.addRow(data.extra.headers);data.extra.rows.forEach(row=>extra.addRow(row));}
   await downloadUnified(book,'Retail_HK_MIS_'+state+'_'+module+'.xlsx');
 }
