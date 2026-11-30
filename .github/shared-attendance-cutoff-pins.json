@@ -17,6 +17,8 @@
     "src/utils/retailAttendanceExport.js": "7daad54f4d7ff1707f113ed11d0f6d1acd643902",
     "tests/browser/retailAttendance.spec.js": "6019a76fd3c001696726e88b8978e87ab5430b48",
     ".github/workflows/retail-attendance-exceptions.yml": "e14e559fc79de4aadec4f08ddda9506b95e1263a",
-    ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e"
+    ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e",
+    "tests/browser/fixtures/retailExecutiveFixture.js": "d746fa68947a50730867fe98744b8bcdad111de2",
+    "tests/browser/ifmsDashboard.spec.js": "dafc10a3973abf764cd4277ab93d9226e0a5bd14"
   }
 }
