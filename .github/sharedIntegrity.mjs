@@ -39,19 +39,20 @@ export function reviewedWorkflow(source,manifestHash,guardHash){
  return s;
 }
 // Pure verifier: negative tests inject bytes/paths without touching any source.
-export function verifyPayload({base,paths,pins,hash,workflow,baseWorkflow,manifestHash,trainingFiles={},dashboardFiles={},baseMatchesShared=false}){
+export function verifyPayload({base,paths,pins,hash,workflow,baseWorkflow,manifestHash,trainingFiles={},dashboardFiles={},attendanceFiles={},baseMatchesShared=false}){
  const validBase=[mainBase,...(pins.integrationBases||[])].includes(base)||baseMatchesShared;
  const validManifest=pins.schema==='shared-integrity.v1'&&pins.base_sha===mainBase;
- const training=Object.keys(trainingFiles).some(p=>paths.includes(p)&&!Object.hasOwn(pins.files||{},p));
+ const attendance=Object.keys(attendanceFiles).length>0;
+ const training=Object.keys(trainingFiles).some(p=>paths.includes(p)&&!Object.hasOwn(pins.files||{},p)&&!Object.hasOwn(attendanceFiles,p));
  const dashboard=Object.keys(dashboardFiles).some(p=>paths.includes(p)&&!Object.hasOwn(pins.files||{},p));
- const files={...(training?trainingFiles:{}),...(dashboard?dashboardFiles:{}),...pins.files};
+ const files={...(training?trainingFiles:{}),...(dashboard?dashboardFiles:{}),...attendanceFiles,...pins.files};
  const expected=[...Object.keys(files),manifestPath,workflowPath];
  const missing=expected.filter(p=>!paths.includes(p));
  const unexpected=paths.filter(p=>!expected.includes(p));
  const mismatched=Object.keys(files).filter(p=>hash(p)!==files[p]);
  let workflowMatches=false;
  try{workflowMatches=normalize(workflow)===reviewedWorkflow(baseWorkflow,manifestHash,hash(guardPath));}catch{/* fail closed */}
- return {ok:validBase&&validManifest&&workflowMatches&&!missing.length&&!unexpected.length&&!mismatched.length,validBase,validManifest,workflowMatches,training,dashboard,missing,unexpected,mismatched};
+ return {ok:validBase&&validManifest&&workflowMatches&&!missing.length&&!unexpected.length&&!mismatched.length,validBase,validManifest,workflowMatches,training,dashboard,attendance,missing,unexpected,mismatched};
 }
 export function verifyCheckout(base=mainBase,working=true){
  const paths=git(['diff','--name-only',mainBase,...(working?[]:['HEAD'])]).trim().split('\n').filter(Boolean);
@@ -65,13 +66,15 @@ export function verifyCheckout(base=mainBase,working=true){
  // The registry itself is mandatory and pinned by the shared manifest.
  const dashboardFiles=JSON.parse(read('.github/shared-dashboard-pins.json')).files;
  const pins=JSON.parse(read(manifestPath));
+ const attendanceRegistry='.github/shared-attendance-cutoff-pins.json';
+ const attendanceFiles=Object.hasOwn(pins.files,attendanceRegistry)?JSON.parse(read(attendanceRegistry)).files:{};
  let baseMatchesShared=false;
  if(base&&![mainBase,...(pins.integrationBases||[])].includes(base)){
   const delta=git(['diff','--name-only',mainBase,base]).trim().split('\n').filter(Boolean);
   const expected=[...Object.keys(pins.files),manifestPath,workflowPath];
   baseMatchesShared=delta.length===expected.length&&expected.every(p=>delta.includes(p)&&git(['rev-parse',`${base}:${p}`]).trim()===hash(p));
  }
- return verifyPayload({base,paths:[...new Set(paths)],pins,hash,workflow:read(workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:hash(manifestPath),trainingFiles,dashboardFiles,baseMatchesShared});
+ return verifyPayload({base,paths:[...new Set(paths)],pins,hash,workflow:read(workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:hash(manifestPath),trainingFiles,dashboardFiles,attendanceFiles,baseMatchesShared});
 }
 export function assertCheckout(){const r=verifyCheckout();if(!r.ok)throw Error('Unreviewed shared integrity checkout: '+JSON.stringify(r));return r;}
 export function priorSharedWorkflow(workflow){
