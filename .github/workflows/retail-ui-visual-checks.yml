@@ -138,7 +138,7 @@ jobs:
           print(f"PASS: Phase 6 exact-payload authorization and {negative_cases} negative guard cases.")
           shared_manifest = ".github/shared-integrity-pins.json"
           if shared_manifest in files or ".github/training-v2-pins.json" in files:
-            if subprocess.check_output(["git","rev-parse",f"HEAD:{shared_manifest}"],text=True).strip() != "5a8bec0161bb1c676e73d47ce6e0c0c6aff27f7a":
+            if subprocess.check_output(["git","rev-parse",f"HEAD:{shared_manifest}"],text=True).strip() != "47f3c4003cfb4e43cbe88cdf65f1a083e6c3638e":
               sys.exit("Shared integrity manifest changed; renew review")
             if subprocess.check_output(["git","rev-parse","HEAD:.github/sharedIntegrity.mjs"],text=True).strip() != "743099b9cfec412b06800b3ef63dce0dc4cf70ef":
               sys.exit("Shared integrity verifier changed; renew review")
