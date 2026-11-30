@@ -35,3 +35,23 @@ test('dashboard content does not replace the optional Training authorization', (
   assert.ok(trainingFiles[p]);
   assert.equal(verifyPayload({ ...combined, hash: x => x === p ? '0'.repeat(40) : combined.hash(x) }).ok, false);
 });
+
+test('attendance cutoff extension composes with dashboard without requiring unreleased Training files', () => {
+  const registry = '.github/shared-attendance-cutoff-pins.json';
+  const attendanceFiles = JSON.parse(fs.readFileSync(registry, 'utf8')).files;
+  const trainingFiles = JSON.parse(fs.readFileSync('.github/shared-training-pins.json', 'utf8')).files;
+  const combined = { ...files, ...attendanceFiles, ...pins.files };
+  const candidate = { ...fixture, trainingFiles, attendanceFiles, paths: [...Object.keys(combined), manifestPath, workflowPath], hash: p => combined[p] || hash(p) };
+  const result = verifyPayload(candidate);
+  assert.equal(result.ok, true);
+  assert.equal(result.training, false);
+  assert.equal(result.attendance, true);
+  assert.ok(pins.files[registry]);
+  for (const p of Object.keys(attendanceFiles)) {
+    assert.equal(verifyPayload({ ...candidate, paths: candidate.paths.filter(x => x !== p) }).ok, false, p);
+    assert.equal(verifyPayload({ ...candidate, hash: x => x === p ? '0'.repeat(40) : candidate.hash(x) }).ok, false, p);
+  }
+  assert.equal(verifyPayload({ ...candidate, paths: [...candidate.paths, 'backend/server.js'] }).ok, false);
+  assert.equal(verifyPayload({ ...candidate, hash: x => x === registry ? '0'.repeat(40) : candidate.hash(x) }).ok, false);
+  assert.equal(verifyPayload({ ...candidate, paths: [...candidate.paths, '.github/trainingV2Guard.mjs'] }).ok, false);
+});
