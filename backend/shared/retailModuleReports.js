@@ -103,7 +103,7 @@ export function completedTrainingReport(sessions, stores, filter = {}) {
  for(const session of sessions){
   if(!completed(session.status))continue;
   const store=canonicalActivityStore(stores,session),code=session.category?.code;
-  const training_class=code==='hk'?'HK':code==='technical_mep'?'MEPC':null;
+  const training_class=code==='hk'?'HK':code==='technical_mep'?'MEPC':code==='pest_control'?'PC':null;
   if(!store||!training_class){exceptions.push({id:session.id,reason:!store?'Unresolved canonical Store Code':'Unclassified training category'});continue;}
   if(filter.state&&reportingState(store.state)!==reportingState(filter.state)||filter.store&&store.id!==filter.store)continue;
   if(filter.from&&session.training_date<filter.from||filter.to&&session.training_date>filter.to)continue;
@@ -111,6 +111,6 @@ export function completedTrainingReport(sessions, stores, filter = {}) {
   if(seen.has(session.id))continue;seen.add(session.id);
   rows.push({...session,store,canonical_store_id:store.id,training_class,reporting_state:reportingState(store.state)});
  }
- const group=key=>{const groups=new Map();for(const r of rows){const id=key==='state'?r.reporting_state:r.store.id;const g=groups.get(id)||{state:r.reporting_state,...(key==='store'?{store_id:r.store.id,store_code:r.store.store_code,store_name:r.store.store_name}:{}),hk:0,mepc:0};g[r.training_class==='HK'?'hk':'mepc']++;groups.set(id,g);}return [...groups.values()];};
- return {rows,exceptions,states:group('state'),stores:group('store'),total:{hk:rows.filter(r=>r.training_class==='HK').length,mepc:rows.filter(r=>r.training_class==='MEPC').length}};
+ const group=key=>{const groups=new Map();for(const r of rows){const id=key==='state'?r.reporting_state:r.store.id;const g=groups.get(id)||{state:r.reporting_state,...(key==='store'?{store_id:r.store.id,store_code:r.store.store_code,store_name:r.store.store_name}:{}),hk:0,mepc:0,pc:0};g[r.training_class.toLowerCase()]++;groups.set(id,g);}return [...groups.values()];};
+ return {rows,exceptions,states:group('state'),stores:group('store'),total:{hk:rows.filter(r=>r.training_class==='HK').length,mepc:rows.filter(r=>r.training_class==='MEPC').length,pc:rows.filter(r=>r.training_class==='PC').length}};
 }
