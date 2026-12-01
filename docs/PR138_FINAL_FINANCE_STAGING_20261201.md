@@ -140,3 +140,45 @@ claim/payment month and reconciled reimbursement totals. Nothing here grants tha
 approval. Existing CI protections remain enabled; required native acceptance and
 recovery are added to the feature workflow. No merge, production deployment,
 production migration, financial posting or mobile change is authorized by this report.
+
+## Final approval authority clarification ? December 1, 2026
+
+The business owner confirmation supplied in this development session names the
+myQPMS Super Admin as final manual-KM authority. The user explicitly clarified
+**QPMSADMIN only; exclude delegated Admins**. This records a policy instruction,
+not approval of any actual claim, rate, payment or deployment.
+
+Read-only production inspection found QPMSADMIN stored as Admin, with the existing
+profile/Auth identity binding used by retailInitialAdminAccess.js. There are four
+Admin profiles and no literal Super Admin profile. The installed retail_mis_super
+function also recognizes three delegated Admin identities: it must NOT be reused
+for final manual-KM financial approval. No global role or Retail policy was changed.
+
+The earlier PR implementation allowed any active Admin/QPMS Admin to immediately
+approve; that contradicts the clarified narrower authority. API, proposed RPC and
+UI are now restricted to the exact existing QPMSADMIN profile ID, Auth user ID and
+employee code. API verifies JWT identity binding; RPC reloads the authoritative
+profile. The selected approval_authority must equal the authenticated final
+approver. Selecting another administrator is not delegated approval evidence.
+The direct approval action remains atomic; no separate maker/checker queue or
+Finance approval is inferred. Existing no-self-claim protection remains.
+
+Existing immutable receipts preserve approved_by/created_by, approved_at, employee,
+source/payment month, signed KM, reason/reference, source attendance/rate,
+financial impact and before/after totals; reversals append new final decisions.
+Tests use public identity identifiers with exclusively synthetic claims and JWTs,
+not production credentials, sessions or employee claim data.
+
+Release assessment remains NO-GO. To clear the authority gate, retain the owner's
+QPMSADMIN-only policy reference in the release record and demonstrate hosted
+staging approval by that account, denial of all delegated/other Admins (API and
+database RPC), and an immutable receipt/audit export matching its Auth identity,
+server timestamp and exact approved claim. Confirm who may replace that account
+before any future relinking. Separately obtain Finance evidence for actual saved
+rates, approval references, payment month and reconciled totals, plus hosted
+staging, lock/recovery acceptance and independent release authorization.
+
+This clarification supersedes earlier statements that ordinary Admins may finalize
+manual KM. Earlier documents requiring independent Finance/release acceptance
+remain applicable; no authoritative company policy waiving them was supplied.
+No production schema, profile, permissions, flags or financial records were changed.

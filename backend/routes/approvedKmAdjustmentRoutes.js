@@ -6,7 +6,8 @@ export function canApproveManualKm(profile) {
   const role = String(profile?.role || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   return profile?.is_active === true && profile?.web_access_enabled !== false &&
     !['inactive', 'disabled', 'deactivated'].includes(String(profile?.status || '').toLowerCase()) &&
-    ['ADMIN', 'QPMSADMIN'].includes(role);
+    ['ADMIN', 'QPMSADMIN'].includes(role) && profile.id === 'd40c2b3f-87f1-4c34-8798-cf9b0d9ca784' &&
+    profile.auth_user_id === '79cd196c-c6f3-404a-b22a-d4683afefa3f' && profile.employee_code === 'QPMSADMIN';
 }
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 
@@ -14,7 +15,7 @@ export function createApprovedKmAdjustmentRouter({ requireAuth, getClient, envir
   if (typeof requireAuth !== 'function') throw new TypeError('Authentication middleware required');
   const router = Router();
   router.use(requireAuth, (req, res, next) => {
-    if (!req.authUser?.id || !canApproveManualKm(req.profile)) {
+    if (!req.authUser?.id || !canApproveManualKm(req.profile) || req.profile.auth_user_id !== req.authUser.id) {
       return res.status(403).json({ ok: false, code: 'km_adjustment_forbidden' });
     }
     next();
@@ -43,7 +44,7 @@ export function createApprovedKmAdjustmentRouter({ requireAuth, getClient, envir
           .eq('payable_km_allowed', true).not('logout_time', 'is', null)
           .in('travel_mode', ['bike', 'own_vehicle', 'car']).gt('rate_per_km', 0)
           .order('attendance_date').limit(500),
-        client.from('profiles').select('auth_user_id,employee_code,full_name,role,is_active,status,web_access_enabled')
+        client.from('profiles').select('id,auth_user_id,employee_code,full_name,role,is_active,status,web_access_enabled')
           .eq('is_active', true).limit(1000),
         client.rpc('fo_manual_km_month', { p_employee: employee, p_month: paymentMonth }),
       ]);
@@ -82,11 +83,12 @@ export function createApprovedKmAdjustmentRouter({ requireAuth, getClient, envir
         return res.status(503).json({ ok: false, code: 'km_adjustment_not_enabled', message: 'Manual KM posting awaits release approval.' });
       }
       assertKmFinancialWritesAvailable({ environment, scopedAdminAction: true });
+      if (req.body.approvalAuthority !== req.authUser.id) return res.status(403).json({ ok: false, code: 'km_final_approver_mismatch' });
       const row = validateKmAdjustmentRequest(req.body);
       const { data, error } = await getClient().rpc('rpc_submit_approved_km_adjustment', {
         p_actor: req.authUser.id, p_employee: row.employee_code, p_claim_month: row.claim_month,
         p_payment_month: row.payment_month, p_km: row.adjustment_km, p_reason: row.reason,
-        p_reference: row.approval_reference, p_authority: req.body.approvalAuthority,
+        p_reference: row.approval_reference, p_authority: req.authUser.id,
         p_rate_attendance: req.body.rateAttendanceId, p_reversal_of: req.body.reversalOf || null,
       });
       if (error) throw error;

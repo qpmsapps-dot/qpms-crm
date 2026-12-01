@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-const id='00000000-0000-4000-8000-000000000003',authority='00000000-0000-4000-8000-000000000002';
+const id='00000000-0000-4000-8000-000000000003',authority='79cd196c-c6f3-404a-b22a-d4683afefa3f';
 const employee={id,employee_code:'SYNTHETIC-FO',full_name:'Synthetic KM Employee',role:'FO',state:'TN',business:'Operations',status:'Active',is_active:true};
 const attendance={id,employee_code:employee.employee_code,fo_user_id:id,attendance_date:'2026-12-01',login_time:'2026-12-01T03:30:00Z',logout_time:'2026-12-01T12:30:00Z',
   status:'Completed',travel_mode:'bike',rate_per_km:4,payable_km_allowed:true,total_approved_km:200,eligible_km:200,total_route_km:200,petrol_amount:800,metadata:{}};

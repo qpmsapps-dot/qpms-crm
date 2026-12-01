@@ -8,14 +8,14 @@ import { buildConsolidatedTravelClaimExcel } from '../../services/consolidatedTr
 import { buildConsolidatedTravelClaimPdf } from '../../services/consolidatedTravelClaimPdfService.js';
 import { buildEmployeeRangeDataset } from '../../services/employeeRangeReportService.js';
 import { attachManualKmRange, loadManualKmReportRows } from '../../services/approvedKmAdjustmentReporting.js';
-export const stagingId=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+export const stagingId=n=>n===1?'79cd196c-c6f3-404a-b22a-d4683afefa3f':`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const identifier=value=>{if(!/^[a-z_][a-z0-9_]*$/.test(value))throw Error('Unsafe isolated fixture identifier');return '"'+value+'"';};
 const normalizeRows=result=>result.rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value instanceof Date?(result.fields.find(field=>field.name===key)?.dataTypeID===1082?value.toISOString().slice(0,10):value.toISOString()):value])));
 export const fixtureSql=`
 create role anon;create role authenticated;create role service_role bypassrls;
 create table profiles(id uuid primary key,auth_user_id uuid unique,employee_code text,full_name text,role text,state text,business text,is_active boolean,status text,web_access_enabled boolean);
 insert into profiles values
-('${stagingId(1)}','${stagingId(1)}','TEST-ADMIN','Synthetic Administrator','Admin','TN','Operations',true,'Active',true),
+('d40c2b3f-87f1-4c34-8798-cf9b0d9ca784','${stagingId(1)}','QPMSADMIN','Synthetic Administrator','Admin','TN','Operations',true,'Active',true),
 ('${stagingId(2)}','${stagingId(2)}','TEST-AUTHORITY','Synthetic Reference Authority','QPMS Admin','TN','Operations',true,'Active',true),
 ('${stagingId(3)}','${stagingId(3)}','TEST-FO','Synthetic Unauthorized FO','FO','TN','Operations',true,'Active',true),
 ('${stagingId(10)}','${stagingId(10)}','TEST-POS','Synthetic Positive Employee','FO','TN','Operations',true,'Active',true),

@@ -13397,7 +13397,7 @@ export default function FOActivities() {
     return (
       <>
       <FieldOfficerDetailsView
-        canSubmitManualKm={!readOnlyDemo && ['admin', 'qpmsadmin'].includes(currentRole)}
+        canSubmitManualKm={!readOnlyDemo && ['admin', 'qpmsadmin'].includes(currentRole) && user?.profileId === 'd40c2b3f-87f1-4c34-8798-cf9b0d9ca784' && user?.id === '79cd196c-c6f3-404a-b22a-d4683afefa3f' && user?.employeeCode === 'QPMSADMIN'}
         onManualKmSaved={() => { loadSelectedEmployeeRange(); setSelectedActivityReloadToken(value => value + 1); setRefreshToken(value => value + 1); setSummaryRefreshToken(value => value + 1); }}
         key={selectedOfficer.id}
         officer={selectedOfficer}

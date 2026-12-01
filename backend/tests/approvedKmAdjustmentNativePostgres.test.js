@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { nativeThermographyPostgres } from './helpers/nativeThermographyPostgres.js';
-const actor='00000000-0000-4000-8000-000000000001',authority='00000000-0000-4000-8000-000000000002';
+const actor='79cd196c-c6f3-404a-b22a-d4683afefa3f',authority=actor;
 const basis='00000000-0000-4000-8000-000000000003',payday='00000000-0000-4000-8000-000000000004';
 const migration=readFileSync(new URL('../../supabase/migrations/20261201093000_approved_km_adjustment_ledger.sql',import.meta.url),'utf8');
 
@@ -13,8 +13,8 @@ test('native PostgreSQL: independent adjustment races, rates, recovery overlap, 
   const db=pg.admin;
   try {
     await db.query(`create role anon;create role authenticated;create role service_role bypassrls;
-      create table profiles(auth_user_id uuid primary key,employee_code text,role text,is_active boolean,web_access_enabled boolean,status text);
-      insert into profiles values('${actor}','ADMIN','Admin',true,true,'active'),('${authority}','AUTHORITY','QPMS Admin',true,true,'active');
+      create table profiles(id uuid default 'd40c2b3f-87f1-4c34-8798-cf9b0d9ca784',auth_user_id uuid primary key,employee_code text,role text,is_active boolean,web_access_enabled boolean,status text);
+      insert into profiles(auth_user_id,employee_code,role,is_active,web_access_enabled,status) values('${actor}','QPMSADMIN','Admin',true,true,'active');
       create table fo_attendance(id uuid primary key,employee_code text,attendance_date date,rate_per_km numeric,travel_mode text,
         payable_km_allowed boolean,total_approved_km numeric,eligible_km numeric,total_route_km numeric,petrol_amount numeric,logout_time timestamptz,route_sync_status text,metadata jsonb);
       insert into fo_attendance values

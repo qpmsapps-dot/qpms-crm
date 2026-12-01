@@ -63,7 +63,7 @@ export default function ApprovedKmAdjustmentInput({ employeeCode, onSaved, disab
   const field = 'w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm';
   return <section className="my-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:bg-slate-900 print:hidden">
     <h3 className="text-sm font-bold">Verified Manual KM Adjustment</h3>
-    <p className="my-2 text-xs text-slate-500">Enter 500 or +500 to add KM; -120 to deduct. Verify the source month's approved rate and approval reference. Earlier-month corrections post to an unsettled payment month. Select complete payment months and All Status in reimbursement reports.</p>
+    <p className="my-2 text-xs text-slate-500">Enter 500 or +500 to add KM; -120 to deduct. Final approval is restricted to QPMSADMIN. Verify the source month's approved rate and approval reference. Earlier-month corrections post to an unsettled payment month. Select complete payment months and All Status in reimbursement reports.</p>
     <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
       <label className="text-xs">Source month<input className={field} type="month" value={claimMonth} disabled={busy || !!reversal} onChange={e => setClaimMonth(e.target.value)} required /></label>
       <label className="text-xs">Payment month<input className={field} type="month" value={paymentMonth} disabled={busy} onChange={e => setPaymentMonth(e.target.value)} required /></label>
@@ -72,7 +72,7 @@ export default function ApprovedKmAdjustmentInput({ employeeCode, onSaved, disab
         <option value="">Select attendance rate</option>{context?.rates.map(row => <option key={row.id} value={row.id}>{row.attendance_date} · {row.travel_mode} · ₹{row.rate_per_km}/km</option>)}
       </select></label>
       <label className="text-xs">Approval authority<select className={field} value={authority} disabled={busy} onChange={e => setAuthority(e.target.value)} required>
-        <option value="">Select approving administrator</option>{context?.authorities.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        <option value="">Select authenticated Super Admin</option>{context?.authorities.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
       </select></label>
       <label className="text-xs">Approval reference<input className={field} value={reference} maxLength={200} disabled={busy} onChange={e => setReference(e.target.value)} required /></label>
       <label className="text-xs sm:col-span-2">Internal reason<textarea className={field} value={reason} maxLength={2000} disabled={busy} onChange={e => setReason(e.target.value)} required /></label>

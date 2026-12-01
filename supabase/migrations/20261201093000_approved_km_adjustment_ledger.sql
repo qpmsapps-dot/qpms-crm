@@ -126,7 +126,12 @@ begin
   end if;
   select * into strict actor from public.profiles where auth_user_id=p_actor;
   select * into strict authority from public.profiles where auth_user_id=p_authority;
-  if actor.is_active is not true or actor.web_access_enabled is false
+  -- Final approval is restricted to QPMSADMIN; delegated Retail admins are excluded.
+  if actor.id is distinct from 'd40c2b3f-87f1-4c34-8798-cf9b0d9ca784'::uuid
+    or actor.auth_user_id is distinct from '79cd196c-c6f3-404a-b22a-d4683afefa3f'::uuid
+    or actor.employee_code is distinct from 'QPMSADMIN'
+    or p_authority is distinct from p_actor
+    or actor.is_active is not true or actor.web_access_enabled is false
     or lower(coalesce(actor.status,'')) in ('inactive','disabled','deactivated')
     or regexp_replace(upper(coalesce(actor.role,'')),'[^A-Z0-9]','','g') not in ('ADMIN','QPMSADMIN')
     or authority.is_active is not true or authority.web_access_enabled is false

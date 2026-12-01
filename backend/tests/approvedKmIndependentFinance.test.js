@@ -32,7 +32,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
   const actor=(await db.query('select * from profiles where auth_user_id=$1',[stagingId(1)])).rows[0];
   const headers={Authorization:'Bearer '+s.token(),'Content-Type':'application/json'};
   const input=(code,km,ref)=>({employeeCode:code,claimMonth:'2026-11-01',paymentMonth:'2026-12-01',adjustmentKm:km,
-    reason:'SYNTHETIC FINANCE ACCEPTANCE ONLY',approvalReference:ref,approvalAuthority:stagingId(2),rateAttendanceId:stagingId(code==='TEST-POS'?11:21)});
+    reason:'SYNTHETIC FINANCE ACCEPTANCE ONLY',approvalReference:ref,approvalAuthority:stagingId(1),rateAttendanceId:stagingId(code==='TEST-POS'?11:21)});
   const post=async(body,authorization=headers.Authorization)=>{
     const start=performance.now();const response=await fetch(s.origin+'/api/approved-km-adjustments/submit',{method:'POST',headers:{...headers,Authorization:authorization},body:JSON.stringify(body)});
     return {status:response.status,body:await response.json(),ms:performance.now()-start};
@@ -64,7 +64,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
         assert.equal(Number(row.rate_per_km),sourceRate);
         const expected=roundedImpact(Math.round(Number(row.adjustment_km)*100),Math.round(Number(row.rate_per_km)*100));
         assert.equal(Math.round(Number(row.financial_impact)*100),expected);
-        assert.equal(row.approved_by,stagingId(1));assert.equal(row.approval_authority,stagingId(2));
+        assert.equal(row.approved_by,stagingId(1));assert.equal(row.approval_authority,stagingId(1));
         assert.equal(row.claim_month,'2026-11-01');assert.equal(row.payment_month,'2026-12-01');
       }
       assert.deepEqual(await snapshot(),original);
@@ -77,6 +77,12 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
     await t.test('signed JWT authorization, approval reference and conflicting replay are enforced',async()=>{
       assert.equal((await post(input('TEST-POS',1,'UNAUTHORIZED'),'Bearer '+s.token(stagingId(3)))).status,403);
       assert.equal((await post(input('TEST-POS',1,'FORGED'),'Bearer forged')).status,401);
+      for(const role of ['Admin','QPMS Admin','Super Admin']) {
+        await db.query('update profiles set role=$1 where auth_user_id=$2',[role,stagingId(2)]);
+        assert.equal((await post({...input('TEST-POS',1,'DELEGATED-'+role),approvalAuthority:stagingId(2)},'Bearer '+s.token(stagingId(2)))).status,403);
+        const denied=await s.client.rpc('rpc_submit_approved_km_adjustment',{p_actor:stagingId(2),p_employee:'TEST-POS',p_claim_month:'2026-11-01',p_payment_month:'2026-12-01',p_km:1,p_reason:'Synthetic denial',p_reference:'DIRECT-DELEGATED-'+role,p_authority:stagingId(2),p_rate_attendance:stagingId(11)});
+        assert.match(denied.error?.message||'',/km_adjustment_forbidden/);
+      }
       assert.equal((await post(input('TEST-POS',1,''))).status,400);
       assert.equal((await post(input('TEST-POS',501,'TEST-POSITIVE-500'))).status,409);
       assert.equal((await post({...input('TEST-POS',1,'PAID'),paymentMonth:'2026-11-01'})).status,409);
@@ -167,7 +173,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
           }
           await page.getByLabel('Signed KM adjustment').fill(value);
           await page.getByLabel('Approved rate source').selectOption(stagingId(11));
-          await page.getByLabel('Approval authority').selectOption(stagingId(2));
+          await page.getByLabel('Approval authority').selectOption(stagingId(1));
           await page.getByLabel('Approval reference').fill(reference);
           await page.getByLabel('Internal reason').fill('SYNTHETIC BROWSER ACCEPTANCE ONLY');
           const saved=page.waitForResponse(response=>response.url().endsWith('/submit')&&response.request().method()==='POST');
@@ -207,7 +213,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
       for(let n=0;n<20;n++){
         const start=performance.now();
         await direct.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-          [stagingId(1),'TEST-POS','2026-11-01','2026-12-01',500,'SYNTHETIC FINANCE ACCEPTANCE ONLY','TEST-POSITIVE-500',stagingId(2),stagingId(11),null]);
+          [stagingId(1),'TEST-POS','2026-11-01','2026-12-01',500,'SYNTHETIC FINANCE ACCEPTANCE ONLY','TEST-POSITIVE-500',stagingId(1),stagingId(11),null]);
         sqlSamples.push(performance.now()-start);
       }
       sqlSamples.sort((a,b)=>a-b);timings.databaseRpcP50Ms=(sqlSamples[9]+sqlSamples[10])/2;timings.databaseRpcP95Ms=sqlSamples[18];
@@ -215,7 +221,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
       for(let n=0;n<20;n++){
         const start=performance.now();
         await direct.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-          [stagingId(1),'TEST-POS','2026-11-01','2026-12-01',n%2===0?0.01:-0.01,'SYNTHETIC LATENCY ONLY','TEST-LATENCY-NEW-'+n,stagingId(2),stagingId(11),null]);
+          [stagingId(1),'TEST-POS','2026-11-01','2026-12-01',n%2===0?0.01:-0.01,'SYNTHETIC LATENCY ONLY','TEST-LATENCY-NEW-'+n,stagingId(1),stagingId(11),null]);
         fresh.push(performance.now()-start);
       }
       fresh.sort((a,b)=>a-b);timings.newAdjustmentDatabaseP50Ms=(fresh[9]+fresh[10])/2;timings.newAdjustmentDatabaseP95Ms=fresh[18];
@@ -229,7 +235,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
       timings.concurrentTenSubmitMaxMs=Math.max(...burst.map(result=>result.ms));
       assert.equal((await post(input('TEST-POS',-0.1,'TEST-BURST-BALANCE'))).status,200);
       const holder=await s.pg.connect(true);await holder.query("set request.jwt.claim.role='service_role';begin");
-      const args={p_actor:stagingId(1),p_employee:'TEST-POS',p_claim_month:'2026-11-01',p_payment_month:'2026-12-01',p_km:1,p_reason:'SYNTHETIC LOCK TEST',p_reference:'TEST-ROLLBACK',p_authority:stagingId(2),p_rate_attendance:stagingId(11)};
+      const args={p_actor:stagingId(1),p_employee:'TEST-POS',p_claim_month:'2026-11-01',p_payment_month:'2026-12-01',p_km:1,p_reason:'SYNTHETIC LOCK TEST',p_reference:'TEST-ROLLBACK',p_authority:stagingId(1),p_rate_attendance:stagingId(11)};
       await holder.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9)',Object.values(args));
       const writer=await s.pg.connect();const start=performance.now();
       const pending=writer.query("update fo_attendance set metadata=metadata||'{\"synthetic_latency_probe\":true}'::jsonb where id=$1",[stagingId(22)]);
