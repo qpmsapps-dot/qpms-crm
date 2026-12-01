@@ -7,6 +7,8 @@ import {requireFaultTrackerEditor} from './services/faultTrackerEditAccess.js';
 import {retailMisApiAllowed} from './shared/retailMisAccess.js';
 import { ownedEndDayKmStatus } from './services/foOwnedEndDayKmService.js';
 import { createKmReconciliationRouter } from './routes/foKmReconciliationRoutes.js';
+import { createApprovedKmAdjustmentRouter } from './routes/approvedKmAdjustmentRoutes.js';
+import { buildConsolidatedTravelClaimExcel } from './services/consolidatedTravelClaimExcelService.js';
 import { processKmReconciliationJobs } from './services/foKmReconciliationWorker.js';
 import { createRelianceRetailManagementRouter } from './routes/relianceRetailManagementRoutes.js';
 import cors from 'cors';
@@ -472,6 +474,7 @@ app.use(
 );
 
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
+app.use('/api/approved-km-adjustments', createApprovedKmAdjustmentRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
 
 app.use(
   '/api/training',
@@ -10182,6 +10185,21 @@ app.post(
     }
   },
 );
+
+app.get('/api/fo/reports/consolidated-travel-claims/excel', requireSupabaseJwt, requireFoOperationsCommandCenter, async (request, response) => {
+  try {
+    const client = requireServiceRoleSupabase();
+    const actorConfig = await loadFieldOperationsConfiguredAccess(client, [request.profile?.id]);
+    const actor = attachFoConfiguredAccess(request.profile || {}, actorConfig);
+    const report = await buildConsolidatedTravelClaimExcel(client, actor, request.query || {}, currentIndiaDateInput());
+    response.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    response.setHeader('Content-Disposition', `attachment; filename="${report.filename}"`);
+    response.send(report.buffer);
+  } catch (error) {
+    const status = Number(error?.statusCode || 500);
+    response.status(status).json({ ok: false, message: status >= 500 ? 'Travel Claim Excel unavailable.' : error.message });
+  }
+});
 
 app.get('/api/fo/reports/consolidated-travel-claims/pdf', requireSupabaseJwt, requireFoOperationsCommandCenter, async (request, response) => {
   try {

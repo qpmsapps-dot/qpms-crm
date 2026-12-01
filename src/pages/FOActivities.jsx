@@ -1,4 +1,5 @@
 import { savedFoPayableKm, savedFoPetrolAmount, savedSiteRouteKm, savedRouteKmLabel } from '../utils/savedFoFinancials.js';
+import ApprovedKmAdjustmentInput from '../components/ApprovedKmAdjustmentInput.jsx';
 import { runSupportedKmPeriod, supportedKmDryRun } from '../utils/supportedKmReconciliation.js';
 import { octoberRecoveryExportRows } from '../utils/octoberRecoveryExport.js';
 import { evidenceDates, gpsEvidenceDisplay } from '../utils/travelEvidenceRecalculation.js';
@@ -7264,6 +7265,8 @@ function PlusIcon() {
 }
 
 function FieldOfficerDetailsView({
+  canSubmitManualKm = false,
+  onManualKmSaved,
   officer,
   rangeDataset,
   rangeDatasetLoading = false,
@@ -8574,6 +8577,8 @@ function FieldOfficerDetailsView({
             </div>
           </div>
         </header>
+        {canSubmitManualKm && <ApprovedKmAdjustmentInput employeeCode={officer.employeeCode || officer.employee_code || ''} onSaved={onManualKmSaved} />}
+
 
         <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm sm:grid-cols-3 xl:grid-cols-7">
           <DetailSummaryCard icon={PlayCircle} label="Period First Start" value={formatTime(firstAttendance.login_time)} hint={formatDateOnly(firstAttendance.login_time)} tone="green" />
@@ -8956,6 +8961,7 @@ function FieldOfficerDetailsView({
           </div>
         </div>
       </header>
+      {canSubmitManualKm && <div className="fo-screen-only"><ApprovedKmAdjustmentInput employeeCode={officer.employeeCode || officer.employee_code || ''} onSaved={onManualKmSaved} /></div>}
       <div className="fo-screen-only grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <DetailSummaryCard icon={PlayCircle} label="Period First Start" value={formatTime(firstAttendance.login_time)} hint={formatDateOnly(firstAttendance.login_time)} tone="green" />
         <DetailSummaryCard icon={Square} label="Period Last End" value={formatTime(lastAttendance.logout_time)} hint={formatDateOnly(lastAttendance.logout_time)} tone="red" />
@@ -10726,7 +10732,7 @@ function FieldOfficerDetailsView({
                 </thead>
                 <tbody>
                   {(rangeDataset?.daily_summary || []).map((row) => (
-                    <tr key={row.attendance_id}>
+                    <tr key={row.attendance_id || `financial-${row.attendance_date}`}>
                       <td className="border border-slate-200 px-1.5 py-2">{row.attendance_date}</td>
                       <td className="border border-slate-200 px-1.5 py-2">{formatTime(row.login_time)}</td>
                       <td className="border border-slate-200 px-1.5 py-2">{formatTime(row.logout_time)}</td>
@@ -12178,7 +12184,7 @@ export default function FOActivities() {
     }
   }
 
-  async function exportTravelClaimPdf() {
+  async function exportTravelClaimPdf(format = 'pdf') {
     if (travelClaimPdfExportBusy) return;
     setTravelClaimPdfExportBusy(true);
     setTravelClaimPdfExportError("");
@@ -12193,11 +12199,12 @@ export default function FOActivities() {
         roles: roleFilter,
       });
       const response = await authenticatedFetch(
-        `${API_BASE_URL}/api/fo/reports/consolidated-travel-claims/pdf?${query}`,
+        format === 'xlsx' ? `${API_BASE_URL}/api/fo/reports/consolidated-travel-claims/excel?${query}` :
+          `${API_BASE_URL}/api/fo/reports/consolidated-travel-claims/pdf?${query}`,
       );
       const contentType = response.headers.get("content-type") || "";
       if (!response.ok) {
-        let message = "Unable to export Travel Claim PDF for the selected filters.";
+        let message = "Unable to export Travel Claim report for the selected filters.";
         if (contentType.includes("application/json")) {
           const payload = await response.json();
           message = payload.message || message;
@@ -12206,12 +12213,12 @@ export default function FOActivities() {
       }
       const blob = await response.blob();
       if (!blob.size) {
-        throw new Error("The generated Travel Claim PDF was empty. Please retry.");
+        throw new Error("The generated Travel Claim report was empty. Please retry.");
       }
       const disposition = response.headers.get("content-disposition") || "";
       const filenameMatch = /filename="?([^";]+)"?/i.exec(disposition);
       const filename = filenameMatch?.[1] ||
-        `QPMS_Consolidated_Travel_Claims_${selectedRange.fromDate}_to_${selectedRange.toDate}.pdf`;
+        `QPMS_Consolidated_Travel_Claims_${selectedRange.fromDate}_to_${selectedRange.toDate}.${format}`;
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -13390,6 +13397,8 @@ export default function FOActivities() {
     return (
       <>
       <FieldOfficerDetailsView
+        canSubmitManualKm={!readOnlyDemo && ['admin', 'qpmsadmin'].includes(currentRole) && user?.profileId === 'd40c2b3f-87f1-4c34-8798-cf9b0d9ca784' && user?.id === '79cd196c-c6f3-404a-b22a-d4683afefa3f' && user?.employeeCode === 'QPMSADMIN'}
+        onManualKmSaved={() => { loadSelectedEmployeeRange(); setSelectedActivityReloadToken(value => value + 1); setRefreshToken(value => value + 1); setSummaryRefreshToken(value => value + 1); }}
         key={selectedOfficer.id}
         officer={selectedOfficer}
         rangeDataset={employeeRangeDataset}
@@ -13645,11 +13654,17 @@ export default function FOActivities() {
               <div className="flex items-end">
                 <button
                   type="button"
-                  onClick={exportTravelClaimPdf}
+                  onClick={() => exportTravelClaimPdf()}
                   disabled={travelClaimPdfExportBusy}
                   className="focus-ring inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 text-sm font-black text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Download className="h-4 w-4" /> {travelClaimPdfExportBusy ? "Generating..." : "Export Travel Claim PDF"}
+                </button>
+              </div>
+              <div className="flex items-end">
+                <button type="button" onClick={() => exportTravelClaimPdf('xlsx')} disabled={travelClaimPdfExportBusy}
+                  className="focus-ring inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-black text-emerald-700 disabled:opacity-60">
+                  <Download className="h-4 w-4" /> Export Reimbursement Excel
                 </button>
               </div>
               {canViewKmAudit ? (

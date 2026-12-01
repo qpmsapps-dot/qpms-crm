@@ -1,0 +1,13 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {MemoryRouter} from 'react-router-dom';
+import {AuthContext} from '../../../src/context/auth-context.js';
+import {configureAuthSession} from '../../../src/services/authSession.js';
+import FOActivities from '../../../src/pages/FOActivities.jsx';
+import '../../../src/index.css';
+const role=new URLSearchParams(location.search).get('role')||'QPMSADMIN';
+const session={access_token:sessionStorage.getItem('manual-km-isolated-jwt')||'synthetic-local-only-token',expires_at:Date.now()/1000+3600,user:{id:'79cd196c-c6f3-404a-b22a-d4683afefa3f'}};
+configureAuthSession({}).setSession(session);
+sessionStorage.setItem('qpms-crm-backend-token',session.access_token);
+const user={profileId:'d40c2b3f-87f1-4c34-8798-cf9b0d9ca784',employeeCode:role==='QPMSADMIN'?'QPMSADMIN':'DELEGATED-ADMIN',id:'79cd196c-c6f3-404a-b22a-d4683afefa3f',role,rawRole:role,name:'Synthetic approver',state:'TN',is_active:true,status:'Active',webAccessEnabled:true};
+createRoot(document.getElementById('root')).render(<MemoryRouter><AuthContext.Provider value={{user,session,authStatus:'ready',authError:''}}><FOActivities/></AuthContext.Provider></MemoryRouter>);

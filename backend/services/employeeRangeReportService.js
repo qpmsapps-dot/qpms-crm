@@ -1,3 +1,4 @@
+import { loadManualKmReportRows, attachManualKmRange } from './approvedKmAdjustmentReporting.js';
 import { attachEffectiveEndEvidence } from './foKmReportEvidenceService.js';
 import { loadApprovedOctoberRecoveries, attachRangeRecovery } from './foOctoberRecoveryReportingService.js';
 import {
@@ -1107,7 +1108,7 @@ export async function loadAuthorizedEmployeeRange(client, actor, query = {}) {
   }
   const result = attachRangeRecovery(dataset, await loadApprovedOctoberRecoveries(client, [employee.employee_code], period.from_date, period.to_date));
   mark('october_recovery');
-  return result;
+  return attachManualKmRange(result, await loadManualKmReportRows(client, [employee.employee_code], period.from_date, period.to_date));
   } finally {
     console.info('[myQPMS Employee Range Timing]', JSON.stringify({totalMs: Math.round(performance.now() - started), stagesMs: stages}));
   }

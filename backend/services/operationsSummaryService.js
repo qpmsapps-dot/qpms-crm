@@ -1,3 +1,4 @@
+import { loadManualKmReportRows } from './approvedKmAdjustmentReporting.js';
 import { loadApprovedOctoberRecoveries, overlayRecoveryRows } from './foOctoberRecoveryReportingService.js';
 import {
   canAccessOperationsCommandCenter,
@@ -292,6 +293,7 @@ function hasCanonicalIncrementalTotals(row) {
 }
 
 export function storedAttendancePayableKm(row = {}) {
+  if (row.manual_financial_only === true) return Number(row.manual_km);
   if (Number(row.recovery_approved_km) > 0) return rounded(storedAttendancePayableKm({ ...row, recovery_approved_km: 0 }) + Number(row.recovery_approved_km));
   if (hasCanonicalIncrementalTotals(row)) return rounded(row.total_approved_km);
   if (row.payable_km_allowed === false || String(row.payable_km_allowed).toLowerCase() === 'false') {
@@ -306,6 +308,7 @@ export function storedAttendancePayableKm(row = {}) {
 }
 
 export function storedAttendancePetrolAmount(row = {}, payableKm = storedAttendancePayableKm(row)) {
+  if (row.manual_financial_only === true) return Number(row.manual_amount);
   if (Number(row.recovery_additional_amount) > 0) return rounded(storedAttendancePetrolAmount({ ...row, recovery_additional_amount: 0, recovery_approved_km: 0 }, payableKm - Number(row.recovery_approved_km || 0)) + Number(row.recovery_additional_amount));
   if (hasCanonicalIncrementalTotals(row)) return rounded(row.petrol_amount);
   if (row.payable_km_allowed === false || String(row.payable_km_allowed).toLowerCase() === 'false') {
@@ -328,6 +331,11 @@ function liveStatusKey(row = {}, employeeCodeByProfileId = new Map()) {
 }
 
 function statusMatches(row, requestedStatus, liveByEmployee) {
+  if (row.manual_financial_only && !allValue(requestedStatus)) {
+    const error = new Error('Select All Status to include monthly manual KM financial adjustments.');
+    error.statusCode = 409;
+    throw error;
+  }
   if (!requestedStatus) return true;
   const requested = compactKey(requestedStatus);
   if (requested === 'NOTSTARTED') return false;
@@ -685,7 +693,8 @@ export async function buildConsolidatedTravelClaimReport(client, actor, query, t
     fetchMonthlyTravelSettlements(client, filters),
   ]);
   const allowedCodes = operationsSummaryAllowedEmployeeCodes(actor, profiles, hierarchyRows);
-  const attendances = overlayRecoveryRows(rawAttendances, await loadApprovedOctoberRecoveries(client, [...allowedCodes], filters.date_from, filters.date_to));
+  const attendances = [...overlayRecoveryRows(rawAttendances, await loadApprovedOctoberRecoveries(client, [...allowedCodes], filters.date_from, filters.date_to)),
+    ...await loadManualKmReportRows(client, [...allowedCodes], filters.date_from, filters.date_to)];
   const authorizedLiveIdentifiers = profiles.flatMap((profile) => {
     const code = employeeKey(profile);
     if (!code || !allowedCodes.has(code)) return [];
@@ -743,7 +752,8 @@ export async function buildOperationsSummary(client, actor, query, today) {
       .order('id', { ascending: true })),
   ]);
   const allowedCodes = operationsSummaryAllowedEmployeeCodes(actor, profiles, hierarchyRows);
-  const attendances = overlayRecoveryRows(rawAttendances, await loadApprovedOctoberRecoveries(client, [...allowedCodes], filters.date_from, filters.date_to));
+  const attendances = [...overlayRecoveryRows(rawAttendances, await loadApprovedOctoberRecoveries(client, [...allowedCodes], filters.date_from, filters.date_to)),
+    ...await loadManualKmReportRows(client, [...allowedCodes], filters.date_from, filters.date_to)];
   const authorizedLiveIdentifiers = profiles.flatMap((profile) => {
     const code = employeeKey(profile);
     if (!code || !allowedCodes.has(code)) return [];

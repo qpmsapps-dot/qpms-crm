@@ -15,11 +15,11 @@
     ".github/shared-integrity-probes.json": "bdfd8321fc58b3d902e37f97280f72a7f30eb22d",
     ".github/shared-training-pins.json": "d25c292fe250f39336df197d9810cbf2dcea53ea",
     ".github/sharedHistoricalChecks.mjs": "3e20a330d6e7799dde79fa388ebcece8810c19f0",
-    ".github/sharedIntegrity.mjs": "743099b9cfec412b06800b3ef63dce0dc4cf70ef",
+    ".github/sharedIntegrity.mjs": "7b4a07141a437cf849ef4139a132ba1f2529e98b",
     ".github/thermographyV2Guard.mjs": "ce6f95dd7fdea71c078e3ac6365ae3f316e8078d",
-    ".github/workflows/shared-ci-integrity.yml": "c203b4321a9317ee3d482c99df1552e3825f48a1",
+    ".github/workflows/shared-ci-integrity.yml": "09758fa5ca1d45dac1c93707b073fe0ecb9bc1d9",
     "docs/SHARED_CI_INTEGRITY_REMEDIATION.md": "6ae385aa538a357d87457727f51ec57858d633e5",
-    "tests/retailAttendanceCorrectionGuard.test.js": "850c9aefa85aec76024989b2c9bfb2b0c674e585",
+    "tests/retailAttendanceCorrectionGuard.test.js": "203466713f31d978861df7dac276fcf9e19cba0c",
     "tests/retailAttendanceExceptionsGuard.test.js": "fa41136f5de714fbe5b224b711cd567f76013ef8",
     "tests/sharedIntegrity.test.js": "febacc3933b6cfbabaa42e8a99b8347304856eea",
     "tests/thermographyFullstackGuard.test.js": "bf74539f025e1b9ab33d2daf3addef5664b1fc06",
@@ -32,6 +32,7 @@
     "supabase/proposals/retail_dashboard_lightweight_snapshot.sql": "21f9037c676ccb55f6dbb796df74efed8fa03c66",
     "backend/tests/retailDashboardSnapshotPostgres.test.js": "e7c2491a169992946fdd48af73ec9c232fd39ce9",
     ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e",
-    ".github/shared-attendance-cutoff-pins.json": "139fb28ce6aa491694f0e3eb1c3329e25a660185"
+    ".github/shared-attendance-cutoff-pins.json": "139fb28ce6aa491694f0e3eb1c3329e25a660185",
+    ".github/shared-manual-km-pins.json": "9dcbaf5f7538f44d9c28077d54e0cd580410680e"
   }
 }

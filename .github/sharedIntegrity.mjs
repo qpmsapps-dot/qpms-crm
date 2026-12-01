@@ -7,6 +7,8 @@ export const trainingHead='5119816a45536d9c1c36ce862f5221051496001c';
 export const manifestPath='.github/shared-integrity-pins.json';
 export const guardPath='.github/sharedIntegrity.mjs';
 export const workflowPath='.github/workflows/retail-ui-visual-checks.yml';
+export const manualKmRegistry='.github/shared-manual-km-pins.json';
+export const manualKmBase='a0444e0364f3820225f224796959d67b8ce5a668';
 export const normalize=s=>s.replaceAll('\r\n','\n');
 export const git=args=>execFileSync('git',['-c',`safe.directory=${process.cwd()}`,...args],{encoding:'utf8'});
 export const show=(ref,p)=>git(['show',`${ref}:${p}`]);
@@ -39,14 +41,15 @@ export function reviewedWorkflow(source,manifestHash,guardHash){
  return s;
 }
 // Pure verifier: negative tests inject bytes/paths without touching any source.
-export function verifyPayload({base,paths,pins,hash,workflow,baseWorkflow,manifestHash,trainingFiles={},dashboardFiles={},attendanceFiles={},baseMatchesShared=false}){
+export function verifyPayload({base,paths,pins,hash,workflow,baseWorkflow,manifestHash,trainingFiles={},dashboardFiles={},attendanceFiles={},manualKmFiles={},baseMatchesShared=false}){
  const validBase=[mainBase,...(pins.integrationBases||[])].includes(base)||baseMatchesShared;
  const validManifest=pins.schema==='shared-integrity.v1'&&pins.base_sha===mainBase;
  // An edited shared application service is not proof that the optional Training release is present.
  // Any partial or unapproved payload still fails the exact path/blob comparison below.
  const training=['.github/trainingV2Guard.mjs','.github/workflows/reliance-training-v2.yml','.github/training-v2-pins.json'].some(p=>Object.hasOwn(trainingFiles,p)&&paths.includes(p));
  const dashboard=Object.keys(dashboardFiles).some(p=>paths.includes(p)&&!Object.hasOwn(pins.files||{},p));
- const files={...(training?trainingFiles:{}),...(dashboard?dashboardFiles:{}),...attendanceFiles,...pins.files};
+ // PR #138 is a complete content-pinned extension, never a path allowlist.
+ const files={...(training?trainingFiles:{}),...(dashboard?dashboardFiles:{}),...attendanceFiles,...manualKmFiles,...pins.files};
  const expected=[...Object.keys(files),manifestPath,workflowPath];
  const missing=expected.filter(p=>!paths.includes(p));
  const unexpected=paths.filter(p=>!expected.includes(p));
@@ -69,6 +72,9 @@ export function verifyCheckout(base=mainBase,working=true){
  const pins=JSON.parse(read(manifestPath));
  const attendanceRegistry='.github/shared-attendance-cutoff-pins.json';
  const attendanceFiles=Object.hasOwn(pins.files,attendanceRegistry)?JSON.parse(read(attendanceRegistry)).files:{};
+ const manualPins=Object.hasOwn(pins.files,manualKmRegistry)?JSON.parse(read(manualKmRegistry)):null;
+ if(manualPins&&(manualPins.schema!=='shared-integrity.manual-km.v1'||manualPins.base_sha!==manualKmBase||!Object.keys(manualPins.files||{}).length))throw Error('Invalid manual KM review registry');
+ const manualKmFiles=manualPins?.files||{};
  let baseMatchesShared=false;
  if(base&&![mainBase,...(pins.integrationBases||[])].includes(base)){
   const delta=git(['diff','--name-only',mainBase,base]).trim().split('\n').filter(Boolean);
@@ -77,10 +83,20 @@ export function verifyCheckout(base=mainBase,working=true){
   const baseHash=p=>git(['rev-parse',`${base}:${p}`]).trim();
   try{
    const sameRegistries=[manifestPath,guardPath,'.github/shared-training-pins.json','.github/shared-dashboard-pins.json'].every(p=>baseHash(p)===hash(p));
-   baseMatchesShared=sameRegistries&&verifyPayload({base:mainBase,paths:delta,pins,hash:baseHash,workflow:show(base,workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:baseHash(manifestPath),trainingFiles,dashboardFiles}).ok;
+   baseMatchesShared=sameRegistries&&verifyPayload({base:mainBase,paths:delta,pins,hash:baseHash,workflow:show(base,workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:baseHash(manifestPath),trainingFiles,dashboardFiles,attendanceFiles}).ok;
+   if(manualPins&&base===manualKmBase){
+    // Independently revalidate the immutable integrated base with ITS registries.
+    // Current review edits cannot authorize an unknown or drifting base.
+    const originalPins=JSON.parse(show(base,manifestPath));
+    baseMatchesShared=verifyPayload({base:mainBase,paths:delta,pins:originalPins,hash:baseHash,
+     workflow:show(base,workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:baseHash(manifestPath),
+     trainingFiles:JSON.parse(show(base,'.github/shared-training-pins.json')).files,
+     dashboardFiles:JSON.parse(show(base,'.github/shared-dashboard-pins.json')).files,
+     attendanceFiles:JSON.parse(show(base,attendanceRegistry)).files}).ok;
+   }
   }catch{baseMatchesShared=false;}
  }
- return verifyPayload({base,paths:[...new Set(paths)],pins,hash,workflow:read(workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:hash(manifestPath),trainingFiles,dashboardFiles,attendanceFiles,baseMatchesShared});
+ return verifyPayload({base,paths:[...new Set(paths)],pins,hash,workflow:read(workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:hash(manifestPath),trainingFiles,dashboardFiles,attendanceFiles,manualKmFiles,baseMatchesShared});
 }
 export function assertCheckout(){const r=verifyCheckout();if(!r.ok)throw Error('Unreviewed shared integrity checkout: '+JSON.stringify(r));return r;}
 export function priorSharedWorkflow(workflow){

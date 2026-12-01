@@ -1,0 +1,67 @@
+name: Verified Manual KM Adjustment
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'src/components/ApprovedKmAdjustmentInput.jsx'
+      - 'src/pages/FOActivities.jsx'
+      - 'src/utils/parseSignedKmInput.js'
+      - 'tests/parseSignedKmInput.test.js'
+      - 'tests/browser/manual*'
+      - 'tests/browser/serveManualKm.mjs'
+      - 'tests/browser/fixtures/manual-km.*'
+      - 'supabase/migrations/*approved_km_adjustment*'
+      - '.github/workflows/approved-km-adjustments.yml'
+  push:
+    branches: ['feature/approved-km-adjustments-20261201']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  financial-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: backend
+      - name: Isolated financial and existing KM regressions (no production credentials)
+        run: >-
+          node --test
+          backend/services/approvedKmAdjustmentMath.test.js
+          backend/services/approvedKmAdjustmentService.test.js
+          backend/tests/approvedKmAdjustmentDatabase.test.js
+          backend/tests/approvedKmAdjustmentRoutes.test.js
+          backend/tests/approvedKmAdjustmentReporting.test.js
+          tests/parseSignedKmInput.test.js
+          backend/tests/employeeRangeReportService.test.js
+          backend/tests/operationsSummaryService.test.js
+          backend/tests/consolidatedTravelClaimReportService.test.js
+          backend/tests/foKmCanonicalPolicy.test.js
+          backend/tests/foKmRecordedWindow.test.js
+          backend/tests/foKmRecalculationAuthorization.test.js
+          backend/tests/foManualKmRefreshService.test.js
+          backend/tests/foKmSupportedBatchService.test.js
+      - name: Native PostgreSQL 17 tooling for independent transaction validation
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --show-error --silent --location -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-17
+          npm install --prefix "$RUNNER_TEMP/manual-km-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3
+      - name: Browser runtime
+        run: npx playwright install --with-deps chromium
+      - name: Required independent PostgreSQL races, recovery and authenticated local acceptance
+        env:
+          MANUAL_KM_NATIVE_POSTGRES: '1'
+          THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/manual-km-tools
+          THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+          THERMOGRAPHY_NATIVE_OUTPUT_DIR: ${{ runner.temp }}
+        run: node --test --test-concurrency=1 backend/tests/approvedKmAdjustmentNativePostgres.test.js backend/tests/approvedKmIndependentFinance.test.js
+      - name: Actual employee detail and authenticated synthetic browser transport
+        run: npx playwright test --config tests/browser/manual-km.config.js
