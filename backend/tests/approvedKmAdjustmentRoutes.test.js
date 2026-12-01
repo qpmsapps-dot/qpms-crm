@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { createApprovedKmAdjustmentRouter } from '../routes/approvedKmAdjustmentRoutes.js';
+import { createApprovedKmAdjustmentRouter, canApproveManualKm } from '../routes/approvedKmAdjustmentRoutes.js';
 
 const actor = '00000000-0000-4000-8000-000000000001';
 const input = { employeeCode: 'FO1', claimMonth: '2026-10-01', paymentMonth: '2026-12-01',
@@ -9,6 +9,14 @@ const input = { employeeCode: 'FO1', claimMonth: '2026-10-01', paymentMonth: '20
   approvalAuthority: actor, rateAttendanceId: actor };
 const enabled = { KM_MANUAL_ADJUSTMENTS_ENABLED: 'true', KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED: 'true',
   KM_FINANCIAL_WRITES_EMERGENCY_PAUSE: 'false' };
+
+test('only active web-enabled Admin profiles qualify for approval',()=>{
+  const profile={role:'QPMS Admin',is_active:true,web_access_enabled:true,status:'active'};
+  assert.equal(canApproveManualKm(profile),true);
+  for(const change of [{is_active:false},{web_access_enabled:false},{status:'disabled'},{role:'Branch Head'},{role:'FO'},{role:'DEMO_ADMIN'}]){
+    assert.equal(canApproveManualKm({...profile,...change}),false);
+  }
+});
 
 test('mounted adjustment API: authentication, authorization, gates, validation and trusted RPC', async t => {
   let calls = [], environment = { ...enabled }, failure;
@@ -37,6 +45,11 @@ test('mounted adjustment API: authentication, authorization, gates, validation a
       assert.equal((await post(input, '')).status, 401);
       assert.equal((await post(input, 'FO')).status, 403);
       assert.equal(calls.length, 0);
+      for (const endpoint of ['context','audit']) {
+        const url=`http://127.0.0.1:${server.address().port}/api/approved-km-adjustments/${endpoint}?employeeCode=FO1`;
+        assert.equal((await fetch(url)).status,401);
+        assert.equal((await fetch(url,{headers:{'x-test-role':'FO'}})).status,403);
+      }
     });
     await t.test('reference, precision and rate source required', async () => {
       for (const change of [{ approvalReference: '' }, { adjustmentKm: 1.234 }, { rateAttendanceId: '' }]) {

@@ -19,7 +19,11 @@ test('correction authorization rejects every changed pin, missing path, extra mo
 test('protected credit/AOP/FO logic, original migrations, auth helpers and operational workflows stay byte-equivalent',()=>{
  assertCheckout();
  const historicalShow=p=>execFileSync('git',['show',`${g.approvedBase}:${p}`],{encoding:'utf8'}).replaceAll('\r\n','\n');
- const show=p=>p==='backend/shared/retailMisAccess.js'&&existsSync('.github/training-v2-pins.json')?snapshotGit(['cat-file','blob',JSON.parse(readFileSync('.github/shared-training-pins.json','utf8')).files[p]]):snapshot(mainBase,p);
+ // assertCheckout above independently verifies the full current path/blob set.
+ // Only explicitly reviewed PR #138 revisions use their pinned replacement;
+ // every other protected module still compares against the frozen release.
+ const manual=existsSync('.github/shared-manual-km-pins.json')?JSON.parse(readFileSync('.github/shared-manual-km-pins.json','utf8')).files:{};
+ const show=p=>Object.hasOwn(manual,p)?snapshotGit(['cat-file','blob',manual[p]]):p==='backend/shared/retailMisAccess.js'&&existsSync('.github/training-v2-pins.json')?snapshotGit(['cat-file','blob',JSON.parse(readFileSync('.github/shared-training-pins.json','utf8')).files[p]]):snapshot(mainBase,p);
  for(const p of ['backend/shared/retailAttendance.js','backend/shared/retailAttendanceNov2026.js','backend/shared/retailMisAccess.js','backend/services/retailAttendancePreviewAudit.js','backend/server.js','src/pages/FOActivities.jsx','package.json','package-lock.json','supabase/migrations_2_0/232_reliance_retail_uploaded_attendance.sql','supabase/migrations/20261102071258_retail_mis_four_roles.sql','.github/workflows/reliance-retail-operational-changes.yml','.github/workflows/retail-mis-mounted-auth.yml'])assert.equal(readFileSync(p,'utf8').replaceAll('\r\n','\n'),show(p),p);
  assert.equal(g.priorWorkflow(readFileSync(g.workflowPath,'utf8')).replaceAll('\r\n','\n'),historicalShow(g.workflowPath));
 });

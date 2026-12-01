@@ -20,6 +20,8 @@ test('isolated PostgreSQL: signed ledger, access, idempotency, settlements, hist
         petrol_amount numeric,logout_time timestamptz,route_sync_status text,metadata jsonb);
       insert into fo_attendance values('${basis}','FO1','2026-10-15',4,'bike',true,100,100,100,400,now(),null,'{}');
       create table fo_monthly_travel_settlements(employee_code text,period_start date,period_end date);
+      create table fo_october_km_recoveries(employee_code text,status text,attendance_date date,approved_additional_km numeric,additional_amount numeric);
+      create table fo_km_incremental_credits(employee_code text,attendance_date date,applied_to_attendance boolean,added_km numeric,amount numeric);
       insert into fo_monthly_travel_settlements values('FO1','2026-10-01','2026-10-31');`);
     await db.exec(migration);
     const before=(await db.query('select to_jsonb(a) snapshot from fo_attendance a')).rows;
@@ -60,6 +62,7 @@ test('isolated PostgreSQL: signed ledger, access, idempotency, settlements, hist
       await assert.rejects(call({authority:other,ref:'BAD-AUTHORITY'}),/km_adjustment_forbidden/);
       await assert.rejects(call({code:'ADMIN',ref:'SELF'}),/km_adjustment_forbidden/);
       await assert.rejects(call({km:0.001,ref:'PRECISION'}),/km_adjustment_invalid/);
+      await assert.rejects(call({ref:''}),/km_adjustment_invalid/);
       await db.exec(`update fo_attendance set rate_per_km=0 where id='${basis}'`);
       await assert.rejects(call({ref:'ZERO-RATE'}),/km_approved_rate_unavailable/);
       await db.exec(`update fo_attendance set rate_per_km=4 where id='${basis}'`);

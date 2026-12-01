@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectManualKmReportRows, attachManualKmRange, loadManualKmReportRows } from '../services/approvedKmAdjustmentReporting.js';
 import { summarizeOperationsRows, buildConsolidatedTravelClaimReportDataset } from '../services/operationsSummaryService.js';
+import { overlayRecoveryRows, loadApprovedOctoberRecoveries } from '../services/foOctoberRecoveryReportingService.js';
+import { buildEmployeeRangeExcelRows } from '../../src/utils/employeeRangeReport.js';
+import { renderConsolidatedTravelClaimExcel } from '../services/consolidatedTravelClaimExcelService.js';
+import { buildConsolidatedTravelClaimPdf } from '../services/consolidatedTravelClaimPdfService.js';
+import { PDFParse } from 'pdf-parse';
+import * as XLSX from 'xlsx';
 
 const ledger = [
   { id: 'credit', employee_code: 'TN1', payment_month: '2026-12-01', status: 'approved', adjustment_km: 500, financial_impact: 2000 },
@@ -30,12 +36,61 @@ test('signed adjustments flow into state and consolidated totals without attenda
 
 test('employee detail totals include signed ledger without changing original attendance rows', () => {
   const original = structuredClone(base);
-  const dataset = { attendance: base, daily_summary: [], period_summary: { canonical_payable_km: 200, canonical_petrol_amount: 1600, kilometer: 200, distance_amount: 1600, total_amount: 1600, eligible_claim_amount: 1600 } };
+  const dataset = { attendance: base, daily_summary: [], period_summary: { canonical_payable_km: 200, canonical_petrol_amount: 1600, kilometer: 200, distance_amount: 1600, total_amount: 1650, eligible_claim_amount: 50, other_transport_amount: 30, parking_amount: 20 } };
   attachManualKmRange(dataset, projectManualKmReportRows([ledger[1]]));
   assert.equal(dataset.period_summary.final_payable_km, 80);
-  assert.equal(dataset.period_summary.final_reimbursement, 640);
-  assert.equal(dataset.daily_summary[0].claim_amount, -960);
+  assert.equal(dataset.period_summary.final_reimbursement, 690);
+  assert.equal(dataset.daily_summary[0].claim_amount, 0);
+  assert.equal(dataset.period_summary.eligible_claim_amount,50);
+  assert.equal(dataset.period_summary.other_transport_amount,30);
+  assert.equal(dataset.period_summary.parking_amount,20);
   assert.deepEqual(base, original);
+  const exported=buildEmployeeRangeExcelRows(dataset).periodSummary[0];
+  assert.equal(exported['Final Payable KM'],80);
+  assert.equal(exported['Distance Reimbursement'],640);
+});
+
+function clientFor(tables) {
+  return { from(table) {
+    const q={select:()=>q,eq:()=>q,in:()=>q,gte:()=>q,lte:()=>q,order:()=>q,
+      range:async(a,b)=>({data:(tables[table]||[]).slice(a,b+1),error:null})};return q;
+  } };
+}
+test('recovery and manual projections count applied credits once and reconcile Excel totals', async()=>{
+  const recoveries=[
+    {id:'applied',employee_code:'TN1',attendance_date:'2026-12-15',applied_to_attendance:true,added_km:100,amount:800,evidence:{}},
+    {id:'unapplied',employee_code:'TN1',attendance_date:'2026-12-15',applied_to_attendance:false,added_km:20,amount:160,evidence:{}},
+  ];
+  const loaded=await loadApprovedOctoberRecoveries(clientFor({fo_km_incremental_credits:recoveries}),['TN1'],'2026-12-01','2026-12-31',{KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED:'true'});
+  const attendances=[...overlayRecoveryRows(base,loaded),...projectManualKmReportRows(ledger)];
+  const dataset=buildConsolidatedTravelClaimReportDataset({actor,profiles,hierarchyRows:[],liveRows:[],attendances,claims:[],settlements:[],filters});
+  assert.equal(dataset.totals.total_km_travelled,800);
+  assert.equal(dataset.totals.final_payable,4400);
+  const workbook=XLSX.read(renderConsolidatedTravelClaimExcel(dataset),{type:'buffer'});
+  const read=name=>XLSX.utils.sheet_to_json(workbook.Sheets[name]);
+  assert.equal(read('Consolidated').find(r=>r['Employee Code']==='TN1')['Final Payable KM'],720);
+  assert.equal(read('Grand Total')[0]['Final Reimbursement'],4400);
+  assert.equal(read('State Totals').reduce((n,r)=>n+r['Final Reimbursement'],0),4400);
+  assert.equal(JSON.stringify(read('Consolidated')).includes('approval_reference'),false);
+});
+test('standard PDF uses the same signed financial totals and excludes restricted provenance',async()=>{
+  const prior=process.env.KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED;
+  process.env.KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED='true';
+  try {
+    const client=clientFor({profiles,fo_attendance:base,fo_approved_km_adjustments:ledger.map(r=>({...r,approval_reference:'RESTRICTED-TEST-REF',reason:'PRIVATE-AUDIT-REASON'}))});
+    const result=await buildConsolidatedTravelClaimPdf(client,actor,filters,'2026-12-31');
+    assert.equal(result.dataset.totals.final_payable,4240);
+    const parser=new PDFParse({data:result.buffer});
+    try {
+      const {text}=await parser.getText();
+      assert.match(text,/4,240\.00/);
+      assert.equal(text.includes('RESTRICTED-TEST-REF'),false);
+      assert.equal(text.includes('PRIVATE-AUDIT-REASON'),false);
+    } finally {await parser.destroy();}
+  } finally {
+    if(prior===undefined)delete process.env.KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED;
+    else process.env.KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED=prior;
+  }
 });
 
 test('duplicate and incomplete financial receipts are rejected', () => {

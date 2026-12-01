@@ -52,14 +52,14 @@ export function attachManualKmRange(dataset, rows) {
       status: 'Approved financial adjustment', manual_financial_only: true,
       payable_km: row.manual_km, kilometer: row.manual_km, petrol_amount: row.manual_amount,
       distance_amount: row.manual_amount, total_amount: row.manual_amount, amount: row.manual_amount,
-      claim_amount: row.manual_amount });
+      claim_amount: 0 });
   }
   const km = round(rows.reduce((sum, row) => sum + row.manual_km, 0));
   const amount = round(rows.reduce((sum, row) => sum + row.manual_amount, 0));
   for (const field of ['canonical_payable_km', 'kilometer']) dataset.period_summary[field] = round(Number(dataset.period_summary[field] || 0) + km);
-  for (const field of ['canonical_petrol_amount', 'distance_amount', 'total_amount', 'eligible_claim_amount']) dataset.period_summary[field] = round(Number(dataset.period_summary[field] || 0) + amount);
+  for (const field of ['canonical_petrol_amount', 'distance_amount', 'total_amount']) dataset.period_summary[field] = round(Number(dataset.period_summary[field] || 0) + amount);
   dataset.period_summary.final_payable_km = dataset.period_summary.canonical_payable_km;
-  dataset.period_summary.final_reimbursement = dataset.period_summary.canonical_petrol_amount;
+  dataset.period_summary.final_reimbursement = dataset.period_summary.total_amount;
   // Only aggregate financial rows leave this layer; internal audit data has its own restricted API.
   return dataset;
 }

@@ -67,14 +67,25 @@ returns jsonb language sql stable security definer set search_path = public, pg_
       then 0 else coalesce(petrol_amount,0) end),0) as amount
     from public.fo_attendance where upper(btrim(employee_code))=p_employee
       and attendance_date >= p_month and attendance_date < p_month + interval '1 month'
+  ), recovery as (
+    -- Applied incremental credits already live in attendance: never add twice.
+    select coalesce(sum(km),0) km,coalesce(sum(amount),0) amount from (
+      select approved_additional_km km,additional_amount amount from public.fo_october_km_recoveries
+      where employee_code=p_employee and status='approved' and attendance_date>=p_month
+        and attendance_date<p_month+interval '1 month'
+      union all
+      select added_km,amount from public.fo_km_incremental_credits
+      where employee_code=p_employee and not applied_to_attendance and attendance_date>=p_month
+        and attendance_date<p_month+interval '1 month'
+    ) credits
   ), manual as (
     select coalesce(sum(adjustment_km),0) km, coalesce(sum(financial_impact),0) amount
     from public.fo_approved_km_adjustments where employee_code=p_employee
       and payment_month=p_month and status='approved'
-  ) select jsonb_build_object('existingPayableKm',round(base.km,2),
-    'approvedAdjustmentKm',round(manual.km,2),'payableKm',round(base.km+manual.km,2),
-    'baseAmount',round(base.amount,2),'adjustmentAmount',round(manual.amount,2),
-    'payableAmount',round(base.amount+manual.amount,2)) from base,manual;
+  ) select jsonb_build_object('existingPayableKm',round(base.km+recovery.km,2),
+    'approvedAdjustmentKm',round(manual.km,2),'payableKm',round(base.km+recovery.km+manual.km,2),
+    'baseAmount',round(base.amount+recovery.amount,2),'adjustmentAmount',round(manual.amount,2),
+    'payableAmount',round(base.amount+recovery.amount+manual.amount,2)) from base,recovery,manual;
 $$;
 revoke all on function public.fo_manual_km_month(text,date) from public,anon,authenticated;
 grant execute on function public.fo_manual_km_month(text,date) to service_role;
@@ -123,6 +134,10 @@ begin
     or nullif(reference,'') is null or length(reference)>200 then
     raise exception using errcode='22023',message='km_adjustment_invalid';
   end if;
+  -- Acquire the table lock BEFORE the employee lock: attendance DML obtains a
+  -- RowExclusiveLock before its preservation trigger takes the employee lock.
+  -- This order prevents a row/advisory lock inversion with recalculation.
+  lock table public.fo_attendance in share mode;
   perform pg_advisory_xact_lock(hashtextextended(code||':'||p_payment_month::text,0));
   -- Serialize with settlement writers, including inserts for an empty month.
   lock table public.fo_monthly_travel_settlements in share row exclusive mode;
@@ -190,4 +205,33 @@ end $$;
 revoke all on function public.rpc_submit_approved_km_adjustment(uuid,text,date,date,numeric,text,text,uuid,uuid,uuid) from public,anon,authenticated;
 grant execute on function public.rpc_submit_approved_km_adjustment(uuid,text,date,date,numeric,text,text,uuid,uuid,uuid) to service_role;
 revoke all on function public.fo_manual_km_immutable() from public,anon,authenticated;
+
+-- The ledger is separate from canonical GPS calculation. Allow ordinary GPS
+-- evidence updates; reject only a financial change that would overdraw a month.
+create function public.fo_manual_km_preserve_payable() returns trigger
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare code text; month date; totals jsonb;
+begin
+  if tg_op='UPDATE' and
+    (new.employee_code,new.attendance_date,new.total_approved_km,new.eligible_km,new.total_route_km,
+     new.petrol_amount,new.payable_km_allowed,new.route_sync_status,new.metadata->>'shared_km_last_receipt')
+    is not distinct from
+    (old.employee_code,old.attendance_date,old.total_approved_km,old.eligible_km,old.total_route_km,
+     old.petrol_amount,old.payable_km_allowed,old.route_sync_status,old.metadata->>'shared_km_last_receipt') then
+    return new;
+  end if;
+  code:=upper(btrim(old.employee_code)); month:=date_trunc('month',old.attendance_date)::date;
+  if exists(select 1 from public.fo_approved_km_adjustments where employee_code=code
+    and payment_month=month and status='approved') then
+    perform pg_advisory_xact_lock(hashtextextended(code||':'||month::text,0));
+    totals:=public.fo_manual_km_month(code,month);
+    if (totals->>'payableKm')::numeric<0 or (totals->>'payableAmount')::numeric<0 then
+      raise exception using errcode='55000',message='km_manual_adjustment_baseline_protected';
+    end if;
+  end if;
+  return case when tg_op='DELETE' then old else new end;
+end $$;
+create trigger zz_manual_km_preserve_payable after update or delete on public.fo_attendance
+for each row execute function public.fo_manual_km_preserve_payable();
+revoke all on function public.fo_manual_km_preserve_payable() from public,anon,authenticated;
 commit;

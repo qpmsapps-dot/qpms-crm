@@ -4,8 +4,9 @@ import { octoberRecoveryClaimRows } from './foOctoberRecoveryClaimRows.js';
 // Read activation is independent of write activation. Missing/unreadable ledger
 // is an error once enabled, never silently interpreted as no approved credits.
 export async function loadApprovedOctoberRecoveries(client, codes, from, to, environment = process.env) {
-  const octoberEnabled=environment.KM_OCTOBER_RECOVERY_REPORTING_ENABLED==='true' && to>='2026-10-01' && from<='2026-10-31';
-  const sharedEnabled=environment.KM_INCREMENTAL_REPORTING_ENABLED==='true';
+  const manualEnabled=environment.KM_MANUAL_ADJUSTMENTS_REPORTING_ENABLED==='true';
+  const octoberEnabled=(manualEnabled||environment.KM_OCTOBER_RECOVERY_REPORTING_ENABLED==='true') && to>='2026-10-01' && from<='2026-10-31';
+  const sharedEnabled=manualEnabled||environment.KM_INCREMENTAL_REPORTING_ENABLED==='true';
   if(!octoberEnabled&&!sharedEnabled)return [];
   const all = [], unique = [...new Set(codes.map(c => String(c).toUpperCase()).filter(Boolean))];
   for (let i = 0; i < unique.length; i += 100) if(octoberEnabled)all.push(...await recoveryPages(() => client.from('fo_october_km_recoveries').select('*').in('employee_code', unique.slice(i, i + 100)).eq('status', 'approved').gte('attendance_date', from).lte('attendance_date', to).order('id')));
