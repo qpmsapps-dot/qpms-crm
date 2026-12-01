@@ -54,14 +54,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-17
           npm install --prefix "$RUNNER_TEMP/manual-km-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3
-      - name: Required independent PostgreSQL races and financial preservation
+      - name: Browser runtime
+        run: npx playwright install --with-deps chromium
+      - name: Required independent PostgreSQL races, recovery and authenticated local acceptance
         env:
           MANUAL_KM_NATIVE_POSTGRES: '1'
           THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/manual-km-tools
           THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
           THERMOGRAPHY_NATIVE_OUTPUT_DIR: ${{ runner.temp }}
-        run: node --test backend/tests/approvedKmAdjustmentNativePostgres.test.js
-      - name: Browser runtime
-        run: npx playwright install --with-deps chromium
+        run: node --test --test-concurrency=1 backend/tests/approvedKmAdjustmentNativePostgres.test.js backend/tests/approvedKmIndependentFinance.test.js
       - name: Actual employee detail and authenticated synthetic browser transport
         run: npx playwright test --config tests/browser/manual-km.config.js

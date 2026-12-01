@@ -32,6 +32,8 @@ create index if not exists fo_approved_km_payment_lookup
 alter table public.fo_approved_km_adjustments enable row level security;
 -- No browser policies. Access only via a separately reviewed, authorized backend.
 revoke all on public.fo_approved_km_adjustments from public, anon, authenticated;
+-- Supabase default ACLs can include TRIGGER, REFERENCES and MAINTAIN too.
+revoke all on public.fo_approved_km_adjustments from service_role;
 grant select on public.fo_approved_km_adjustments to service_role;
 comment on table public.fo_approved_km_adjustments is
   'Approved manual KM is a valid financial input, separate from GPS measurements. Only approved rows contribute to payable totals; no direct browser access.';
@@ -56,17 +58,26 @@ on public.fo_approved_km_adjustments for each row execute function public.fo_man
 -- Saved financial inputs only, never GPS estimates or a browser-supplied rate.
 create function public.fo_manual_km_month(p_employee text, p_month date)
 returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  with base as (
-    select coalesce(sum(case when payable_km_allowed is false and not (
+  with saved as (
+    select *,not(payable_km_allowed is false and not (
       coalesce(route_sync_status,'')='canonical_v2_incremental_persisted' and
-      coalesce(metadata->>'shared_km_last_receipt','') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-      then 0 else coalesce(total_approved_km,eligible_km,total_route_km,0) end),0) as km,
-      coalesce(sum(case when payable_km_allowed is false and not (
-      coalesce(route_sync_status,'')='canonical_v2_incremental_persisted' and
-      coalesce(metadata->>'shared_km_last_receipt','') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-      then 0 else coalesce(petrol_amount,0) end),0) as amount
+      coalesce(metadata->>'shared_km_last_receipt','') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) is_payable,
+      greatest(coalesce(total_approved_km,eligible_km,total_route_km,0),0) km
     from public.fo_attendance where upper(btrim(employee_code))=p_employee
       and attendance_date >= p_month and attendance_date < p_month + interval '1 month'
+  ), base as (
+    select coalesce(sum(case when is_payable then km else 0 end),0) km,
+      coalesce(sum(case when not is_payable then 0
+        -- Match the existing report policy using saved payable KM and rate.
+        -- No GPS calculation or GPS verification is required for manual KM.
+        when payable_km_allowed is true and km>0 and lower(travel_mode) in ('bike','own_vehicle','car')
+          and coalesce(petrol_amount,0)<=0 and (
+            lower(btrim(route_sync_status))='pending_canonical_end_day_recalculation'
+            or metadata->'canonical_recalculation_pending'='true'::jsonb
+            or lower(btrim(metadata->>'km_recalculation_status'))='pending')
+        then round(km*(case when rate_per_km>0 then rate_per_km when lower(travel_mode)='car' then 8 else 4 end),2)
+        else coalesce(petrol_amount,0) end),0) amount
+    from saved
   ), recovery as (
     -- Applied incremental credits already live in attendance: never add twice.
     select coalesce(sum(km),0) km,coalesce(sum(amount),0) amount from (

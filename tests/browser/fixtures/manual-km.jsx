@@ -6,7 +6,7 @@ import {configureAuthSession} from '../../../src/services/authSession.js';
 import FOActivities from '../../../src/pages/FOActivities.jsx';
 import '../../../src/index.css';
 const role=new URLSearchParams(location.search).get('role')||'QPMSADMIN';
-const session={access_token:'synthetic-local-only-token',expires_at:Date.now()/1000+3600,user:{id:'synthetic-admin'}};
+const session={access_token:sessionStorage.getItem('manual-km-isolated-jwt')||'synthetic-local-only-token',expires_at:Date.now()/1000+3600,user:{id:'synthetic-admin'}};
 configureAuthSession({}).setSession(session);
 sessionStorage.setItem('qpms-crm-backend-token',session.access_token);
 const user={id:'synthetic-admin',role,rawRole:role,name:'Synthetic approver',state:'TN',is_active:true,status:'Active',webAccessEnabled:true};

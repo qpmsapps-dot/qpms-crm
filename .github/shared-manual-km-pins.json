@@ -3,7 +3,7 @@
   "base_sha": "a0444e0364f3820225f224796959d67b8ce5a668",
   "source_commit": "9c2ee36a07cd9cdbfb339ec55a41802c2306719f",
   "files": {
-    ".github/workflows/approved-km-adjustments.yml": "52172642e5da2ab354763c6acd856762defe047c",
+    ".github/workflows/approved-km-adjustments.yml": "e605ae62ba197c0fa18d6b29261e8253f75f4763",
     "backend/routes/approvedKmAdjustmentRoutes.js": "4e84c313e18304433c36f9417aa4a0e743639c74",
     "backend/server.js": "5a6291f7dd5841950a7282c8418f9ecabaa35dac",
     "backend/services/approvedKmAdjustmentMath.js": "148de55d57a3958dccf6ef48f3dd9035c8bb9b97",
@@ -24,14 +24,17 @@
     "src/components/ApprovedKmAdjustmentInput.jsx": "68050818401970fa275337b4a9910905690c4ca1",
     "src/pages/FOActivities.jsx": "4a07a63d08fc5df31fbef9429b4847c9cd1b1233",
     "src/utils/parseSignedKmInput.js": "b606d8afa8d0bfaf1624ed4597923a562abeddcc",
-    "supabase/migrations/20261201093000_approved_km_adjustment_ledger.sql": "4f7367145df72592c623f1d32eb69f3795972b3c",
+    "supabase/migrations/20261201093000_approved_km_adjustment_ledger.sql": "a25e481d77220845e73eb4ea2588078576dbefef",
     "tests/browser/fixtures/manual-km.html": "0baf90ad178c8359739f7ec7e8c943fda423b21e",
-    "tests/browser/fixtures/manual-km.jsx": "f4afdf3b897934b9be2f0709864cb553d3f2c1b5",
+    "tests/browser/fixtures/manual-km.jsx": "215816960b58f2262a43c2da3662141043b3592b",
     "tests/browser/manual-km.config.js": "0c520d6a61f2828f8cde2000d5f6fdf87c68a5e7",
     "tests/browser/manualKm.spec.js": "c0472bb71438aa61dbdbf2ba95308c7c12e17133",
     "tests/browser/serveManualKm.mjs": "0b9d3b2884265f0a8968c036db8e8c279f7ddc11",
     "tests/parseSignedKmInput.test.js": "2d7d49ee3a49ac32a48c5f9f34d24407378df281",
     "tests/sharedManualKmIntegrity.test.js": "dcee88b631c09e21f9dc2ac2d9f05704e1b91a8d",
-    "tests/deepCleaningExports.browser.test.js": "f11886024ee194892455b59b286862ee1fda309c"
+    "tests/deepCleaningExports.browser.test.js": "f11886024ee194892455b59b286862ee1fda309c",
+    "backend/tests/approvedKmIndependentFinance.test.js": "b9513ef8e29ac109faf65cf60b06424400be82dd",
+    "backend/tests/helpers/approvedKmLocalStaging.js": "714b7155b37aaae3ea2a92d7b3dd06fa4f4e7bbf",
+    "docs/PR138_FINAL_FINANCE_STAGING_20261201.md": "fe17496044a6de86791ab0dc437d77d7f851e4be"
   }
 }
