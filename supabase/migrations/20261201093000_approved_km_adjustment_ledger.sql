@@ -153,8 +153,8 @@ begin
   -- Serialize approvals for this employee/payment month without locking
   -- unrelated attendance rows. Lock employee rows before the advisory lock
   -- to match the attendance UPDATE -> preservation-trigger lock order.
-  -- A new attendance INSERT can still race with this snapshot; release
-  -- acceptance must prove phantom-insert safety before deployment.
+  -- The AFTER attendance guard serializes new rows on this month key too,
+  -- then checks the committed ledger before allowing their transaction.
   perform 1 from public.fo_attendance
     where upper(btrim(employee_code))=code
       and attendance_date>=p_payment_month
@@ -232,28 +232,45 @@ revoke all on function public.fo_manual_km_immutable() from public,anon,authenti
 -- evidence updates; reject only a financial change that would overdraw a month.
 create function public.fo_manual_km_preserve_payable() returns trigger
 language plpgsql security definer set search_path=public,pg_temp as $$
-declare code text; month date; totals jsonb;
+declare
+  old_code text; old_month date; new_code text; new_month date;
+  affected record; totals jsonb;
 begin
+  -- GPS-only evidence changes do not change the saved financial baseline.
   if tg_op='UPDATE' and
     (new.employee_code,new.attendance_date,new.total_approved_km,new.eligible_km,new.total_route_km,
-     new.petrol_amount,new.payable_km_allowed,new.route_sync_status,new.metadata->>'shared_km_last_receipt')
+     new.petrol_amount,new.payable_km_allowed,new.rate_per_km,new.travel_mode,new.route_sync_status,
+     new.metadata->>'shared_km_last_receipt',new.metadata->'canonical_recalculation_pending',new.metadata->>'km_recalculation_status')
     is not distinct from
     (old.employee_code,old.attendance_date,old.total_approved_km,old.eligible_km,old.total_route_km,
-     old.petrol_amount,old.payable_km_allowed,old.route_sync_status,old.metadata->>'shared_km_last_receipt') then
+     old.petrol_amount,old.payable_km_allowed,old.rate_per_km,old.travel_mode,old.route_sync_status,
+     old.metadata->>'shared_km_last_receipt',old.metadata->'canonical_recalculation_pending',old.metadata->>'km_recalculation_status') then
     return new;
   end if;
-  code:=upper(btrim(old.employee_code)); month:=date_trunc('month',old.attendance_date)::date;
-  if exists(select 1 from public.fo_approved_km_adjustments where employee_code=code
-    and payment_month=month and status='approved') then
-    perform pg_advisory_xact_lock(hashtextextended(code||':'||month::text,0));
-    totals:=public.fo_manual_km_month(code,month);
-    if (totals->>'payableKm')::numeric<0 or (totals->>'payableAmount')::numeric<0 then
-      raise exception using errcode='55000',message='km_manual_adjustment_baseline_protected';
-    end if;
+  if tg_op<>'INSERT' then
+    old_code:=upper(btrim(old.employee_code)); old_month:=date_trunc('month',old.attendance_date)::date;
   end if;
+  if tg_op<>'DELETE' then
+    new_code:=upper(btrim(new.employee_code)); new_month:=date_trunc('month',new.attendance_date)::date;
+  end if;
+  for affected in
+    select distinct v.code,v.month from (values(old_code,old_month),(new_code,new_month)) v(code,month)
+    where v.code is not null and v.month is not null order by v.code,v.month
+  loop
+    -- Lock before checking for receipts: a first approval may still be uncommitted.
+    -- Only this employee/month key is held, never the attendance table.
+    perform pg_advisory_xact_lock(hashtextextended(affected.code||':'||affected.month::text,0));
+    if exists(select 1 from public.fo_approved_km_adjustments where employee_code=affected.code
+      and payment_month=affected.month and status='approved') then
+      totals:=public.fo_manual_km_month(affected.code,affected.month);
+      if (totals->>'payableKm')::numeric<0 or (totals->>'payableAmount')::numeric<0 then
+        raise exception using errcode='55000',message='km_manual_adjustment_baseline_protected';
+      end if;
+    end if;
+  end loop;
   return case when tg_op='DELETE' then old else new end;
 end $$;
-create trigger zz_manual_km_preserve_payable after update or delete on public.fo_attendance
+create trigger zz_manual_km_preserve_payable after insert or update or delete on public.fo_attendance
 for each row execute function public.fo_manual_km_preserve_payable();
 revoke all on function public.fo_manual_km_preserve_payable() from public,anon,authenticated;
 commit;

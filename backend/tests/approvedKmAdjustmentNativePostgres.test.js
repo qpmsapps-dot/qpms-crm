@@ -108,5 +108,59 @@ test('native PostgreSQL: independent adjustment races, rates, recovery overlap, 
       assert.match((await outcome).error?.message||'',/km_manual_adjustment_baseline_protected/);
       assert.equal((await db.query("select fo_manual_km_month('FO2','2026-11-01') doc")).rows[0].doc.payableKm,0);
     });
+
+    await t.test('a phantom attendance insert waits for first approval and cannot overdraw its receipt',async()=>{
+      const rate='20000000-0000-4000-8000-000000000001',inserted='20000000-0000-4000-8000-000000000002';
+      await db.query(`insert into fo_attendance values ('${rate}','SYNTHETIC-RACE','2026-10-15',4,'bike',true,100,100,100,400,now(),'saved','{}')`);
+      const holder=await connect(),writer=await pg.connect();
+      await holder.query('begin');
+      await holder.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,10,$5,$6,$1,$7)',[actor,'SYNTHETIC-RACE','2026-10-01','2026-11-01','Synthetic insert race','PHANTOM-FIRST',rate]);
+      let completed=false;
+      const outcome=writer.query(`insert into fo_attendance values ('${inserted}','SYNTHETIC-RACE','2026-11-15',4,'bike',true,0,0,0,-41,now(),'saved','{}')`).then(value=>{completed=true;return {value};},error=>{completed=true;return {error};});
+      await new Promise(r=>setTimeout(r,100));
+      const waited=!completed;
+      await holder.query('commit');
+      const result=await outcome;
+      assert.ok(waited,'new row must serialize even when no committed manual receipt existed at INSERT start');
+      assert.match(result.error?.message||'',/km_manual_adjustment_baseline_protected/);
+      assert.equal((await db.query("select fo_manual_km_month('SYNTHETIC-RACE','2026-11-01') doc")).rows[0].doc.payableAmount,40);
+    });
+    await t.test('moving an attendance row validates the destination employee and month too',async()=>{
+      const incoming='20000000-0000-4000-8000-000000000003';
+      await db.query(`insert into fo_attendance values ('${incoming}','SYNTHETIC-OTHER','2026-11-15',4,'bike',true,0,0,0,-41,now(),'saved','{}')`);
+      await assert.rejects(db.query("update fo_attendance set employee_code='SYNTHETIC-RACE' where id=$1",[incoming]),/km_manual_adjustment_baseline_protected/);
+      assert.equal((await db.query('select employee_code from fo_attendance where id=$1',[incoming])).rows[0].employee_code,'SYNTHETIC-OTHER');
+    });
+    await t.test('saved rate changes cannot silently underprice a pending baseline below a deduction',async()=>{
+      const rate='20000000-0000-4000-8000-000000000004',current='20000000-0000-4000-8000-000000000005';
+      await db.query(`insert into fo_attendance values
+        ('${rate}','SYNTHETIC-PENDING','2026-10-15',4,'bike',true,100,100,100,400,now(),'saved','{}'),
+        ('${current}','SYNTHETIC-PENDING','2026-11-15',4,'bike',true,100,100,100,0,now(),'pending_canonical_end_day_recalculation','{}')`);
+      await a.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,-90,$5,$6,$1,$7)',[actor,'SYNTHETIC-PENDING','2026-10-01','2026-11-01','Synthetic pending baseline','PENDING-RATE',rate]);
+      await assert.rejects(db.query('update fo_attendance set rate_per_km=0.1 where id=$1',[current]),/km_manual_adjustment_baseline_protected/);
+      await assert.rejects(db.query(`update fo_attendance set metadata='{"km_recalculation_status":"done"}',route_sync_status='saved' where id=$1`,[current]),/km_manual_adjustment_baseline_protected/);
+    });
+    await t.test('settlement insert cannot overtake an in-flight approval and prevents subsequent posting',async()=>{
+      const holder=await connect(),writer=await pg.connect();
+      await holder.query('begin');
+      await holder.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,1,$5,$6,$1,$7)',[actor,'SYNTHETIC-RACE','2026-10-01','2027-01-01','Synthetic settlement ordering','SETTLEMENT-AFTER','20000000-0000-4000-8000-000000000001']);
+      let completed=false;
+      const outcome=writer.query("insert into fo_monthly_travel_settlements values('SYNTHETIC-RACE','2027-01-01','2027-01-31')").then(value=>{completed=true;return {value};},error=>{completed=true;return {error};});
+      await new Promise(r=>setTimeout(r,100));const waited=!completed;await holder.query('commit');
+      assert.ok(waited);assert.ok((await outcome).value);
+      await assert.rejects(a.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,1,$5,$6,$1,$7)',[actor,'SYNTHETIC-RACE','2026-10-01','2027-01-01','Synthetic paid guard','AFTER-PAID','20000000-0000-4000-8000-000000000001']),/km_payment_month_settled/);
+    });
+
+    await t.test('a committed concurrent attendance insert is included once before a competing deduction',async()=>{
+      const rate='20000000-0000-4000-8000-000000000006',row='20000000-0000-4000-8000-000000000007';
+      await db.query(`insert into fo_attendance values ('${rate}','SYNTHETIC-INSERT-FIRST','2026-10-15',4,'bike',true,100,100,100,400,now(),'saved','{}')`);
+      const writer=await pg.connect();await writer.query('begin');
+      await writer.query(`insert into fo_attendance values ('${row}','SYNTHETIC-INSERT-FIRST','2026-11-15',4,'bike',true,100,100,100,400,now(),'saved','{}')`);
+      let completed=false;
+      const outcome=a.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,-100,$5,$6,$1,$7) doc',[actor,'SYNTHETIC-INSERT-FIRST','2026-10-01','2026-11-01','Synthetic insert-first deduction','INSERT-FIRST',rate]).then(value=>{completed=true;return {value};},error=>{completed=true;return {error};});
+      await new Promise(r=>setTimeout(r,100));const waited=!completed;await writer.query('commit');
+      const result=await outcome;assert.ok(waited);assert.equal(result.error,undefined);
+      assert.equal(result.value.rows[0].doc.totals.payableKm,0);assert.equal(result.value.rows[0].doc.totals.payableAmount,0);
+    });
   } finally {await pg.close();}
 });

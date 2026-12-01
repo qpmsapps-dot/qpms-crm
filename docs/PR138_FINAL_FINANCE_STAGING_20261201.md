@@ -195,3 +195,65 @@ Scope is PR #138 only. This section changes the **work plan**, not authorization
 5. **Release decision.** Capture exact-head CI, hosted evidence or documented BLOCKED status, lock/recovery acceptance, independent release approval, migration preflight, backup readiness and emergency-disable verification. Merge, migrate, deploy and post only after all mandatory gates are actually cleared and explicit deployment authorization is obtained.
 
 No production data, roles, release flags, migration or financial postings are changed by this plan. Do not broaden scope into historical reconciliation.
+
+## Fresh recovery from 5e53cf83 and insert-race remediation
+
+The branch was fetched and fast-forwarded safely from 9fab3a7c to
+5e53cf83cec7a1e1b39bdf29277ebf61314a5076. All 14 automatic checks eventually
+passed on that starting head, including shared integrity; no bypass was needed.
+The incoming change replaces the broad attendance SHARE table lock with scoped
+employee/payment-month row locks and the existing advisory lock.
+
+Fresh independently added native tests failed on three gaps before the fix:
+new attendance INSERT bypassed preservation, row movement did not validate the
+destination employee/month, and pending financial baselines could be underpriced
+by a saved-rate change omitted from the trigger comparison. The proposed migration
+now covers INSERT/UPDATE/DELETE, locks each affected employee/month before looking
+for committed receipts, checks both old/new month keys in sorted order, and checks
+all saved fields used by the monthly amount policy. GPS-only evidence still passes.
+A first uncommitted receipt cannot be missed by a racing insert. No attendance
+SHARE table lock was restored. The settlement table lock remains intentionally
+conservative to serialize with arbitrary existing settlement writers, including
+empty-period inserts; no settlement writer or legacy policy was rewritten.
+
+Native regression tests cover insert-first and approval-first orderings, both
+settlement orderings, concurrent deductions/recalculations, destination movement,
+saved-rate changes, idempotency and paid-month rejection. The unrelated-employee
+probe now performs an actual financial attendance update, not merely a GPS-only
+metadata update that would bypass the financial guard. Locally it finished in
+9.23 ms while approval stayed open for 250 ms. Fresh new-adjustment RPC p95 was
+3.38 ms; ten concurrent HTTP submissions completed within 224.92 ms. These are
+small isolated-fixture measurements, not a production SLA or hosted acceptance.
+
+The 186-test full financial regression suite passed. Combined native suites:
+23 passed, zero failed, one Windows-only backup-client skip (24 tests total).
+The existing required Linux CI must run all 24 including backup/restore with no
+skips. No workflow or security assertions were removed; exact reviewed pins renewed.
+
+### Read-only business calculation - NOT POSTED OR FINANCE APPROVED
+
+For QPMSTN10035, 27 completed payable October 2026 Bike attendance rows store
+INR 4/KM. One eligible saved basis is attendance
+456c7bac-2e04-489d-bcbd-bbd7889f9e92 dated October 31. November has 24 saved rows,
+no overlapping settlement row, no unapplied incremental credit and no approved
+November recovery overlay. Applying the existing saved-payable report policy in
+a read-only query gives 940.08 KM / INR 3,760.32. Proposed +424 at saved INR 4
+adds INR 1,696.00; projected totals are 1,364.08 KM / INR 5,456.32.
+This is a measured snapshot calculation, not proof of nonpayment or approval.
+November passes the checked no-settlement/source-before-payment rules only;
+Finance must confirm the actual payment period, unpaid overlap, reason/reference,
+rate acceptance and report totals. No approval reference or actual posting receipt
+was supplied. The earlier work-plan phrase suggesting individual approval was
+already recorded must not be treated as claim-specific approval evidence: the
+recorded owner comment establishes authority scope, not approval of this claim.
+Never put this actual claim into synthetic test fixtures or post it during testing.
+
+Hosted target inventory remains blocked: no Supabase development branch and only
+Railway production are exposed. No paid resource was created, no live Auth/RPC
+submission tested, and no hosted acceptance inferred from local JWTs. Production
+manual ledger/migration remain absent. Production backup/readiness, live release
+flags, Finance acceptance and independent release authorization remain unverified
+or pending. Before release, recheck migration installation and all dependencies;
+never rerun an installed migration. Stop new posting on rollback while retaining
+ledger and adjustment-aware reports; independently authorize any recovery/cutover.
+Deployment decision remains NO-GO until these mandatory external gates clear.

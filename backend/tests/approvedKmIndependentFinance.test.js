@@ -204,7 +204,7 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
         assert.equal(status,403);await denied.context.close();assert.deepEqual(await snapshot(),original);
       }finally{await browser.close();}
     });
-    await t.test('measure uncontended RPC latency and table-wide contention on an unrelated employee',async()=>{
+    await t.test('measure scoped RPC latency and unrelated financial attendance progress',async()=>{
       const samples=[];
       for(let n=0;n<20;n++)samples.push((await post(input('TEST-POS',500,'TEST-POSITIVE-500'))).ms);
       samples.sort((a,b)=>a-b);timings.replayP50Ms=(samples[9]+samples[10])/2;timings.replayP95Ms=samples[18];
@@ -238,13 +238,13 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
       const args={p_actor:stagingId(1),p_employee:'TEST-POS',p_claim_month:'2026-11-01',p_payment_month:'2026-12-01',p_km:1,p_reason:'SYNTHETIC LOCK TEST',p_reference:'TEST-ROLLBACK',p_authority:stagingId(1),p_rate_attendance:stagingId(11)};
       await holder.query('select rpc_submit_approved_km_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9)',Object.values(args));
       const writer=await s.pg.connect();const start=performance.now();
-      const pending=writer.query("update fo_attendance set metadata=metadata||'{\"synthetic_latency_probe\":true}'::jsonb where id=$1",[stagingId(22)]);
+      const pending=writer.query("update fo_attendance set total_approved_km=total_approved_km+1,eligible_km=eligible_km+1,total_route_km=total_route_km+1,petrol_amount=petrol_amount+8,metadata=metadata||'{\"synthetic_latency_probe\":true}'::jsonb where id=$1",[stagingId(22)]);
       const outcome=pending.then(()=>performance.now()-start);
       await new Promise(resolve=>setTimeout(resolve,250));
       assert.equal((await db.query("select exists(select 1 from pg_locks where relation='fo_attendance'::regclass and not granted) waiting")).rows[0].waiting,false, 'unrelated writer must not wait for a table-wide lock');
       await holder.query('rollback');timings.unrelatedAttendanceWaitMs=await outcome;
       assert.ok(timings.unrelatedAttendanceWaitMs<250,'unrelated attendance update should finish before approval rollback');
-      await db.query("update fo_attendance set metadata=metadata-'synthetic_latency_probe' where id=$1",[stagingId(22)]);
+      await db.query("update fo_attendance set total_approved_km=total_approved_km-1,eligible_km=eligible_km-1,total_route_km=total_route_km-1,petrol_amount=petrol_amount-8,metadata=metadata-'synthetic_latency_probe' where id=$1",[stagingId(22)]);
       assert.equal((await db.query("select count(*)::int n from fo_approved_km_adjustments where approval_reference='TEST-ROLLBACK'")).rows[0].n,0);
       assert.deepEqual(await snapshot(),original);
     });
