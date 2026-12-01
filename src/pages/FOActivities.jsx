@@ -1,4 +1,5 @@
 import { savedFoPayableKm, savedFoPetrolAmount, savedSiteRouteKm, savedRouteKmLabel } from '../utils/savedFoFinancials.js';
+import ApprovedKmAdjustmentInput from '../components/ApprovedKmAdjustmentInput.jsx';
 import { runSupportedKmPeriod, supportedKmDryRun } from '../utils/supportedKmReconciliation.js';
 import { octoberRecoveryExportRows } from '../utils/octoberRecoveryExport.js';
 import { evidenceDates, gpsEvidenceDisplay } from '../utils/travelEvidenceRecalculation.js';
@@ -2713,6 +2714,15 @@ function SelectedOfficerSummary({
         <span className="rounded-xl bg-emerald-50 p-2 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
           <Route className="h-4 w-4" />
         </span>
+      </div>
+      <div className="mt-3">
+        <ApprovedKmAdjustmentInput
+          employeeCode={officer.employeeCode || officer.employee_code || ''}
+          disabled
+        />
+        <p className="mt-1 text-[11px] text-slate-500">
+          KM adjustment submissions will be enabled after the secure approval API and financial reporting checks are released.
+        </p>
       </div>
       {onRecalculateKm ? (
         <button
