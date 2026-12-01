@@ -7,6 +7,7 @@ import {requireFaultTrackerEditor} from './services/faultTrackerEditAccess.js';
 import {retailMisApiAllowed} from './shared/retailMisAccess.js';
 import { ownedEndDayKmStatus } from './services/foOwnedEndDayKmService.js';
 import { createKmReconciliationRouter } from './routes/foKmReconciliationRoutes.js';
+import { createApprovedKmAdjustmentRouter } from './routes/approvedKmAdjustmentRoutes.js';
 import { processKmReconciliationJobs } from './services/foKmReconciliationWorker.js';
 import { createRelianceRetailManagementRouter } from './routes/relianceRetailManagementRoutes.js';
 import cors from 'cors';
@@ -472,6 +473,7 @@ app.use(
 );
 
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
+app.use('/api/approved-km-adjustments', createApprovedKmAdjustmentRouter({ requireAuth: requireSupabaseJwt }));
 
 app.use(
   '/api/training',
