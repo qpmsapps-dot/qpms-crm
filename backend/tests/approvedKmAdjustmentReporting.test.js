@@ -34,6 +34,13 @@ test('signed adjustments flow into state and consolidated totals without attenda
   assert.equal(JSON.stringify(report).includes('approval_reference'), false);
 });
 
+test('attendance-status subsets cannot silently omit or misallocate monthly manual adjustments',()=>{
+  const options={actor,profiles,hierarchyRows:[],liveRows:[],attendances:[...base,...projectManualKmReportRows(ledger)],claims:[],settlements:[],filters:{...filters,status:'Active'}};
+  for(const build of [summarizeOperationsRows,buildConsolidatedTravelClaimReportDataset]){
+    assert.throws(()=>build(options),error=>error.statusCode===409&&/All Status/.test(error.message));
+  }
+});
+
 test('employee detail totals include signed ledger without changing original attendance rows', () => {
   const original = structuredClone(base);
   const dataset = { attendance: base, daily_summary: [], period_summary: { canonical_payable_km: 200, canonical_petrol_amount: 1600, kilometer: 200, distance_amount: 1600, total_amount: 1650, eligible_claim_amount: 50, other_transport_amount: 30, parking_amount: 20 } };

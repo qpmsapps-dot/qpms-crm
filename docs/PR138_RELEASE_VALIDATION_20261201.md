@@ -67,7 +67,7 @@ any independently authorized release; do not rerun an installed migration.
 
 ## Reproducible validation
 
-Measured local results: **184** financial/attendance/KM tests, **7** native
+Measured local results: **185** financial/attendance/KM tests, **7** native
 PostgreSQL tests, **271** shared-integrity/protection tests, **92** retail
 regression tests and **4** browser tests passed, with zero failures or skips in
 those runs. Backend/JSX syntax and whitespace checks also passed. Production
@@ -110,6 +110,8 @@ external approval/acceptance gates, not actions performed by this development ta
 
 Both posting/reporting feature flags and explicit emergency-pause release remain
 required. No flags were changed. Reports with adjustments require complete payment
-months; the separate legacy operational attendance export retains its prior scope.
+months and All Status; attendance-status subsets are rejected rather than silently
+omitting or misallocating monthly adjustments. The separate legacy operational
+attendance export retains its prior scope.
 Use **Export Reimbursement Excel** or **Export Travel Claim PDF** for state and
 consolidated financial reimbursement totals.

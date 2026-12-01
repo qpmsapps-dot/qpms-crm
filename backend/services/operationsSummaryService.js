@@ -331,6 +331,11 @@ function liveStatusKey(row = {}, employeeCodeByProfileId = new Map()) {
 }
 
 function statusMatches(row, requestedStatus, liveByEmployee) {
+  if (row.manual_financial_only && !allValue(requestedStatus)) {
+    const error = new Error('Select All Status to include monthly manual KM financial adjustments.');
+    error.statusCode = 409;
+    throw error;
+  }
   if (!requestedStatus) return true;
   const requested = compactKey(requestedStatus);
   if (requested === 'NOTSTARTED') return false;
