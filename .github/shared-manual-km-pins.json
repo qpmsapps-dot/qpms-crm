@@ -24,7 +24,7 @@
     "src/components/ApprovedKmAdjustmentInput.jsx": "f6ac09524e57c7f5dd0ce1b04b5852a1f5d5c06c",
     "src/pages/FOActivities.jsx": "27776f1268ef2ef9b51117bbb84bcf3e1a408319",
     "src/utils/parseSignedKmInput.js": "b606d8afa8d0bfaf1624ed4597923a562abeddcc",
-    "supabase/migrations/20261201093000_approved_km_adjustment_ledger.sql": "8b2ea5ab099852ccb2556f58f61439a743f3e143",
+    "supabase/migrations/20261201093000_approved_km_adjustment_ledger.sql": "fea338fa671b21a2ebbc475cf129ad817d109cbb",
     "tests/browser/fixtures/manual-km.html": "0baf90ad178c8359739f7ec7e8c943fda423b21e",
     "tests/browser/fixtures/manual-km.jsx": "bf90b1a7fe57df98fb6e5a9faa301e4316ce6414",
     "tests/browser/manual-km.config.js": "0c520d6a61f2828f8cde2000d5f6fdf87c68a5e7",
@@ -33,8 +33,8 @@
     "tests/parseSignedKmInput.test.js": "2d7d49ee3a49ac32a48c5f9f34d24407378df281",
     "tests/sharedManualKmIntegrity.test.js": "dcee88b631c09e21f9dc2ac2d9f05704e1b91a8d",
     "tests/deepCleaningExports.browser.test.js": "f11886024ee194892455b59b286862ee1fda309c",
-    "backend/tests/approvedKmIndependentFinance.test.js": "8a2506679e09e6dfed4d51c00b238acdb82a17c9",
+    "backend/tests/approvedKmIndependentFinance.test.js": "f56f72ccb5091571e80873e2ec6c3e04417ba1af",
     "backend/tests/helpers/approvedKmLocalStaging.js": "ce12fc6b7075521652c646d1880601086fe13ca0",
-    "docs/PR138_FINAL_FINANCE_STAGING_20261201.md": "efdb19cb4c8f93810bae6c4b953468cf3c4dd939"
+    "docs/PR138_FINAL_FINANCE_STAGING_20261201.md": "5f29979b7fe92cce59669e0c25bfe54a45507b5b"
   }
 }
