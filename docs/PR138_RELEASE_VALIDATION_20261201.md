@@ -33,7 +33,7 @@ assertions remain unchanged. No Deep Cleaning application logic was changed.
 | Check | Evidence and result |
 | --- | --- |
 | Authoritative rate | RPC reads and locks the selected completed payable attendance in the source month; browser rate/actor fields cannot override it. The rate is snapshotted in the immutable receipt. UI requires explicit rate selection. Production canonical code uses saved attendance `rate_per_km`; no profile rate column was found. Finance must still independently verify the actual selected rate/reference. |
-| Signed calculation | Existing positive/negative/precision/mixed-rate unit tests plus executed PostgreSQL tests. Reimbursement impact is rounded signed KM × saved rate. |
+| Signed calculation | Positive/negative/precision/mixed-rate unit tests plus executed PostgreSQL tests. Reimbursement impact is rounded signed KM × saved rate. Preview rounding also matches PostgreSQL's half-away-from-zero rule for fractional-rate deductions. |
 | Duplicate submissions | Independent concurrent sessions with identical employee/reference/payload produce one row and one replay; changed payload conflicts. |
 | Recovery coexistence | Monthly baseline adds approved October credits and only unapplied incremental credits. Applied credits are already in attendance and are excluded. Manual reporting enables the matching recovery projections so RPC/report totals agree. |
 | Payment month | October source correction posts to November/December payment month; settlement overlap rejects a paid target period. Original paid attendance and settlement records remain unchanged. |
@@ -67,7 +67,7 @@ any independently authorized release; do not rerun an installed migration.
 
 ## Reproducible validation
 
-Measured local results: **183** financial/attendance/KM tests, **7** native
+Measured local results: **184** financial/attendance/KM tests, **7** native
 PostgreSQL tests, **271** shared-integrity/protection tests, **92** retail
 regression tests and **4** browser tests passed, with zero failures or skips in
 those runs. Backend/JSX syntax and whitespace checks also passed. Production

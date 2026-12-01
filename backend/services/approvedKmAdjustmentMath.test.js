@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { previewApprovedKmAdjustments as preview } from './approvedKmAdjustmentMath.js';
 
+test('fractional-rate deduction rounds half a paisa away from zero like PostgreSQL',()=>{
+  for(const [km,expected] of [[0.01,1.01],[-0.01,0.99]]){
+    const result=preview({eligibleKm:10,baseAmount:1,adjustments:[{id:'fractional',status:'approved',adjustment_km:km,rate_per_km:0.5}]});
+    assert.equal(result.payableAmount,expected);
+  }
+});
+
 test('approved prior-period 500 KM correction increases payable, not GPS KM', () => {
   assert.deepEqual(preview({ eligibleKm: 940.08, baseAmount: 3760.32, adjustments: [
     { id: 'oct-claim', status: 'approved', adjustment_km: 500, rate_per_km: 4 }

@@ -1,5 +1,6 @@
 // Pure financial preview helper; does not persist or approve adjustments.
-const cents = value => Math.round((value + Number.EPSILON) * 100);
+// Match PostgreSQL numeric round: ties round away from zero for deductions too.
+const cents = value => Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100);
 const kmHundredths = value => Math.round((value + Number.EPSILON) * 100);
 function finiteNonnegative(value, field) {
   if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) || Number(value) < 0) {
