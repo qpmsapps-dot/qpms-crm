@@ -19,7 +19,7 @@
     "backend/tests/approvedKmAdjustmentNativePostgres.test.js": "44e4f300ed1156623aee7195de0f275e8e8fe5fe",
     "backend/tests/approvedKmAdjustmentReporting.test.js": "28298eb9ffb3d1bbf6fef8b3ee6b964144b29bef",
     "backend/tests/approvedKmAdjustmentRoutes.test.js": "0b5a44acc889b712a4d9ac99cad7850c2c55b719",
-    "docs/PR138_RELEASE_VALIDATION_20261201.md": "b98f1b1f9637236a2fd39b98ee679a2e38a0e9cb",
+    "docs/PR138_RELEASE_VALIDATION_20261201.md": "dddb58ea15a0189ec00e171bc38118c9b9935d64",
     "docs/approved-km-adjustments-implementation.md": "5e09d4ccfd92c33ec435564639c2332ef1159f52",
     "src/components/ApprovedKmAdjustmentInput.jsx": "5021e77a56e351ba055f5329482cad1c7516fd33",
     "src/pages/FOActivities.jsx": "4a07a63d08fc5df31fbef9429b4847c9cd1b1233",
@@ -31,6 +31,7 @@
     "tests/browser/manualKm.spec.js": "c0472bb71438aa61dbdbf2ba95308c7c12e17133",
     "tests/browser/serveManualKm.mjs": "0b9d3b2884265f0a8968c036db8e8c279f7ddc11",
     "tests/parseSignedKmInput.test.js": "2d7d49ee3a49ac32a48c5f9f34d24407378df281",
-    "tests/sharedManualKmIntegrity.test.js": "dcee88b631c09e21f9dc2ac2d9f05704e1b91a8d"
+    "tests/sharedManualKmIntegrity.test.js": "dcee88b631c09e21f9dc2ac2d9f05704e1b91a8d",
+    "tests/deepCleaningExports.browser.test.js": "f11886024ee194892455b59b286862ee1fda309c"
   }
 }

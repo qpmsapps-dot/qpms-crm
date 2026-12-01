@@ -22,6 +22,12 @@ reviewed path, alter workflow permissions/tests, add unrelated financial/auth/mo
 SQL paths, change the registry and make protected blobs unavailable. Existing
 Training, dashboard, attendance and historical release tests remain in force.
 
+The broader UI workflow also exposed a month-rollover defect in its existing
+Deep Cleaning browser fixture: November-only records were evaluated against the
+real December clock, yielding zero completion. The fixture now fixes Date to its
+November reference period for both baseline and candidate; timers and all existing
+assertions remain unchanged. No Deep Cleaning application logic was changed.
+
 ## Financial controls and reconciliation
 
 | Check | Evidence and result |
