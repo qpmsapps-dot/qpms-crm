@@ -241,8 +241,9 @@ test('fresh financial acceptance, native permissions, recovery and measured lock
       const pending=writer.query("update fo_attendance set metadata=metadata||'{\"synthetic_latency_probe\":true}'::jsonb where id=$1",[stagingId(22)]);
       const outcome=pending.then(()=>performance.now()-start);
       await new Promise(resolve=>setTimeout(resolve,250));
-      assert.ok((await db.query("select exists(select 1 from pg_locks where relation='fo_attendance'::regclass and not granted) waiting")).rows[0].waiting);
+      assert.equal((await db.query("select exists(select 1 from pg_locks where relation='fo_attendance'::regclass and not granted) waiting")).rows[0].waiting,false, 'unrelated writer must not wait for a table-wide lock');
       await holder.query('rollback');timings.unrelatedAttendanceWaitMs=await outcome;
+      assert.ok(timings.unrelatedAttendanceWaitMs<250,'unrelated attendance update should finish before approval rollback');
       await db.query("update fo_attendance set metadata=metadata-'synthetic_latency_probe' where id=$1",[stagingId(22)]);
       assert.equal((await db.query("select count(*)::int n from fo_approved_km_adjustments where approval_reference='TEST-ROLLBACK'")).rows[0].n,0);
       assert.deepEqual(await snapshot(),original);
