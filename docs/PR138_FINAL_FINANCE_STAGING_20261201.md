@@ -182,3 +182,16 @@ This clarification supersedes earlier statements that ordinary Admins may finali
 manual KM. Earlier documents requiring independent Finance/release acceptance
 remain applicable; no authoritative company policy waiving them was supplied.
 No production schema, profile, permissions, flags or financial records were changed.
+
+
+## Focused zero-cost release work plan — December 1, 2026
+
+Scope is PR #138 only. This section changes the **work plan**, not authorization policy or passed/failed evidence. No release gate is waived by this document.
+
+1. **Resolve table-wide locking before release.** The existing isolated tests show that unrelated attendance DML waits behind manual adjustment transactions. Review the migration and RPC transaction lock scope; propose a narrower row/advisory locking strategy only if it preserves idempotency, settlement protection, receipt atomicity, and concurrency safety. Add a regression test demonstrating unrelated attendance writes are not blocked while same-employee conflicting adjustments serialize. If a safe narrow lock cannot be proven, retain NO-GO and document a measured operational threshold for independent acceptance.
+2. **Zero-cost hosted target inventory.** Check existing Railway/Supabase environments and authentication paths. Never point staging writes at production or copy live employee claims. If no isolated hosted target exists, report BLOCKED; do not substitute locally minted JWTs for hosted Auth acceptance or create paid resources.
+3. **Targeted acceptance.** Verify exact QPMSADMIN Auth/profile binding, denial for delegated admins, immutable receipts, signed KM arithmetic, rate preservation, duplicate/retry behavior, settled-month protection, and emergency-disable behavior. Preserve evidence for each scenario. Run the existing independent native/PostgreSQL recovery tests and report their actual outcome, including skips.
+4. **Business acceptance sheet.** Prepare a read-only calculation sheet for QPMSTN10035, source October 2026, proposed payment November 2026, +424 KM at saved ₹4/KM, +₹1,696, without posting or asserting unsettled status. Require actual payment-period eligibility, reference and totals to be accepted by the designated Finance authority or a documented authorized exception consistent with QPMS policy. QPMSADMIN approval of an individual correction is already recorded; it does not itself waive separate release acceptance.
+5. **Release decision.** Capture exact-head CI, hosted evidence or documented BLOCKED status, lock/recovery acceptance, independent release approval, migration preflight, backup readiness and emergency-disable verification. Merge, migrate, deploy and post only after all mandatory gates are actually cleared and explicit deployment authorization is obtained.
+
+No production data, roles, release flags, migration or financial postings are changed by this plan. Do not broaden scope into historical reconciliation.
