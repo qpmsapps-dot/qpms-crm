@@ -1,0 +1,45 @@
+name: Verified Manual KM Adjustment
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'src/components/ApprovedKmAdjustmentInput.jsx'
+      - 'src/pages/FOActivities.jsx'
+      - 'src/utils/parseSignedKmInput.js'
+      - 'tests/parseSignedKmInput.test.js'
+      - 'supabase/migrations/*approved_km_adjustment*'
+      - '.github/workflows/approved-km-adjustments.yml'
+  push:
+    branches: ['feature/approved-km-adjustments-20261201']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  financial-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: backend
+      - name: Isolated financial and existing KM regressions (no production credentials)
+        run: >-
+          node --test
+          backend/services/approvedKmAdjustmentMath.test.js
+          backend/services/approvedKmAdjustmentService.test.js
+          backend/tests/approvedKmAdjustmentDatabase.test.js
+          backend/tests/approvedKmAdjustmentRoutes.test.js
+          backend/tests/approvedKmAdjustmentReporting.test.js
+          tests/parseSignedKmInput.test.js
+          backend/tests/employeeRangeReportService.test.js
+          backend/tests/operationsSummaryService.test.js
+          backend/tests/consolidatedTravelClaimReportService.test.js
+          backend/tests/foKmCanonicalPolicy.test.js
+          backend/tests/foKmRecordedWindow.test.js
+          backend/tests/foKmRecalculationAuthorization.test.js
+          backend/tests/foManualKmRefreshService.test.js
+          backend/tests/foKmSupportedBatchService.test.js

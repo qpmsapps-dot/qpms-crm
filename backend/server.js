@@ -473,7 +473,7 @@ app.use(
 );
 
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
-app.use('/api/approved-km-adjustments', createApprovedKmAdjustmentRouter({ requireAuth: requireSupabaseJwt }));
+app.use('/api/approved-km-adjustments', createApprovedKmAdjustmentRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
 
 app.use(
   '/api/training',

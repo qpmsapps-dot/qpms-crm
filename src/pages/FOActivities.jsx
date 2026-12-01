@@ -2715,15 +2715,6 @@ function SelectedOfficerSummary({
           <Route className="h-4 w-4" />
         </span>
       </div>
-      <div className="mt-3">
-        <ApprovedKmAdjustmentInput
-          employeeCode={officer.employeeCode || officer.employee_code || ''}
-          disabled
-        />
-        <p className="mt-1 text-[11px] text-slate-500">
-          KM adjustment submissions will be enabled after the secure approval API and financial reporting checks are released.
-        </p>
-      </div>
       {onRecalculateKm ? (
         <button
           type="button"
@@ -7274,6 +7265,8 @@ function PlusIcon() {
 }
 
 function FieldOfficerDetailsView({
+  canSubmitManualKm = false,
+  onManualKmSaved,
   officer,
   rangeDataset,
   rangeDatasetLoading = false,
@@ -8584,6 +8577,8 @@ function FieldOfficerDetailsView({
             </div>
           </div>
         </header>
+        {canSubmitManualKm && <ApprovedKmAdjustmentInput employeeCode={officer.employeeCode || officer.employee_code || ''} onSaved={onManualKmSaved} />}
+
 
         <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm sm:grid-cols-3 xl:grid-cols-7">
           <DetailSummaryCard icon={PlayCircle} label="Period First Start" value={formatTime(firstAttendance.login_time)} hint={formatDateOnly(firstAttendance.login_time)} tone="green" />
@@ -10736,7 +10731,7 @@ function FieldOfficerDetailsView({
                 </thead>
                 <tbody>
                   {(rangeDataset?.daily_summary || []).map((row) => (
-                    <tr key={row.attendance_id}>
+                    <tr key={row.attendance_id || `financial-${row.attendance_date}`}>
                       <td className="border border-slate-200 px-1.5 py-2">{row.attendance_date}</td>
                       <td className="border border-slate-200 px-1.5 py-2">{formatTime(row.login_time)}</td>
                       <td className="border border-slate-200 px-1.5 py-2">{formatTime(row.logout_time)}</td>
@@ -13400,6 +13395,8 @@ export default function FOActivities() {
     return (
       <>
       <FieldOfficerDetailsView
+        canSubmitManualKm={!readOnlyDemo && ['admin', 'qpmsadmin'].includes(currentRole)}
+        onManualKmSaved={() => { loadSelectedEmployeeRange(); setSelectedActivityReloadToken(value => value + 1); }}
         key={selectedOfficer.id}
         officer={selectedOfficer}
         rangeDataset={employeeRangeDataset}

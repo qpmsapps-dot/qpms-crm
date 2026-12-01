@@ -11,7 +11,7 @@ export function validateKmAdjustmentRequest(input) {
       !month(input.paymentMonth) || !nonempty(input.reason) ||
       !nonempty(input.approvalReference) || !finite(input.adjustmentKm) ||
       input.adjustmentKm === 0 || Math.abs(input.adjustmentKm) > 9999999999 ||
-      Math.round(input.adjustmentKm * 100) !== input.adjustmentKm * 100) {
+      Math.abs(Math.round(input.adjustmentKm * 100) - input.adjustmentKm * 100) > 0.00001) {
     throw new TypeError('Invalid KM adjustment request');
   }
   return {
