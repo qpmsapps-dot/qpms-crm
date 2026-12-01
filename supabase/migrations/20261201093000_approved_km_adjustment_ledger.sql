@@ -150,10 +150,16 @@ begin
     or nullif(reference,'') is null or length(reference)>200 then
     raise exception using errcode='22023',message='km_adjustment_invalid';
   end if;
-  -- Acquire the table lock BEFORE the employee lock: attendance DML obtains a
-  -- RowExclusiveLock before its preservation trigger takes the employee lock.
-  -- This order prevents a row/advisory lock inversion with recalculation.
-  lock table public.fo_attendance in share mode;
+  -- Serialize approvals for this employee/payment month without locking
+  -- unrelated attendance rows. Lock employee rows before the advisory lock
+  -- to match the attendance UPDATE -> preservation-trigger lock order.
+  -- A new attendance INSERT can still race with this snapshot; release
+  -- acceptance must prove phantom-insert safety before deployment.
+  perform 1 from public.fo_attendance
+    where upper(btrim(employee_code))=code
+      and attendance_date>=p_payment_month
+      and attendance_date<p_payment_month+interval '1 month'
+    order by id for share;
   perform pg_advisory_xact_lock(hashtextextended(code||':'||p_payment_month::text,0));
   -- Serialize with settlement writers, including inserts for an empty month.
   lock table public.fo_monthly_travel_settlements in share row exclusive mode;
