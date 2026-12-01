@@ -5,6 +5,8 @@ create table if not exists public.fo_approved_km_adjustments (
   claim_month date not null,
   payment_month date not null,
   adjustment_km numeric(12,2) not null check (adjustment_km <> 0),
+  input_source text not null default 'approved_manual_km'
+    check (input_source = 'approved_manual_km'),
   rate_per_km numeric(12,2) not null check (rate_per_km >= 0),
   reason text not null check (length(trim(reason)) > 0),
   approval_reference text not null check (length(trim(approval_reference)) > 0),
@@ -31,4 +33,4 @@ alter table public.fo_approved_km_adjustments enable row level security;
 revoke all on public.fo_approved_km_adjustments from public, anon, authenticated;
 grant select, insert, update on public.fo_approved_km_adjustments to service_role;
 comment on table public.fo_approved_km_adjustments is
-  'Restricted approved KM financial adjustments, not GPS measurements. No direct browser access.';
+  'Approved manual KM is a valid financial input, separate from GPS measurements. Only approved rows contribute to payable totals; no direct browser access.';
