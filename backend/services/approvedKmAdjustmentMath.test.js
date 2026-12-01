@@ -27,3 +27,21 @@ test('rejects over-deduction and duplicate credits', () => {
     { id: 'a', status: 'approved', adjustment_km: 1, rate_per_km: 4 }
   ] }), TypeError);
 });
+test('mixed approved rates affect reimbursement separately from total KM', () => {
+  assert.deepEqual(preview({ eligibleKm: 100, baseAmount: 400, adjustments: [
+    { id: 'car', status: 'approved', adjustment_km: 10, rate_per_km: 8 },
+    { id: 'bike', status: 'approved', adjustment_km: -5, rate_per_km: 4 }
+  ] }), { eligibleKm: 100, approvedAdjustmentKm: 5, payableKm: 105, payableAmount: 460 });
+});
+test('rejects negative reimbursement even if payable KM stays positive', () => {
+  assert.throws(() => preview({ eligibleKm: 100, baseAmount: 20, adjustments: [
+    { id: 'deduction', status: 'approved', adjustment_km: -10, rate_per_km: 8 }
+  ] }), RangeError);
+});
+test('rejects invalid amounts and non-finite approved KM', () => {
+  assert.throws(() => preview({ eligibleKm: -1, baseAmount: 0 }), TypeError);
+  assert.throws(() => preview({ eligibleKm: 1, baseAmount: Number.NaN }), TypeError);
+  assert.throws(() => preview({ eligibleKm: 1, baseAmount: 4, adjustments: [
+    { id: 'bad', status: 'approved', adjustment_km: Infinity, rate_per_km: 4 }
+  ] }), TypeError);
+});
