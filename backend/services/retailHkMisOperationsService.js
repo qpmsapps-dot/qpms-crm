@@ -29,37 +29,16 @@ export async function retailHkMisOperations(client, access, input = {}) {
   const direct = requireRows(await client.from('profiles').select(columns)
     .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).in('state',states), 'Reliance Retail officers');
   const regionalStates=states.filter(state=>['AP-1','AP-2'].includes(state));
-  const membership=new Map();
-  if(regionalStates.length){
-    const zones=requireRows(await client.from('reliance_retail_zones').select('id,state,status')
-      .in('state',regionalStates).eq('status','Active'),'Retail regional assignments')
-      .filter(zone=>zone.status==='Active'&&regionalStates.includes(zone.state));
-    const zoneStates=new Map(zones.map(zone=>[zone.id,zone.state]));
-    if(zones.length){
-      const assignments=requireRows(await client.from('reliance_retail_zone_fo_assignments')
-        .select('zone_id,fo_profile_id,fo_employee_code,status,effective_from,effective_to')
-        .in('zone_id',zones.map(zone=>zone.id)).eq('status','Active'),'Retail FO assignments');
-      const now=Date.now();
-      for(const row of assignments){
-        if(row.status!=='Active'||!zoneStates.has(row.zone_id)||!row.fo_profile_id||!key(row.fo_employee_code)
-          ||!Number.isFinite(Date.parse(row.effective_from))||Date.parse(row.effective_from)>now
-          ||row.effective_to!=null&&(!Number.isFinite(Date.parse(row.effective_to))||Date.parse(row.effective_to)<=now))continue;
-        const id=row.fo_profile_id+':'+key(row.fo_employee_code);
-        if(!membership.has(id))membership.set(id,{code:key(row.fo_employee_code),states:new Set()});
-        membership.get(id).states.add(zoneStates.get(row.zone_id));
-      }
-    }
-  }
-  // Generic AP is never itself a regional grant. Only effective, exact
-  // profile/code-bound zone assignments admit an AP-coded officer.
-  const assignedCodes=[...new Set([...membership.values()].map(row=>row.code))];
-  const assigned=assignedCodes.length?requireRows(await client.from('profiles').select(columns)
-    .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).eq('state','AP')
-    .in('employee_code',assignedCodes),'Assigned Retail officers'):[];
+  // Business rule: AP-1 and AP-2 are reporting subdivisions of AP.
+  // AP-coded Retail FOs are visible in either authorized AP region; their
+  // visits still require the selected region's canonical Store Master match.
+  const apProfiles=regionalStates.length?requireRows(await client.from('profiles').select(columns)
+    .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).eq('state','AP'),
+    'Andhra Pradesh Retail officers'):[];
   const officerStates=profile=>key(profile.state)==='AP'
-    ?[...(membership.get(profile.id+':'+key(profile.employee_code))?.states||[])]
+    ?regionalStates
     :states.includes(retailMisState(profile.state))?[retailMisState(profile.state)]:[];
-  const unique=new Map([...direct,...assigned].map(profile=>[profile.id||key(profile.employee_code),profile]));
+  const unique=new Map([...direct,...apProfiles].map(profile=>[profile.id||key(profile.employee_code),profile]));
   const profiles=[...unique.values()].filter(profile=>profile.is_active===true&&key(profile.role)==='FO'
     &&key(profile.business)==='RELIANCE RETAIL'&&key(profile.status)==='ACTIVE'
     &&key(profile.employee_code)&&officerStates(profile).length);
