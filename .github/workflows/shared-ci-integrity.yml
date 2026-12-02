@@ -73,7 +73,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Read-only candidate fetch, CI-only overlay and isolated source/database acceptance
         env:
+          CANDIDATE_PR: ${{ inputs.candidate_pr }}
+          CANDIDATE_VALIDATION: ${{ inputs.validation_kind }}
           THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/attendance-tools
           THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
           THERMOGRAPHY_NATIVE_OUTPUT_DIR: ${{ runner.temp }}
-        run: node .github/validateOpenPr.mjs "${{ inputs.candidate_pr }}" "${{ inputs.validation_kind }}"
+        run: node .github/validateOpenPr.mjs "$CANDIDATE_PR" "$CANDIDATE_VALIDATION"

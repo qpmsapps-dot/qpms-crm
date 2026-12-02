@@ -37,13 +37,14 @@ test('multiple PRs and a moving target accept real changes without historical fi
 const workflows=()=>fs.readdirSync('.github/workflows').filter(p=>p.endsWith('.yml')).map(p=>[p,yaml.load(fs.readFileSync('.github/workflows/'+p,'utf8'))]);
 test('shared paths trigger every existing module suite with read-only PR permissions',()=>{
  for(const [name,w] of workflows()){
-  assert.equal(Boolean(w.on?.pull_request_target),false,name);
+  assert.equal(Object.hasOwn(w.on||{},'pull_request_target'),false,name);
   if(!w.on?.pull_request)continue;
   assert.deepEqual(w.permissions,{contents:'read'},name);
   for(const pattern of ['.github/**','backend/**','src/**','supabase/**','tests/**','package*.json'])assert.ok(w.on.pull_request.paths.includes(pattern),name+': '+pattern);
   for(const job of Object.values(w.jobs)){
    assert.equal(job['continue-on-error'],undefined,name);
    assert.equal(job.permissions,undefined,name);
+   for(const step of job.steps||[])if(step.run)assert.doesNotMatch(step.run,/\$\{\{\s*inputs\./,name+': dispatch inputs must pass through quoted environment variables');
   }
  }
  assert.equal(classify(['src/components/shared.jsx']).modules.length,8);
