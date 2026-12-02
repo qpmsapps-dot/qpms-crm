@@ -44,6 +44,7 @@
     "tests/browser/issue139.config.js": "227d7049b31ad35cf48650419db2e770510c6149",
     "tests/browser/retailMisIssue139.spec.js": "c4d7388710a3dba603fe22e9da902eb1d0f16e83",
     "tests/retailMisIssue139Integrity.test.js": "736e29c09d269f74bc7429c2a9d6db467592af73",
-    ".github/workflows/mis-reporting-issue139.yml": "56d6b03b16958701341e3b5ad00530e22bfc7805"
+    ".github/workflows/mis-reporting-issue139.yml": "56d6b03b16958701341e3b5ad00530e22bfc7805",
+    "tests/deepCleaningExports.browser.test.js": "548b41525314bf15080bfcd7b5cd925e298183c6"
   }
 }
