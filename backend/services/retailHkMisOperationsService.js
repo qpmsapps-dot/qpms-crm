@@ -88,16 +88,18 @@ export async function retailHkMisOperations(client, access, input = {}) {
   const attendanceRows = requireRows(attendances, 'FO attendance');
   const liveRows = requireRows(statuses, 'FO status');
   const visitRows = requireRows(visits, 'FO site visits');
-  const apCodes=[...new Set(visitRows.filter(row=>key(row.state)==='AP').map(row=>key(row.store_code||row.site_code)).filter(Boolean))];
+  const isAp=value=>['AP','AP-1','AP-2'].includes(key(value));
+  const apCodes=[...new Set(visitRows.filter(row=>isAp(row.state)).map(row=>key(row.store_code||row.site_code)).filter(Boolean))];
   const catalog=apCodes.length?requireRows(await client.from('reliance_retail_store_master')
     .select('id,store_code,state').in('store_code',apCodes),'Visit Store Master'):[];
   const byStoreCode=new Map();
   for(const store of catalog){const code=key(store.store_code);if(!byStoreCode.has(code))byStoreCode.set(code,[]);byStoreCode.get(code).push(store);}
   const visitState=row=>{
-    if(key(row.state)!=='AP')return retailMisState(row.state);
+    if(!isAp(row.state))return retailMisState(row.state);
     const matches=byStoreCode.get(key(row.store_code||row.site_code))||[];
     if(matches.length!==1||row.retail_store_id&&row.retail_store_id!==matches[0].id)return null;
-    return retailMisState(matches[0].state);
+    const canonical=retailMisState(matches[0].state);
+    return ['AP-1','AP-2'].includes(canonical)&&(key(row.state)==='AP'||key(row.state)===canonical)?canonical:null;
   };
   const attendanceByCode = new Map();
   const liveByCode = new Map();

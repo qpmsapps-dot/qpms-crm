@@ -55,7 +55,7 @@ test('AP visits require unique canonical Store Code and authorized region; GPS h
  rows.fo_live_status=[{fo_user_id:'FO-AP1',latitude:15,longitude:80,last_seen_at:new Date().toISOString(),is_online:true,route_km_today:99}];
  rows.reliance_retail_store_master=[{id:'s1',store_code:'A1',state:'AP-1'},{id:'s2',store_code:'A2',state:'AP-2'}];
  const visit=(code,extra={})=>({employee_code:'FO-AP1',state:'AP',business:'Retail',site_code:code,site_name:code,check_in_time:date+'T05:00Z',...extra});
- rows.fo_site_visits=[visit('A1'),visit('A2'),visit('UNKNOWN'),visit('A1',{business:'Standalone'}),visit('A1',{retail_store_id:'wrong'})];
+ rows.fo_site_visits=[visit('A1'),visit('A2',{state:'AP-1'}),visit('UNKNOWN',{state:'AP-1'}),visit('A1',{state:'AP-1',retail_store_id:'wrong'}),visit('A2'),visit('UNKNOWN'),visit('A1',{business:'Standalone'}),visit('A1',{retail_store_id:'wrong'})];
  const result=await retailHkMisOperations(client(rows,calls),access(['AP-1']));
  assert.equal(result.officers[0].active_today,true);assert.equal(result.officers[0].online,true);
  assert.equal(result.officers[0].visited_count,1);assert.equal(result.officers[0].visits.length,1);
@@ -72,7 +72,7 @@ for(const state of ['TN','PY','KA','KL','TG'])test(state+' direct FO reporting s
 for(const [role,module,kind,expected] of [['MIS_HK','attendance-hk','HK',3]])test(role+' dashboard attendance uses its permitted class, not combined credits',async()=>{
  const calls=[];const db={async rpc(name,args){calls.push({name,args});
   if(name==='rpc_retail_mis_training_v4')return {data:{counts:{completed_sessions:0}}};
-  if(args.p_module==='dashboard')return {data:{stores:[{id:'s1',state:'AP-1'}],rows:[{attendance_credits:999}]}};
+  if(args.p_module==='dashboard')return {data:{stores:[{id:'s1',state:'AP-1'}],rows:[{attendance_credits:999,active_stores:1,existing_cleaning_submissions:2,maintenance_completed:9,thermography_inspections:8,oos_orders:7,payroll_amount:123}]}};
   return {data:{stores:[{id:'s1',state:'AP-1'}],rows:[
    {retail_store_id:'s1',attendance_date:'2026-11-29',class:'HK',credit:3},
    {retail_store_id:'s1',attendance_date:'2026-11-29',class:'MEPC',credit:7},
@@ -82,6 +82,7 @@ for(const [role,module,kind,expected] of [['MIS_HK','attendance-hk','HK',3]])tes
  }};
  const result=await retailMisReport(db,{id:'actor',auth_user_id:'auth',is_active:true},{role,active:true,states:['AP-1']},'dashboard',{from:'2026-11-01',to:'2026-11-30',state:'AP-1'});
  assert.equal(result.rows[0].attendance_credits,expected);
+ assert.deepEqual(Object.keys(result.rows[0]).sort(),['active_stores','attendance_credits','existing_cleaning_submissions','existing_training_sessions','hk_training_completed'].sort());
  const source=calls.find(call=>call.args.p_module===module);assert.equal(source.args.p_actor,'actor');assert.equal(source.args.p_state,'AP-1');
  assert.ok(calls.filter(call=>call.name==='rpc_retail_mis_training_v4').every(call=>call.args.p_category==='hk'));
 });

@@ -42,7 +42,10 @@ export async function retailMisReport(client,profile,access,module,input={}){
    const ids=new Set(attendance.stores.map(store=>store.id));
    const credits=attendance.rows.filter(row=>ids.has(row.retail_store_id)&&row.class===kind&&liveAttendance(row)&&row.attendance_date>=from&&row.attendance_date<=to)
     .reduce((total,row)=>total+Number(row.credit),0);
-   result.rows=result.rows.map(row=>({...row,attendance_credits:credits}));
+   // The shared RPC also supplies MEPC/OOS counters. Only expose HK fields;
+   // unknown future columns must not silently widen this role's response.
+   result.rows=result.rows.map(row=>({active_stores:row.active_stores,existing_cleaning_submissions:row.existing_cleaning_submissions,
+    existing_training_sessions:hk,hk_training_completed:hk,attendance_credits:credits}));
   }
  }
  if(module.startsWith('attendance-')){
