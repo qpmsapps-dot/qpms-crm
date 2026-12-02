@@ -3,7 +3,8 @@ import {mainBase,assertCheckout,show as snapshot} from '../.github/sharedIntegri
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,existsSync} from 'node:fs';
+// Presence checks here belong only to the immutable preservation test below.
+import {hasReleaseEvidence as existsSync} from '../.github/releaseEvidence.mjs';
 import {approvedBase as correctionBase,manifestPath as correctionManifest} from '../.github/retailAttendanceCorrectionGuard.mjs';
 import {approvedBase as attendanceBase,manifestPath as attendanceManifest} from '../.github/retailAttendanceExceptionsGuard.mjs';
 import {approvedBase as cleaningBase,verifyCurrent as verifyCleaningPayload} from '../.github/deepCleaningV2Guard.mjs';
