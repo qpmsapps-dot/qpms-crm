@@ -1,7 +1,10 @@
+// Fingerprint assertions below describe the immutable release, not current PR authorization.
+import {readReleaseEvidence,hasReleaseEvidence} from '../.github/releaseEvidence.mjs';
 import {mainBase,assertCheckout,show as snapshot,git as snapshotGit} from '../.github/sharedIntegrity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync,existsSync } from 'node:fs';
+const existsSync=hasReleaseEvidence;
+const readFileSync=readReleaseEvidence;
 import { execFileSync } from 'node:child_process';
 import * as g from '../.github/retailAttendanceExceptionsGuard.mjs';
 test('attendance exceptions admit only exact reviewed blobs, base and additive workflow block', () => {

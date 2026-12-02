@@ -1,0 +1,31 @@
+name: Dynamic CI architecture
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  target-and-protections:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare this PR with its actual target
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node .github/prIntegrity.mjs "$BASE_SHA"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Moving-target, parallel-PR and retained-suite negative tests
+        run: node --test tests/ciArchitecture.test.js
