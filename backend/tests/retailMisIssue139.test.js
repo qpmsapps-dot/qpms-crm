@@ -99,7 +99,7 @@ test('MEPC retains its existing dashboard denial and its attendance module expos
  assert.equal(december.attendance_cutoff,null);assert.equal(december.rows.length,0);assert.equal(december.summary.total.mepc_pct,null);
 });
 
-test('mounted Operations API uses verified assignment and selected state; forged grants cannot widen it',async()=>{
+test('mounted Operations API honors approved shared AP roster and server-bound regional grants',async()=>{
  const data=fixture(),db=client(data);
  db.rpc=async(name,args)=>{
   assert.equal(name,'rpc_retail_mis_access');assert.deepEqual(args,{p_actor:'actor',p_auth:'auth'});
@@ -112,8 +112,19 @@ test('mounted Operations API uses verified assignment and selected state; forged
  const url='http://127.0.0.1:'+server.address().port+'/api/reliance-retail/mis/hk-operations';
  try{
   const allowed=await fetch(url+'?state=AP-1&actor=forged&states=AP-2');
-  assert.equal(allowed.status,200);assert.deepEqual((await allowed.json()).result.officers.map(row=>row.employee_code),['FO-AP1']);
+  assert.equal(allowed.status,200);assert.deepEqual((await allowed.json()).result.officers.map(row=>row.employee_code).sort(),['FO-AP1','FO-AP2','FO-UNASSIGNED']);
   assert.equal((await fetch(url+'?state=AP-2&states=AP-1')).status,403);
   assert.equal((await fetch(url,{method:'POST'})).status,403);
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('shared AP roster never widens another state or another role/module',async()=>{
+ for(const state of ['TN','PY','KA','KL','TG']){
+  const rows=fixture();rows.profiles=rows.profiles.filter(row=>row.state==='AP');
+  assert.equal((await retailHkMisOperations(client(rows),access([state]),{state})).officers.length,0);
+  await assert.rejects(retailHkMisOperations(client(rows),access([state]),{state:'AP-1'}),e=>e.statusCode===403);
+ }
+ for(const role of ['MIS_MEPC','MIS_OOS','FO','Admin'])await assert.rejects(
+  retailHkMisOperations(client(fixture()),{role,active:true,states:['AP-1','AP-2']},{state:'AP-1'}),e=>e.statusCode===403);
+ await assert.rejects(retailHkMisOperations(client(fixture()),{...access(['AP-1']),active:false},{state:'AP-1'}),e=>e.statusCode===403);
 });

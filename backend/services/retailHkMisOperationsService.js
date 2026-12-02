@@ -29,7 +29,8 @@ export async function retailHkMisOperations(client, access, input = {}) {
   const direct = requireRows(await client.from('profiles').select(columns)
     .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).in('state',states), 'Reliance Retail officers');
   const regionalStates=states.filter(state=>['AP-1','AP-2'].includes(state));
-  // Business rule: AP-1 and AP-2 are reporting subdivisions of AP.
+  // Business-owner approval effective 2026-12-02: AP-1/AP-2 share AP FO operations.
+  // MIS report/state grants and all existing module permissions remain separate.
   // AP-coded Retail FOs are visible in either authorized AP region; their
   // visits still require the selected region's canonical Store Master match.
   const apProfiles=regionalStates.length?requireRows(await client.from('profiles').select(columns)
