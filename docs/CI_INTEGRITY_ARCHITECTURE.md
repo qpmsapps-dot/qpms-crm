@@ -54,11 +54,13 @@ their pre-existing opt-in requirement; no private workbook is copied into CI.
 No deployment workflow, production flag, branch rule, RLS, application API or
 financial record is changed by this remediation. GitHub currently reports main
 unprotected; this PR does not grant itself approval or change repository settings.
-The documented independent security/data acceptance requirement remains mandatory.
-The implementing agent's self-review does not satisfy it. Never use admin override,
+The documented independent security/data acceptance requirement remains mandatory
+before application deployment. On December 2 the owner explicitly authorized the
+CI-only PR #142 merge after technical review, retaining that deployment review gate.
+The implementing agent's self-review does not provide independent application approval. Never use admin override,
 fake approval, disabled checks or force-push to merge.
 
-After required independent CI/security review and all mandatory checks pass:
+After the applicable CI review and all mandatory checks pass (CI-only merge authorization above; independent acceptance remains required for application deployment):
 1. Re-fetch main; resolve and test any conflict on the remediation branch.
 2. Merge the accepted remediation using the normal repository process.
 3. Update PR #141 with that main, preserving its one-line WO/WO-P change. Re-run

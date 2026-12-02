@@ -6,11 +6,12 @@ const number=process.argv[2],kind=process.argv[3];
 if(!/^[1-9][0-9]*$/.test(number)||!['reporting','attendance-wo'].includes(kind))throw Error('Explicit candidate and acceptance suite required');
 const git=args=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const ci=git(['rev-parse','HEAD']),base=resolveTarget();
-const overlay=git(['diff','--name-only',base,ci]).split('\n').filter(Boolean);
-if(overlay.some(p=>!/^\.github\/|^tests\/|^docs\//.test(p)))throw Error('CI overlay contains application changes');
 git(['fetch','origin',`refs/pull/${number}/head`]);const candidate=git(['rev-parse','FETCH_HEAD']);
-git(['checkout','--detach',candidate]);git(['restore','--source='+ci,'--staged','--worktree','--',...overlay]);
-console.log(JSON.stringify({kind:'pre-merge-ci-overlay',pr:number,candidate,ci,base,productionWrites:false}));
+const overlay=ci===candidate?[]:git(['diff','--name-only',base,ci]).split('\n').filter(Boolean);
+if(overlay.some(p=>!/^\.github\/|^tests\/|^docs\//.test(p)))throw Error('CI overlay contains application changes');
+git(['checkout','--detach',candidate]);
+if(overlay.length)git(['restore','--source='+ci,'--staged','--worktree','--',...overlay]);
+console.log(JSON.stringify({kind:overlay.length?'pre-merge-ci-overlay':'native-candidate',pr:number,candidate,ci,base,overlayFiles:overlay,productionWrites:false}));
 console.log(JSON.stringify(inspectDelta({base,working:true})));
 function run(args){const r=spawnSync(process.execPath,args,{stdio:'inherit',env:process.env});if(r.status!==0)process.exit(r.status||1);}
 const suites=['backend/tests/retailAttendanceCorrection.test.js','backend/tests/retailAttendanceXlsx.test.js','backend/tests/retailAttendanceExceptions.test.js',

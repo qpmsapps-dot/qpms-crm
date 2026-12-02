@@ -61,6 +61,12 @@ jobs:
         run: |
           node --test backend/tests/retailAttendanceExceptionsPostgres.test.js
           node --test backend/tests/retailAttendanceCorrectionPostgres.test.js
+      - name: Approved WO and WO-P parser, daily cap, correction history and concurrent duplicate acceptance
+        env:
+          THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/attendance-tools
+          THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+          THERMOGRAPHY_NATIVE_OUTPUT_DIR: ${{ runner.temp }}
+        run: node --test tests/acceptance/pr141.mjs
       - name: Production frontend build
         run: npm run build
       - name: Install Chromium
