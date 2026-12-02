@@ -7,7 +7,8 @@
     "280466d91c4adf01f7bc5551361b8d1dffe1ce17",
     "6f7303be1827e737f86f8ae962490b64daf1eba8",
     "92211dd8f7cb1bd35f4dd8c52490cc2547981488",
-    "3a7b3714f4a0982edade41d3bff53431eb3849ab"
+    "3a7b3714f4a0982edade41d3bff53431eb3849ab",
+    "a0444e0364f3820225f224796959d67b8ce5a668"
   ],
   "files": {
     ".github/retailAttendanceCorrectionGuard.mjs": "f59345fc306c6e78e9cbaca4afcb61cee97a0830",
@@ -32,6 +33,17 @@
     "supabase/proposals/retail_dashboard_lightweight_snapshot.sql": "21f9037c676ccb55f6dbb796df74efed8fa03c66",
     "backend/tests/retailDashboardSnapshotPostgres.test.js": "e7c2491a169992946fdd48af73ec9c232fd39ce9",
     ".github/workflows/retail-dashboard-performance.yml": "f9eba19a04b4b710d2b8d8a9393708719e28324e",
-    ".github/shared-attendance-cutoff-pins.json": "139fb28ce6aa491694f0e3eb1c3329e25a660185"
+    ".github/shared-attendance-cutoff-pins.json": "139fb28ce6aa491694f0e3eb1c3329e25a660185",
+    "backend/routes/retailMisRoutes.js": "767b93cd3ecdea6d9a37b332bdb94ece4712abaa",
+    "backend/services/retailHkMisOperationsService.js": "42b37fb04d2d28916e1c14dfb033667257f399b0",
+    "backend/services/retailMisService.js": "ae31645eddb27e4394afc0ddad6e600fddfeaf7b",
+    "src/pages/reliance-retail/RetailHkMisWorkspace.jsx": "db164f0a17f93156c624b470339c29bd3467937e",
+    "src/pages/reliance-retail/RetailMisWorkspace.jsx": "5a806ea25bfc7d440c0ee2d73eee6156e5503e6b",
+    "backend/tests/retailMisIssue139.test.js": "e427f192b4e7a24475a1ad7bab83e74e3582a7f1",
+    "src/utils/retailMisPeriod.js": "a96dc9d6ac454e8aaba9d2e7123b1ad0564639fc",
+    "tests/browser/issue139.config.js": "227d7049b31ad35cf48650419db2e770510c6149",
+    "tests/browser/retailMisIssue139.spec.js": "c4d7388710a3dba603fe22e9da902eb1d0f16e83",
+    "tests/retailMisIssue139Integrity.test.js": "736e29c09d269f74bc7429c2a9d6db467592af73",
+    ".github/workflows/mis-reporting-issue139.yml": "56d6b03b16958701341e3b5ad00530e22bfc7805"
   }
 }

@@ -10,21 +10,59 @@ function requireRows(result, source) {
 const key = value => String(value || '').trim().toUpperCase();
 const distinctSites = visits => new Set(visits.map(v => key(v.site_name || v.site_code)).filter(Boolean)).size;
 
-export async function retailHkMisOperations(client, access) {
+export async function retailHkMisOperations(client, access, input = {}) {
   if (access?.role !== 'MIS_HK') {
     throw Object.assign(Error('HK MIS access required.'), { statusCode: 403 });
   }
   assertRetailMis(access, 'attendance-hk');
-  const states = [...new Set((access.states || []).map(retailMisState).filter(Boolean))];
+  const grantedStates = [...new Set((access.states || []).map(retailMisState).filter(Boolean))];
+  const requestedState = input.state ? retailMisState(input.state) : null;
+  if(input.state && (!requestedState || !grantedStates.includes(requestedState))) {
+    throw Object.assign(Error('Outside assigned Operations state.'), {statusCode:403});
+  }
+  const states = requestedState ? [requestedState] : grantedStates;
   if (!states.length) throw Object.assign(Error('No authorized state.'), { statusCode: 403 });
 
   // Employee business must be explicitly Reliance Retail, never generic
   // Standalone/Hospital/IFMS or an unverified client-name match.
-  const profiles = requireRows(await client.from('profiles')
-    .select('employee_code,full_name,display_name,state,business,role,is_active,status')
-    .eq('role', 'FO').eq('business', 'Reliance Retail')
-    .eq('is_active', true).in('state', states), 'Reliance Retail officers')
-    .filter(p => key(p.role) === 'FO' && key(p.business) === 'RELIANCE RETAIL' && key(p.status) === 'ACTIVE' && states.includes(retailMisState(p.state)) && key(p.employee_code));
+  const columns='id,employee_code,full_name,display_name,state,business,role,is_active,status';
+  const direct = requireRows(await client.from('profiles').select(columns)
+    .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).in('state',states), 'Reliance Retail officers');
+  const regionalStates=states.filter(state=>['AP-1','AP-2'].includes(state));
+  const membership=new Map();
+  if(regionalStates.length){
+    const zones=requireRows(await client.from('reliance_retail_zones').select('id,state,status')
+      .in('state',regionalStates).eq('status','Active'),'Retail regional assignments')
+      .filter(zone=>zone.status==='Active'&&regionalStates.includes(zone.state));
+    const zoneStates=new Map(zones.map(zone=>[zone.id,zone.state]));
+    if(zones.length){
+      const assignments=requireRows(await client.from('reliance_retail_zone_fo_assignments')
+        .select('zone_id,fo_profile_id,fo_employee_code,status,effective_from,effective_to')
+        .in('zone_id',zones.map(zone=>zone.id)).eq('status','Active'),'Retail FO assignments');
+      const now=Date.now();
+      for(const row of assignments){
+        if(row.status!=='Active'||!zoneStates.has(row.zone_id)||!row.fo_profile_id||!key(row.fo_employee_code)
+          ||!Number.isFinite(Date.parse(row.effective_from))||Date.parse(row.effective_from)>now
+          ||row.effective_to!=null&&(!Number.isFinite(Date.parse(row.effective_to))||Date.parse(row.effective_to)<=now))continue;
+        const id=row.fo_profile_id+':'+key(row.fo_employee_code);
+        if(!membership.has(id))membership.set(id,{code:key(row.fo_employee_code),states:new Set()});
+        membership.get(id).states.add(zoneStates.get(row.zone_id));
+      }
+    }
+  }
+  // Generic AP is never itself a regional grant. Only effective, exact
+  // profile/code-bound zone assignments admit an AP-coded officer.
+  const assignedCodes=[...new Set([...membership.values()].map(row=>row.code))];
+  const assigned=assignedCodes.length?requireRows(await client.from('profiles').select(columns)
+    .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).eq('state','AP')
+    .in('employee_code',assignedCodes),'Assigned Retail officers'):[];
+  const officerStates=profile=>key(profile.state)==='AP'
+    ?[...(membership.get(profile.id+':'+key(profile.employee_code))?.states||[])]
+    :states.includes(retailMisState(profile.state))?[retailMisState(profile.state)]:[];
+  const unique=new Map([...direct,...assigned].map(profile=>[profile.id||key(profile.employee_code),profile]));
+  const profiles=[...unique.values()].filter(profile=>profile.is_active===true&&key(profile.role)==='FO'
+    &&key(profile.business)==='RELIANCE RETAIL'&&key(profile.status)==='ACTIVE'
+    &&key(profile.employee_code)&&officerStates(profile).length);
 
   const date = indiaToday();
   if (!profiles.length) return { date, states, officers: [], read_only: true };
@@ -41,8 +79,8 @@ export async function retailHkMisOperations(client, access) {
       .in('fo_user_id', codes)
       .order('last_seen_at', { ascending: false }),
     client.from('fo_site_visits')
-      .select('employee_code,state,business,site_name,site_code,check_in_time,check_out_time,status,check_in_latitude,check_in_longitude,check_out_latitude,check_out_longitude')
-      .in('employee_code', codes).in('state', states)
+      .select('employee_code,state,business,site_name,site_code,store_code,retail_store_id,check_in_time,check_out_time,status')
+      .in('employee_code', codes).in('state', regionalStates.length?[...states,'AP']:states)
       .in('business', ['Retail', 'Reliance Retail'])
       .gte('check_in_time', start.toISOString()).lt('check_in_time', end.toISOString())
       .order('check_in_time', { ascending: false }),
@@ -50,11 +88,23 @@ export async function retailHkMisOperations(client, access) {
   const attendanceRows = requireRows(attendances, 'FO attendance');
   const liveRows = requireRows(statuses, 'FO status');
   const visitRows = requireRows(visits, 'FO site visits');
+  const apCodes=[...new Set(visitRows.filter(row=>key(row.state)==='AP').map(row=>key(row.store_code||row.site_code)).filter(Boolean))];
+  const catalog=apCodes.length?requireRows(await client.from('reliance_retail_store_master')
+    .select('id,store_code,state').in('store_code',apCodes),'Visit Store Master'):[];
+  const byStoreCode=new Map();
+  for(const store of catalog){const code=key(store.store_code);if(!byStoreCode.has(code))byStoreCode.set(code,[]);byStoreCode.get(code).push(store);}
+  const visitState=row=>{
+    if(key(row.state)!=='AP')return retailMisState(row.state);
+    const matches=byStoreCode.get(key(row.store_code||row.site_code))||[];
+    if(matches.length!==1||row.retail_store_id&&row.retail_store_id!==matches[0].id)return null;
+    return retailMisState(matches[0].state);
+  };
   const attendanceByCode = new Map();
   const liveByCode = new Map();
   const visitByCode = new Map();
   for (const row of attendanceRows) {
     const code = key(row.employee_code);
+    if(row.attendance_date!==date)continue;
     if (!attendanceByCode.has(code)) attendanceByCode.set(code, row);
   }
   for (const row of liveRows) {
@@ -72,7 +122,8 @@ export async function retailHkMisOperations(client, access) {
     const a = attendanceByCode.get(code);
     const live = liveByCode.get(code);
     const ownVisits = (visitByCode.get(code) || []).filter(v =>
-      retailMisState(v.state) === retailMisState(profile.state));
+      ['RETAIL','RELIANCE RETAIL'].includes(key(v.business)) &&
+      officerStates(profile).includes(visitState(v)));
     const ended = Boolean(a?.logout_time) || /END|CLOS|STOP/i.test(a?.status || '');
     const started = Boolean(a?.login_time);
     const active_today = started && !ended;
@@ -86,7 +137,7 @@ export async function retailHkMisOperations(client, access) {
     return {
       employee_code: code,
       name: profile.full_name || profile.display_name || code,
-      state: retailMisState(profile.state),
+      state: officerStates(profile).sort().join(' / '),
       active_today,
       online,
       day_status: ended ? 'Ended Day' : started ? 'Active Today' : 'Not Started',

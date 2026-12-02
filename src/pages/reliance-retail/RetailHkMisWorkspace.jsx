@@ -1,4 +1,5 @@
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
+import {retailMisAttendanceMonth} from '../../utils/retailMisPeriod.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
@@ -363,12 +364,12 @@ export default function RetailHkMisWorkspace() {
       const monthStart=to.slice(0,7)+'-01';
       const [attendance,cleaning,training]=await Promise.all([
         api('/report/attendance-hk',{from:monthStart,to,state}),
-        api('/report/cleaning',{from,to,state}),
-        api('/report/training-hk',{from,to,state}),
+        api('/report/cleaning',{from:monthStart,to,state}),
+        api('/report/training-hk',{from:monthStart,to,state}),
       ]);
       return {attendance,cleaning,training};
     }
-    if(module==='operations')return api('/hk-operations');
+    if(module==='operations')return api('/hk-operations',{state});
     return api('/report/'+module,{from:module==='attendance-hk'?to.slice(0,7)+'-01':from,to,state});
   },[module,from,to,state]);
   useEffect(()=>{
@@ -399,10 +400,20 @@ export default function RetailHkMisWorkspace() {
         </select></label>
         {module!=='operations' && <>
           <label className="text-xs">From Month<input className="ml-2 rounded-lg border p-2 text-sm dark:bg-slate-800"
-            aria-label="From month" type="month" value={from.slice(0,7)}
-            max={to.slice(0,7)} onChange={e=>e.target.value&&setFrom(e.target.value+'-01')}/></label>
+            aria-label="From month" type="month" value={(['dashboard','attendance-hk'].includes(module)?to:from).slice(0,7)}
+            max={['dashboard','attendance-hk'].includes(module)?indiaToday().slice(0,7):to.slice(0,7)} onChange={e=>{
+              if(!e.target.value)return;
+              if(['dashboard','attendance-hk'].includes(module)){
+                const period=retailMisAttendanceMonth(e.target.value,indiaToday());
+                if(period){setFrom(period.from);setTo(period.to);}
+              }else setFrom(e.target.value+'-01');
+            }}/></label>
           <label className="text-xs">Cutoff<input className="ml-2 rounded-lg border p-2 text-sm dark:bg-slate-800"
-            aria-label="Cutoff date" type="date" value={to} min={from} max={indiaToday()} onChange={e=>e.target.value&&setTo(e.target.value)}/></label>
+            aria-label="Cutoff date" type="date" value={to} min={['dashboard','attendance-hk'].includes(module)?undefined:from} max={indiaToday()} onChange={e=>{
+              if(!e.target.value)return;
+              setTo(e.target.value);
+              if(['dashboard','attendance-hk'].includes(module))setFrom(e.target.value.slice(0,7)+'-01');
+            }}/></label>
         </>}
         <button className={BUTTON} disabled={loading||!authorized} onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/>Refresh</button>
         {module!=='dashboard'&&<button className={BUTTON} disabled={loading||!data||exporting} onClick={()=>void download('xlsx')}><Download size={15}/>Excel</button>}
