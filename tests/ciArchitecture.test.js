@@ -9,14 +9,14 @@ import {classify,inspectDelta,resolveTarget} from '../.github/prIntegrity.mjs';
 import {readReleaseEvidence} from '../.github/releaseEvidence.mjs';
 
 test('multiple PRs and a moving target accept real changes without historical fingerprints',()=>{
- const original=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'qpms-ci-target-'));
+ const original=process.cwd(),originalEvent=process.env.GITHUB_EVENT_PATH,dir=fs.mkdtempSync(path.join(os.tmpdir(),'qpms-ci-target-'));
  const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
  git('init');git('config','user.email','synthetic@example.invalid');git('config','user.name','Synthetic CI');
  fs.mkdirSync(path.join(dir,'backend'));fs.mkdirSync(path.join(dir,'tests'));
  fs.writeFileSync(path.join(dir,'backend/app.js'),'base');fs.writeFileSync(path.join(dir,'tests/app.test.js'),'retained');
  git('add','.');git('commit','-m','synthetic target');const base=git('rev-parse','HEAD');
  try{
-  process.chdir(dir);
+  process.chdir(dir);delete process.env.GITHUB_EVENT_PATH;
   for(const branch of ['pr-one','pr-two']){
    git('checkout','-b',branch,base);fs.writeFileSync(path.join(dir,'backend/app.js'),branch);git('commit','-am',branch);
    const result=inspectDelta({base});assert.equal(result.ok,true);assert.deepEqual(result.paths,['backend/app.js']);
@@ -31,7 +31,7 @@ test('multiple PRs and a moving target accept real changes without historical fi
   const event=path.join(dir,'event.json');fs.writeFileSync(event,JSON.stringify({pull_request:{base:{sha:advanced}}}));
   assert.equal(resolveTarget(undefined,{GITHUB_EVENT_PATH:event}),advanced);
   assert.throws(()=>resolveTarget(base,{GITHUB_EVENT_PATH:event}),/differs from event/);
- }finally{process.chdir(original);}
+ }finally{process.chdir(original);if(originalEvent===undefined)delete process.env.GITHUB_EVENT_PATH;else process.env.GITHUB_EVENT_PATH=originalEvent;}
 });
 
 const workflows=()=>fs.readdirSync('.github/workflows').filter(p=>p.endsWith('.yml')).map(p=>[p,yaml.load(fs.readFileSync('.github/workflows/'+p,'utf8'))]);
