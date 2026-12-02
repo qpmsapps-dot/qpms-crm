@@ -2,6 +2,13 @@ name: Reliance Retail operational changes verification
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - 'backend/shared/retailOperations.js'
       - 'backend/shared/retailAttendanceTrend.js'
       - 'backend/services/retailAttendanceService.js'

@@ -2,6 +2,13 @@ name: Fault Tracker IFMS persistence
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - 'backend/services/faultTracker*.js'
       - 'backend/shared/retailFaultWorkflow.js'
       - 'supabase/proposals/fault_tracker_three_ifms_stages.sql'

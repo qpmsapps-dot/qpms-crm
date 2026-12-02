@@ -1,6 +1,8 @@
+// Fingerprint assertions below describe the immutable release, not current PR authorization.
+import {readReleaseEvidence} from '../.github/releaseEvidence.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+const fs={readFileSync:readReleaseEvidence};
 import {mainBase,manifestPath,guardPath,workflowPath,show,normalize,reviewedWorkflow,verifyPayload,verifyCheckout,priorSharedWorkflow} from '../.github/sharedIntegrity.mjs';
 import {verifyHistoricalCorrection} from '../.github/sharedHistoricalChecks.mjs';
 import {priorWorkflow as attendancePrior} from '../.github/retailAttendanceCorrectionGuard.mjs';

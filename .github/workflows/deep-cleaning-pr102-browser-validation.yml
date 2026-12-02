@@ -2,6 +2,13 @@ name: Deep Cleaning V2 production validation
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - '**/*deepCleaning*'
       - '**/*DeepCleaning*'
       - '**/*retailCleaning*'
@@ -36,7 +43,7 @@ jobs:
           cache: npm
       - name: Require exact reviewed Deep Cleaning payload
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || '3453b06aee160611a62755a9feaba8123a617886' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node .github/deepCleaningV2Guard.mjs "$BASE_SHA"
       - name: Install dependencies
         run: |

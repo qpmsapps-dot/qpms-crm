@@ -2,6 +2,13 @@ name: Retail Attendance exception validation
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - '**/*retailAttendance*'
       - '**/*RetailAttendance*'
       - '.github/retail-attendance-exceptions-pins.json'
@@ -27,7 +34,7 @@ jobs:
           cache: npm
       - name: Require exact reviewed attendance delta
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || '80fe06d842a0efc79c18124dbe16d05ca1bdf34c' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node .github/retailAttendanceExceptionsGuard.mjs "$BASE_SHA"
       - name: Install locked dependencies
         run: |
