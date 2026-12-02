@@ -34,7 +34,7 @@ missing/forged targets, test deletion, broad module fan-out, read-only PR permis
 and retention of every existing functional/native/browser/build/lint command.
 Existing historical guard/compatibility suites continue running in their workflows.
 
-The architecture workflow also fetches PR #140 (Issue #139) and PR #141 read-only,
+The existing Shared CI workflow supports explicit manual candidate acceptance. It fetches the requested PR (including PR #140 / Issue #139 and PR #141) read-only,
 records each exact SHA, and overlays **only this PR's CI/test/documentation files**
 in disposable runners. Application files stay at each candidate SHA. It runs real
 candidate parser/report/security tests and isolated PostgreSQL17 correction tests;
@@ -76,3 +76,5 @@ Rollback of this CI PR is a reviewed Git revert with fresh checks; do not alter
 production data. Attendance deployment rollback must restore the previous recorded
 backend artifact and verify health/authorization. The already-installed production
 WO constraint is not removed or modified by this CI change.
+
+Candidate acceptance is deliberately separate from routine PR jobs: run the existing Shared CI workflow with candidate_pr and validation_kind inputs on the remediation ref. A broken or changing parallel application PR cannot become a permanent dependency of unrelated PR checks. Failures remain recorded and must be resolved on that candidate; they are never converted to successes.

@@ -15,6 +15,19 @@ on:
       - 'tests/thermography*'
       - 'tests/retailAttendance*Guard.test.js'
   workflow_dispatch:
+    inputs:
+      candidate_pr:
+        description: 'Optional PR number for an explicit isolated CI-overlay acceptance run'
+        required: false
+        type: string
+      validation_kind:
+        description: 'Candidate acceptance suite'
+        required: false
+        default: attendance-wo
+        type: choice
+        options:
+          - attendance-wo
+          - reporting
 permissions:
   contents: read
 jobs:
@@ -35,3 +48,32 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Historical assertions, all mutation probes and direct consumer compatibility
         run: node --test tests/sharedIntegrity.test.js tests/sharedDashboardIntegrity.test.js tests/retailAttendanceCorrectionGuard.test.js tests/retailAttendanceExceptionsGuard.test.js tests/thermographyFullstackGuard.test.js tests/thermographyReports.test.js tests/trainingExportGuard.test.js tests/deepCleaningExportGuard.test.js
+  candidate-acceptance:
+    if: github.event_name == 'workflow_dispatch' && inputs.candidate_pr != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Provision isolated native PostgreSQL17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --show-error --silent --location -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-17
+          /usr/lib/postgresql/17/bin/postgres --version | grep -E '^postgres \(PostgreSQL\) 17\.'
+          npm install --prefix "$RUNNER_TEMP/attendance-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3
+      - run: npx playwright install --with-deps chromium
+      - name: Read-only candidate fetch, CI-only overlay and isolated source/database acceptance
+        env:
+          THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/attendance-tools
+          THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+          THERMOGRAPHY_NATIVE_OUTPUT_DIR: ${{ runner.temp }}
+        run: node .github/validateOpenPr.mjs "${{ inputs.candidate_pr }}" "${{ inputs.validation_kind }}"
