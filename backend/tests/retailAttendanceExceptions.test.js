@@ -157,3 +157,44 @@ test('legacy committed archives recover only exact authorized current identities
   source = { ...archive, sha256: '0'.repeat(64) }; await assert.rejects(() => hydrateAttendanceExceptionTimes(client, [legacy]), /cannot be read safely/);
   source = { ...archive, uncompressed_bytes: 300 * 1024 * 1024 }; await assert.rejects(() => hydrateAttendanceExceptionTimes(client, [legacy]), { statusCode: 413 });
 });
+
+test('administrative correction recovers only the matching immutable superseded source; collisions and forged links fail closed', async () => {
+  const correction = '10000000-0000-4000-8000-000000000001';
+  const originalBatch = '10000000-0000-4000-8000-000000000002';
+  const originalId = '10000000-0000-4000-8000-000000000003';
+  const otherId = '10000000-0000-4000-8000-000000000004';
+  const active = { ...row, original_status: 'WO', batch_id: correction, source_row: 2, time_source: null, credit: 0 };
+  const historical = { ...active, id: originalId, batch_id: originalBatch, superseded_at: '2026-12-02', superseded_by_batch: correction, credit: 1 };
+  const raw = await encodeAttendanceSource({ headers: ['In Time', 'Out Time', 'Man Hours'], rows: [{
+    source_row: 2, employee_code: active.employee_code, store_code: active.store_code_snapshot, attendance_date: active.attendance_date,
+    class: 'House Keeping', original_status: 'WO', raw_cells: ['09:00:00', '', '0:00:00'], raw_formulas: {}
+  }] });
+  const reference = { original_attendance_id: originalId, original_batch_id: originalBatch, original_source_row: 2 };
+  const other = { ...reference, original_attendance_id: otherId };
+  let history = [historical], refs = [reference, other], reads = [];
+  const client = { from(table) {
+    const filters = {};
+    return { select() { return this; }, eq(k,v) { filters[k]=v; return this; },
+      async in(k,ids) { assert.equal(table,'retail_employee_daily_attendance'); assert.equal(k,'id');
+        assert.equal(filters.superseded_by_batch,correction); assert.equal(filters.employee_code,active.employee_code);
+        assert.equal(filters.retail_store_id,active.retail_store_id); assert.equal(filters.attendance_date,active.attendance_date);
+        assert.ok(ids.includes(originalId)); return { data: history }; },
+      async maybeSingle() { assert.equal(table,'retail_attendance_uploads'); reads.push(filters.id);
+        return { data: { id: filters.id, kind:'attendance', status:'committed', raw_source: filters.id===correction
+          ? {source_type:'administrative_policy_correction',original_record_references:refs} : raw } }; }
+    };
+  } };
+  const [result] = await hydrateAttendanceExceptionTimes(client,[active]);
+  assert.equal(result.credit,0); assert.equal(classifyAttendanceException(result.time_source).missing_checkout,true);
+  assert.deepEqual(reads,[correction,originalBatch]); assert.equal(active.time_source,null);
+  for (const changed of [{ employee_code:'OTHER' }, { retail_store_id:'other' }, { class:'MEPC' }, { original_status:'WO-P' }, { superseded_by_batch:originalBatch }, { superseded_at:null }, { batch_id:correction }]) {
+    history=[{...historical,...changed}]; reads=[];
+    const [bad]=await hydrateAttendanceExceptionTimes(client,[active]); assert.equal(bad.time_source,null);
+    assert.match(bad.time_source_issue,/identity mismatch/); assert.deepEqual(reads,[correction]);
+  }
+  history=[historical,{...historical,id:otherId}]; reads=[];
+  assert.equal((await hydrateAttendanceExceptionTimes(client,[active]))[0].time_source,null);
+  history=[historical]; refs=[reference]; reads=[];
+  const results=await hydrateAttendanceExceptionTimes(client,[active,active]);
+  assert.equal(results.length,2); assert.deepEqual(reads,[correction,originalBatch]);
+});
