@@ -2,6 +2,13 @@ name: October KM Admin Approval release gates
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - 'backend/routes/foMissingKmAdminReviewRoutes.js'
       - 'backend/routes/foOctoberClaimsExportRoutes.js'
       - 'backend/services/foOctoberClaimsService.js'

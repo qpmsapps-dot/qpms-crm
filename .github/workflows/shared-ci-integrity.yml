@@ -2,6 +2,13 @@ name: Shared CI integrity compatibility
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - '.github/**'
       - 'tests/sharedIntegrity.test.js'
       - 'tests/sharedDashboardIntegrity.test.js'
@@ -24,7 +31,7 @@ jobs:
       - name: Verify the complete exact delta
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node .github/sharedIntegrity.mjs "${BASE_SHA:-eff30bf06e8d9c66c9fc03be8e5b7b9866b0bab4}"
+        run: node .github/sharedIntegrity.mjs "$BASE_SHA"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Historical assertions, all mutation probes and direct consumer compatibility
         run: node --test tests/sharedIntegrity.test.js tests/sharedDashboardIntegrity.test.js tests/retailAttendanceCorrectionGuard.test.js tests/retailAttendanceExceptionsGuard.test.js tests/thermographyFullstackGuard.test.js tests/thermographyReports.test.js tests/trainingExportGuard.test.js tests/deepCleaningExportGuard.test.js

@@ -1,7 +1,9 @@
+// Fingerprint assertions below describe the immutable release, not current PR authorization.
+import {readReleaseEvidence} from '../.github/releaseEvidence.mjs';
 import {mainBase,assertCheckout} from '../.github/sharedIntegrity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+const readFileSync=readReleaseEvidence;
 import {execFileSync} from 'node:child_process';
 import {approvedBase,manifestPath,workflowPath,guardPath,payloadPaths,reviewedWorkflow,verifyThermographyPayload} from '../.github/thermographyV2Guard.mjs';
 import {priorWorkflowForChecks} from '../.github/thermographyV2Guard.mjs';

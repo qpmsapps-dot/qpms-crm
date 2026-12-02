@@ -2,6 +2,13 @@ name: Retail dashboard performance and security
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - '.github/**'
       - 'backend/services/retailModuleReportService.js'
       - 'backend/shared/retailModuleReports.js'

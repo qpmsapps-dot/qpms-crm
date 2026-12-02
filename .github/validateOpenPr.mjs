@@ -1,0 +1,23 @@
+// Pre-merge acceptance overlay. Does not push, merge, migrate or deploy anything.
+import fs from 'node:fs';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {resolveTarget,inspectDelta} from './prIntegrity.mjs';
+const number=process.argv[2];if(!['140','141'].includes(number))throw Error('Only requested acceptance candidates supported');
+const git=args=>execFileSync('git',args,{encoding:'utf8'}).trim();
+const ci=git(['rev-parse','HEAD']),base=resolveTarget();
+const overlay=git(['diff','--name-only',base,ci]).split('\n').filter(Boolean);
+if(overlay.some(p=>!/^\.github\/|^tests\/|^docs\//.test(p)))throw Error('CI overlay contains application changes');
+git(['fetch','origin',`refs/pull/${number}/head`]);const candidate=git(['rev-parse','FETCH_HEAD']);
+git(['checkout','--detach',candidate]);git(['restore','--source='+ci,'--staged','--worktree','--',...overlay]);
+console.log(JSON.stringify({kind:'pre-merge-ci-overlay',pr:number,candidate,ci,base,productionWrites:false}));
+console.log(JSON.stringify(inspectDelta({base,working:true})));
+function run(args){const r=spawnSync(process.execPath,args,{stdio:'inherit',env:process.env});if(r.status!==0)process.exit(r.status||1);}
+const suites=['backend/tests/retailAttendanceCorrection.test.js','backend/tests/retailAttendanceXlsx.test.js','backend/tests/retailAttendanceExceptions.test.js',
+ 'backend/tests/retailAttendanceReportScope.test.js','backend/tests/retailAttendancePhase4.test.js','backend/tests/retailAttendanceTrend.test.js',
+ 'backend/tests/retailAttendanceNov2026.test.js','backend/tests/retailMisAccess.test.js','backend/tests/retailMisMountedAuth.test.js',
+ 'backend/tests/retailHkMisOperationsService.test.js','backend/tests/retailAttendanceCorrectionPostgres.test.js',
+ 'backend/tests/retailAttendanceExceptionsPostgres.test.js','tests/retailAttendanceCommit.test.js','tests/retailAttendanceExport.test.js'];
+if(number==='140'&&fs.existsSync('backend/tests/retailMisIssue139.test.js'))suites.push('backend/tests/retailMisIssue139.test.js');
+if(number==='141')suites.push('tests/acceptance/pr141.mjs');
+run(['--test',...suites]);
+if(number==='140')run(['node_modules/@playwright/test/cli.js','test','--config','tests/browser/issue139.config.js']);

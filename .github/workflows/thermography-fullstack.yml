@@ -3,6 +3,13 @@ name: Thermography exact full-stack verification
 on:
   pull_request:
     paths:
+      # Shared changes fan out to all existing module security/regression jobs.
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - '.github/thermography*'
       - '.github/workflows/thermography-fullstack.yml'
       - '.github/workflows/retail-ui-visual-checks.yml'
@@ -39,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || '46707ec63c440d015c21339b00c423b461089ff1' }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
