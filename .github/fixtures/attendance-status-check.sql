@@ -6,9 +6,10 @@ CASE upper(regexp_replace(regexp_replace(original_status, '^\s+|\s+$'::text, '':
     WHEN 'NO-SHOW'::text THEN (0)::numeric
     WHEN 'H-P'::text THEN (1)::numeric
     WHEN 'P'::text THEN (1)::numeric
-    WHEN 'WO'::text THEN (1)::numeric
-    WHEN 'WO-P'::text THEN (1)::numeric
+    WHEN 'WO'::text THEN (0)::numeric
+    WHEN 'WO-P'::text THEN (0)::numeric
     WHEN 'H-HD'::text THEN 0.5
     WHEN 'HD'::text THEN 0.5
     ELSE ('-1'::integer)::numeric
-END))
+END OR (superseded_at IS NOT NULL AND credit = 1 AND upper(regexp_replace(regexp_replace(original_status, '^\s+|\s+
+, '', 'g'), '\s*[-–]\s*', '-', 'g')) IN ('WO','WO-P'))))
