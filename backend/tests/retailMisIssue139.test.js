@@ -25,27 +25,24 @@ test('selecting a prior attendance month moves cutoff; empty December cannot mas
  assert.deepEqual(retailMisAttendanceMonth('2024-02','2026-12-02'),{from:'2024-02-01',to:'2024-02-29'});
  for(const value of ['AP','2026-13','2027-01'])assert.equal(retailMisAttendanceMonth(value,'2026-12-02'),null);
 });
-for(const state of ['AP-1','AP-2'])test(state+' admits only exact effective regional assignments and honors selected state',async()=>{
+for(const state of ['AP-1','AP-2'])test(state+' shows the shared AP officer roster with selected regional scope',async()=>{
  const r=await retailHkMisOperations(client(fixture()),access(['AP-1','AP-2']),{state});
- assert.deepEqual(r.states,[state]);assert.deepEqual(r.officers.map(x=>x.employee_code),[state==='AP-1'?'FO-AP1':'FO-AP2']);
- assert.equal(r.officers[0].state,state);
+ assert.deepEqual(r.states,[state]);
+ assert.deepEqual(r.officers.map(x=>x.employee_code).sort(),['FO-AP1','FO-AP2','FO-UNASSIGNED']);
+ assert.ok(r.officers.every(x=>x.state===state));
 });
-test('generic AP, unrelated hierarchy, expired/future/mismatched/inactive assignments grant no regional access',async()=>{
- for(const change of [{effective_from:'2099-01-01'},{effective_to:'2026-01-01'},{fo_employee_code:'WRONG'},{status:'Ended'},{zone_id:'outside'}]){
-  const rows=fixture();rows.reliance_retail_zone_fo_assignments=[assignment('FO-AP1','z1',change)];
-  assert.equal((await retailHkMisOperations(client(rows),access(['AP-1']))).officers.length,0);
- }
+test('AP roster needs no zone assignments; ungranted region and generic AP are denied',async()=>{
  const rows=fixture();rows.reliance_retail_zone_fo_assignments=[];
- assert.equal((await retailHkMisOperations(client(rows),access(['AP-1','AP-2']))).officers.length,0);
- const calls=[];await assert.rejects(retailHkMisOperations(client(rows,calls),access(['AP-1']),{state:'AP-2'}),e=>e.statusCode===403);
+ rows.reliance_retail_zones=[];
+ assert.equal((await retailHkMisOperations(client(rows),access(['AP-1']))).officers.length,3);
+ const calls=[];
+ await assert.rejects(retailHkMisOperations(client(rows,calls),access(['AP-1']),{state:'AP-2'}),e=>e.statusCode===403);
  await assert.rejects(retailHkMisOperations(client(rows,calls),access(['AP-1']),{state:'AP'}),e=>e.statusCode===403);
  assert.equal(calls.length,0);
 });
-test('regional source failures fail closed; non-Retail/inactive officers never appear',async()=>{
- const rows=fixture();rows.reliance_retail_zones=new Error('synthetic outage');
- await assert.rejects(retailHkMisOperations(client(rows),access(['AP-1'])),e=>e.statusCode===503);
+test('non-Retail and inactive AP officers are excluded',async()=>{
  for(const change of [{business:'Hospitals'},{role:'Admin'},{is_active:false},{status:'Inactive'}]){
-  const data=fixture();data.profiles=[{...fo('FO-AP1'),...change}];
+  const data={profiles:[{...fo('FO-AP1'),...change}]};
   assert.equal((await retailHkMisOperations(client(data),access(['AP-1']))).officers.length,0);
  }
 });
