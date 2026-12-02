@@ -1,3 +1,5 @@
+import {inspectDelta} from './prIntegrity.mjs';
+import {readReleaseEvidence} from './releaseEvidence.mjs';
 // Current-delta authorization is independent of frozen release assertions.
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -55,7 +57,7 @@ export function verifyPayload({base,paths,pins,hash,workflow,baseWorkflow,manife
  try{workflowMatches=normalize(workflow)===reviewedWorkflow(baseWorkflow,manifestHash,hash(guardPath));}catch{/* fail closed */}
  return {ok:validBase&&validManifest&&workflowMatches&&!missing.length&&!unexpected.length&&!mismatched.length,validBase,validManifest,workflowMatches,training,dashboard,missing,unexpected,mismatched};
 }
-export function verifyCheckout(base=mainBase,working=true){
+export function verifyFrozenCheckout(base=mainBase,working=true){
  const paths=git(['diff','--name-only',mainBase,...(working?[]:['HEAD'])]).trim().split('\n').filter(Boolean);
  if(working)paths.push(...git(['ls-files','--others','--exclude-standard']).trim().split('\n').filter(Boolean));
  const read=p=>working?fs.readFileSync(p,'utf8'):show('HEAD',p);
@@ -82,11 +84,12 @@ export function verifyCheckout(base=mainBase,working=true){
  }
  return verifyPayload({base,paths:[...new Set(paths)],pins,hash,workflow:read(workflowPath),baseWorkflow:show(mainBase,workflowPath),manifestHash:hash(manifestPath),trainingFiles,dashboardFiles,attendanceFiles,baseMatchesShared});
 }
+export function verifyCheckout(base,working=true){return inspectDelta({base,working});}
 export function assertCheckout(){const r=verifyCheckout();if(!r.ok)throw Error('Unreviewed shared integrity checkout: '+JSON.stringify(r));return r;}
 export function priorSharedWorkflow(workflow){
  if(!workflow.includes('# BEGIN SHARED INTEGRITY EXACT PAYLOAD'))return workflow;
  assertCheckout();
- if(normalize(workflow)!==normalize(fs.readFileSync(workflowPath,'utf8')))throw Error('Unreviewed workflow alteration: shared integrity');
+ if(normalize(workflow)!==normalize(readReleaseEvidence(workflowPath)))throw Error('Unreviewed workflow alteration: shared integrity');
  return show(mainBase,workflowPath);
 }
 // Frozen assertions keep comparing immutable releases. This view is only

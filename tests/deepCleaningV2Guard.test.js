@@ -1,7 +1,10 @@
+import {resolveTarget} from '../.github/prIntegrity.mjs';
+// Fingerprint assertions below describe the immutable release, not current PR authorization.
+import {readReleaseEvidence} from '../.github/releaseEvidence.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {approvedBase,payloadPaths,manifestPath,guardPath,workflowPath,reviewedWorkflow,verifyPayload,git} from '../.github/deepCleaningV2Guard.mjs';
-import {readFileSync} from 'node:fs';
+const readFileSync=readReleaseEvidence;
 import yaml from 'js-yaml';
 const baseWorkflow=git(['show',`${approvedBase}:${workflowPath}`]);
 const hash=()=> '1'.repeat(40),paths=[...payloadPaths,manifestPath,workflowPath];
@@ -91,8 +94,9 @@ test('frontend-only Deep Cleaning layout requires every exact blob and preserves
 
 test('current shared Deep Cleaning checkout verifies the complete pinned payload', async()=>{
  const {verifyCurrent}=await import('../.github/deepCleaningV2Guard.mjs');
- const {mainBase,verifyCheckout}=await import('../.github/sharedIntegrity.mjs');
+ const {verifyCheckout}=await import('../.github/sharedIntegrity.mjs');
+ const mainBase=resolveTarget();
  assert.deepEqual(verifyCurrent(mainBase,true),verifyCheckout(mainBase,true));
  assert.equal(verifyCurrent(mainBase,true).ok,true);
- assert.throws(()=>verifyCurrent('0'.repeat(40),true),/bad object|Command failed/);
+ assert.throws(()=>verifyCurrent('0'.repeat(40),true),/bad object|Command failed|differs from event/);
 });

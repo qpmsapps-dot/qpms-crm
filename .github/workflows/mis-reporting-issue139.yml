@@ -2,6 +2,10 @@ name: MIS reporting Issue 139
 on:
   pull_request:
     paths:
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - 'backend/**'
       - 'src/pages/reliance-retail/Retail*MisWorkspace.jsx'
       - 'src/utils/retailMisPeriod.js'
