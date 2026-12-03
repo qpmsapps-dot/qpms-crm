@@ -61,15 +61,15 @@ export async function retailHkMisOperations(client, access, input = {}) {
   const end = new Date(start.getTime() + 86400000);
   const [attendances, statuses, visits] = await Promise.all([
     client.from('fo_attendance')
-      .select('employee_code,attendance_date,login_time,logout_time,status,updated_at')
+      .select('id,employee_code,attendance_date,login_time,logout_time,status,updated_at')
       .in('employee_code', codes).eq('attendance_date', date)
       .order('updated_at', { ascending: false }),
     client.from('fo_live_status')
-      .select('fo_user_id,active_site_visit_id,latitude,longitude,last_seen_at,is_online,is_tracking,accuracy')
+      .select('fo_user_id,attendance_id,active_site_visit_id,latitude,longitude,last_seen_at,is_online,is_tracking,accuracy')
       .in('fo_user_id', codes)
       .order('last_seen_at', { ascending: false }),
     client.from('fo_site_visits')
-      .select('id,employee_code,state,business,site_name,site_code,store_code,retail_store_id,check_in_time,check_out_time,status')
+      .select('id,attendance_id,employee_code,state,business,site_name,site_code,store_code,retail_store_id,check_in_time,check_out_time,checkout_time,status,visit_status')
       .in('employee_code', codes).in('state', regionalStates.length?[...states,'AP']:states)
       .in('business', ['Retail', 'Reliance Retail'])
       .gte('check_in_time', start.toISOString()).lt('check_in_time', end.toISOString())
@@ -79,18 +79,25 @@ export async function retailHkMisOperations(client, access, input = {}) {
   const liveRows = requireRows(statuses, 'FO status');
   const visitRows = requireRows(visits, 'FO site visits');
   const isAp=value=>['AP','AP-1','AP-2'].includes(key(value));
-  const apCodes=[...new Set(visitRows.filter(row=>isAp(row.state)).map(row=>key(row.store_code||row.site_code)).filter(Boolean))];
-  const catalog=apCodes.length?requireRows(await client.from('reliance_retail_store_master')
-    .select('id,store_code,state').in('store_code',apCodes),'Visit Store Master'):[];
+  const visitCode=visit=>key(visit.store_code)||key(visit.site_code);
+  // AP requires canonical mapping even for the legacy endpoint. The read-only
+  // presence card requires the same canonical match in every allowed region.
+  const storeCodes=[...new Set(visitRows.filter(row=>presenceOnly||isAp(row.state)).map(visitCode).filter(Boolean))];
+  const catalog=storeCodes.length?requireRows(await client.from('reliance_retail_store_master')
+    .select('id,store_code,store_name,state').in('store_code',storeCodes),'Visit Store Master'):[];
   const byStoreCode=new Map();
   for(const store of catalog){const code=key(store.store_code);if(!byStoreCode.has(code))byStoreCode.set(code,[]);byStoreCode.get(code).push(store);}
-  const visitState=row=>{
-    if(!isAp(row.state))return retailMisState(row.state);
-    const matches=byStoreCode.get(key(row.store_code||row.site_code))||[];
+  const canonicalVisitStore=row=>{
+    const matches=byStoreCode.get(visitCode(row))||[];
     if(matches.length!==1||row.retail_store_id&&row.retail_store_id!==matches[0].id)return null;
-    const canonical=retailMisState(matches[0].state);
-    return ['AP-1','AP-2'].includes(canonical)&&(key(row.state)==='AP'||key(row.state)===canonical)?canonical:null;
+    const store=matches[0],region=retailMisState(store.state);
+    if(!region)return null;
+    const matchingRegion=key(row.state)==='AP'?['AP-1','AP-2'].includes(region):retailMisState(row.state)===region;
+    return matchingRegion?store:null;
   };
+  const visitState=row=>isAp(row.state)||presenceOnly
+    ?retailMisState(canonicalVisitStore(row)?.state)
+    :retailMisState(row.state);
   const attendanceByCode = new Map();
   const liveByCode = new Map();
   const visitByCode = new Map();
@@ -128,7 +135,13 @@ export async function retailHkMisOperations(client, access, input = {}) {
     // Single-region views require the existing exact, current site match.
     // Only dual-grant Combined can display in-state GPS between site visits.
     const currentVisit = online && live?.active_site_visit_id
-      ? ownVisits.find(visit=>visit.id===live.active_site_visit_id && !visit.check_out_time) : null;
+      ? ownVisits.find(visit=>visit.id===live.active_site_visit_id &&
+        (!a?.id || (!live.attendance_id || live.attendance_id===a.id) && (!visit.attendance_id || visit.attendance_id===a.id)) &&
+        (key(visit.status)==='CHECKED IN'||key(visit.visit_status)==='CHECKED IN') &&
+        !visit.check_out_time && !visit.checkout_time &&
+        ![visit.status,visit.visit_status].some(value=>/CHECKED[ _-]*OUT|COMPLETED|CLOSED|CANCELLED|ENDED/i.test(String(value||''))) &&
+        Date.parse(visit.check_in_time)>=Date.parse(a.login_time) && Date.parse(visit.check_in_time)<=Date.now()) : null;
+    const currentStore=currentVisit?canonicalVisitStore(currentVisit):null;
     const accuracy=live?.accuracy==null?null:Number(live.accuracy);
     const withinCombined=combined && online && live?.is_tracking===true && Number.isFinite(accuracy) &&
       accuracy>0 && accuracy<=1000 && isWithinAndhraPradeshInterior(latitude,longitude);
@@ -146,8 +159,9 @@ export async function retailHkMisOperations(client, access, input = {}) {
       latitude: validCoordinates ? latitude : null,
       longitude: validCoordinates ? longitude : null,
     };
-    if (presenceOnly) return {...summary,current_site:currentVisit?.site_name||null,
-      pin_kind:validCoordinates?(currentVisit?'verified_site':combined?'live_gps':null):null};
+    if (presenceOnly) return {...summary,current_site:currentStore?.store_name?.trim()||currentStore?.store_code||null,
+      current_site_code:currentStore?.store_code||null,
+      pin_kind:validCoordinates?(currentStore?'verified_site':combined?'live_gps':null):null};
     return {...summary,
       start_time: a?.login_time || null,
       end_time: a?.logout_time || null,

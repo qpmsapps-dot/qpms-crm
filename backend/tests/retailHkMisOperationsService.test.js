@@ -51,3 +51,22 @@ test('HK MIS returns only state-matched Reliance Retail FO attendance, site visi
   assert.ok(!('visits' in presence.officers[0]));
   assert.ok(!('start_time' in presence.officers[0]));
 });
+
+test('non-AP HK MIS presence shows only the canonical in-state current store name and code',async()=>{
+ const date=indiaToday(),t=new Date(Date.now()-30000).toISOString();
+ const rows={
+  profiles:[{employee_code:'FO-TN',role:'FO',business:'Reliance Retail',state:'TN',status:'Active',is_active:true}],
+  fo_attendance:[{id:'attendance',employee_code:'FO-TN',attendance_date:date,login_time:t,status:'Started'}],
+  fo_live_status:[{fo_user_id:'FO-TN',attendance_id:'attendance',active_site_visit_id:'visit',last_seen_at:new Date().toISOString(),is_online:true,latitude:13.01,longitude:80.12}],
+  fo_site_visits:[{id:'visit',attendance_id:'attendance',employee_code:'FO-TN',state:'TN',business:'Retail',site_name:'Noncanonical',store_code:'TN001',check_in_time:t,status:'Checked In'}],
+  reliance_retail_store_master:[{id:'store',store_code:'TN001',store_name:'Verified Chennai Store',state:'TN'}],
+ };
+ const access={role:'MIS_HK',states:['TN'],active:true},args={state:'TN',presenceOnly:true};
+ const good=(await retailHkMisOperations(mockClient(rows,[]),access,args)).officers[0];
+ assert.equal(good.current_site,'Verified Chennai Store');
+ assert.equal(good.current_site_code,'TN001');
+ rows.reliance_retail_store_master[0].state='KA';
+ const rejected=(await retailHkMisOperations(mockClient(rows,[]),access,args)).officers[0];
+ assert.equal(rejected.current_site,null);
+ assert.equal(rejected.latitude,null);
+});

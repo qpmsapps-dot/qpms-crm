@@ -35,15 +35,30 @@ test('non-Retail and inactive AP officers are excluded',async()=>{
 });
 test('AP visits require unique canonical Store Code and authorized region; GPS history/finance never returned',async()=>{
  const rows=fixture(),date=indiaToday(),calls=[];
- rows.fo_attendance=[{employee_code:'FO-AP1',attendance_date:date,login_time:date+'T04:00Z',status:'started'}];
- rows.fo_live_status=[{fo_user_id:'FO-AP1',latitude:15,longitude:80,active_site_visit_id:'visit-ap1',last_seen_at:new Date().toISOString(),is_online:true,route_km_today:99}];
- rows.reliance_retail_store_master=[{id:'s1',store_code:'A1',state:'AP-1'},{id:'s2',store_code:'A2',state:'AP-2'}];
- const visit=(code,extra={})=>({employee_code:'FO-AP1',state:'AP',business:'Retail',site_code:code,site_name:code,check_in_time:date+'T05:00Z',...extra});
+ rows.fo_attendance=[{id:'current-attendance',employee_code:'FO-AP1',attendance_date:date,login_time:new Date(Date.now()-60000).toISOString(),status:'started'}];
+ rows.fo_live_status=[{fo_user_id:'FO-AP1',attendance_id:'current-attendance',latitude:15,longitude:80,active_site_visit_id:'visit-ap1',last_seen_at:new Date().toISOString(),is_online:true,route_km_today:99}];
+ rows.reliance_retail_store_master=[{id:'s1',store_code:'A1',store_name:'Canonical Store A1',state:'AP-1'},{id:'s2',store_code:'A2',store_name:'Canonical Store A2',state:'AP-2'}];
+ const visit=(code,extra={})=>({employee_code:'FO-AP1',attendance_id:'current-attendance',state:'AP',business:'Retail',site_code:code,site_name:'Unverified visit name',status:'Checked In',check_in_time:new Date(Date.now()-30000).toISOString(),...extra});
  rows.fo_site_visits=[visit('A1',{id:'visit-ap1'}),visit('A2',{state:'AP-1'}),visit('UNKNOWN',{state:'AP-1'}),visit('A1',{state:'AP-1',retail_store_id:'wrong'}),visit('A2',{id:'visit-ap2'}),visit('UNKNOWN'),visit('A1',{business:'Standalone'}),visit('A1',{retail_store_id:'wrong'})];
  const result=await retailHkMisOperations(client(rows,calls),access(['AP-1']));
  assert.equal(result.officers[0].active_today,true);assert.equal(result.officers[0].online,true);
  assert.equal(result.presence_only,true);
- assert.equal(result.officers[0].current_site,'A1');
+ assert.equal(result.officers[0].current_site,'Canonical Store A1');
+ assert.equal(result.officers[0].current_site_code,'A1');
+ assert.ok(!JSON.stringify(result).includes('Unverified visit name'));
+ const visitA=rows.fo_site_visits[0];
+ for(const change of [
+   {attendance_id:'prior-attendance'},
+   {checkout_time:new Date().toISOString()},
+   {visit_status:'Completed'},
+   {check_in_time:new Date(Date.now()+5000).toISOString()},
+ ]){
+   rows.fo_site_visits[0]={...visitA,...change};
+   const blocked=await retailHkMisOperations(client(rows),access(['AP-1']));
+   assert.equal(blocked.officers[0].current_site,null);
+   assert.equal(blocked.officers[0].current_site_code,null);
+ }
+ rows.fo_site_visits[0]=visitA;
  assert.ok(!('visits' in result.officers[0]));
  assert.ok(!('start_time' in result.officers[0]));
  assert.ok(!('end_time' in result.officers[0]));
@@ -56,6 +71,7 @@ test('AP visits require unique canonical Store Code and authorized region; GPS h
  assert.equal(outOfScope.officers[0].longitude,null);
  assert.ok(!/route_km|petrol|eligible_km|rate_per_km|amount|travel_mode|check_in_latitude/i.test(JSON.stringify(result)));
  assert.ok(calls.every(row=>!/route_km|petrol|eligible_km|rate_per_km|amount|travel_mode/i.test(row.columns)));
+ rows.fo_live_status[0].active_site_visit_id='visit-ap1';
  rows.reliance_retail_store_master.push({id:'duplicate',store_code:'A1',state:'AP-2'});
  assert.equal((await retailHkMisOperations(client(rows),access(['AP-1']))).officers[0].current_site,null);
 });
