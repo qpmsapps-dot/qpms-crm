@@ -45,7 +45,7 @@ async function lastKnownWorkPins(client, codes, now) {
     const candidateGroups=await Promise.all(batch.map(async code=>{
       const result=await client.from('fo_location_logs')
         .select('id,employee_code,fo_user_id,attendance_id,latitude,longitude,accuracy,captured_at,source,is_mocked')
-        .eq('employee_code',code).eq('source','mobile').eq('is_mocked',false)
+        .eq('fo_user_id',code).eq('source','mobile').eq('is_mocked',false)
         .not('attendance_id','is',null).lte('captured_at',new Date(now).toISOString())
         .gt('accuracy',0).lte('accuracy',1000)
         .order('captured_at',{ascending:false}).order('id',{ascending:false}).limit(32);
