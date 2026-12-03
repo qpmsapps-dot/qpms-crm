@@ -1,5 +1,4 @@
 import { useAuth } from '../context/auth-context.js';
-import RetailHkMisWorkspace from '../pages/reliance-retail/RetailHkMisWorkspace.jsx';
 import {isHkStandardView} from '../utils/retailHkMisStandardRoutes.js';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
@@ -63,6 +62,7 @@ import {
 } from '../pages/OperationalModules.jsx';
 
 const FOActivities = lazy(() => import('../pages/FOActivities.jsx'));
+const HkMisOperationsPresence = lazy(() => import('../pages/FOActivities.jsx').then(module => ({default:module.HkMisOperationsPresence})));
 
 const tenderDemoRoutes = [
   {
@@ -175,5 +175,5 @@ export const router = createBrowserRouter(isTenderDemoModeEnabled() ? tenderDemo
 
 function RetailSharedOperationsRoute(){
  const {user}=useAuth();
- return isHkStandardView(user)?<RetailHkMisWorkspace moduleOverride="operations" standard/>:<Navigate to="/fo-activities" replace/>;
+ return isHkStandardView(user) ? <Suspense fallback={<p role="status">Loading Operations…</p>}><HkMisOperationsPresence /></Suspense> : <Navigate to="/fo-activities" replace/>;
 }

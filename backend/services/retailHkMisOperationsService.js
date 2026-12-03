@@ -22,7 +22,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
   }
   const states = requestedState ? [requestedState] : grantedStates;
   // AP HK MIS is a presence-only view, including on the legacy URL.
-  const presenceOnly = grantedStates.some(state=>['AP-1','AP-2'].includes(state));
+  const presenceOnly = input.presenceOnly===true || grantedStates.some(state=>['AP-1','AP-2'].includes(state));
   if (!states.length) throw Object.assign(Error('No authorized state.'), { statusCode: 403 });
 
   // Employee business must be explicitly Reliance Retail, never generic

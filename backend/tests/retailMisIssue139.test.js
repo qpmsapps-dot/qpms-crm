@@ -94,6 +94,15 @@ test('mounted Operations API honors approved shared AP roster and server-bound r
   assert.equal(allowed.status,200);assert.deepEqual((await allowed.json()).result.officers.map(row=>row.employee_code).sort(),['FO-AP1','FO-AP2','FO-UNASSIGNED']);
   assert.equal((await fetch(url+'?state=AP-2&states=AP-1')).status,403);
   assert.equal((await fetch(url,{method:'POST'})).status,403);
+  const standard=url.replace('/hk-operations','/hk-standard/operations');
+  const presence=await fetch(standard+'?state=AP-1&presenceOnly=false');
+  assert.equal(presence.status,200);
+  const report=(await presence.json()).result;
+  assert.equal(report.presence_only,true);
+  assert.ok(report.officers.every(row=>!('visits' in row)&&!('start_time' in row)&&!('end_time' in row)));
+  assert.equal((await fetch(standard+'?state=AP-2')).status,403);
+  assert.equal((await fetch(standard,{method:'POST'})).status,403);
+
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
