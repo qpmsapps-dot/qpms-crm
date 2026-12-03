@@ -89,11 +89,13 @@ Every screenshot contains synthetic data. No production workbook is exported.
 | --- | --- |
 | Store Master, native PostgreSQL, MIS authorization, monthly AOP, Fault Tracker and Excel suite | 62 passed; 0 failed; 0 skipped |
 | Existing Deep Cleaning, module reporting, FO self-read, Unified and Training regressions | 85 passed; 0 failed; 3 skipped |
+| Existing import validation, navigation and review export regressions | 11 passed; 0 failed; 2 skipped (source workbooks unavailable) |
 | React / Express / native RPC browser acceptance | 3 passed |
+| Existing standard HK workspace browser scope | 1 passed; authorized narrow Store Master navigation asserted; administrative routes remain absent |
 | Scoped ESLint and `git diff --check` | Passed |
 | Vite production build | Passed; existing large-chunk and mixed ExcelJS import warnings remain |
 
-The three legacy regression skips require an unavailable source workbook or
+The five legacy regression skips require unavailable source workbooks or
 separately enabled legacy PostgreSQL/browser harnesses. They are not passes.
 The new Store Master native migration and browser harnesses were executed.
 The 140-store synthetic fixture measured 262 ms including Docker/psql process

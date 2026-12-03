@@ -134,7 +134,9 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  for(const [label,path] of [['Dashboard','dashboard'],['Training','training-hk'],['Deep Cleaning','cleaning']]){
    await expect(nav.getByRole('link',{name:label,exact:true})).toHaveAttribute('href','/reliance-retail/mis/'+path);
  }
- await expect(nav.getByRole('link',{name:'Store Master',exact:true})).toHaveCount(0);
+ // Phase 2 authorizes the narrow Store Master route, not the administrative consoles.
+ await expect(nav.getByRole('link',{name:'Store Master',exact:true})).toHaveAttribute('href','/reliance-retail/mis/stores');
+ await expect(nav.locator('a[href="/reliance-retail/store-master"], a[href="/store-master"]')).toHaveCount(0);
  expect(calls.filter(x=>x.path.includes('reliance-retail')).every(x=>x.path.includes('/mis/')&&x.method==='GET')).toBe(true);
  expect(calls.filter(x=>/fo-activities|fo-dashboard|travel-claim|route-logs|fo-support/.test(x.path))).toEqual([]);
  expect(faults).toEqual([]);
