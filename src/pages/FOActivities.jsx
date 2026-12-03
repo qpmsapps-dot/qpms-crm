@@ -11635,7 +11635,7 @@ function HkMisOfficerDetailsPage({officer,state,onBack}) {
       <DetailSummaryCard icon={RadioTower} label="Current status" value={officer.presenceLabel} hint={officer.lastSeen?`Last update ${officer.lastSeen}`:"No recent update"} tone="blue" />
       <DetailSummaryCard icon={MapPin} label="Current verified site" value={officer.currentSite||"No verified site"} hint={officer.currentSiteCode||"Only verified check-ins are shown"} tone="purple" />
       <DetailSummaryCard icon={Navigation2} label="Actual travel today" value={hkActualKmLabel(officer.actualKm)} hint="Recorded distance · not payable KM" tone="green" />
-      <DetailSummaryCard icon={ClipboardList} label="Verified visits today" value={officer.verifiedVisits==null?"—":String(officer.verifiedVisits)} hint={officer.point?"Live pin available on Operations map":"No current GPS pin; visit history is still available"} tone="blue" />
+      <DetailSummaryCard icon={ClipboardList} label="Verified visits today" value={officer.verifiedVisits==null?"—":String(officer.verifiedVisits)} hint={officer.lastKnownPin?"Last known location available on Operations map":officer.point?"Live pin available on Operations map":"No current GPS pin; visit history is still available"} tone="blue" />
     </div>
     <div className="grid gap-3 sm:grid-cols-3" aria-label="Recorded travel claim">
       <DetailSummaryCard icon={Route} label="Payable KM" value={hkActualKmLabel(officer.payableKm)} hint="Stored attendance value" tone="green" />
