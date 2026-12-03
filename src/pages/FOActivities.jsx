@@ -2366,12 +2366,11 @@ function OperationsAvatar({ officer, size = "h-10 w-10", iconSize = "h-5 w-5" })
   );
 }
 
-function OfficerDirectoryRow({ officer, selected, onSelect }) {
-  const distanceToday = Number(
+function OfficerDirectoryRow({ officer, selected, onSelect, presenceOnly = false }) {
+  const distanceToday = presenceOnly ? null : Number(
     officer.eligibleKm ?? officer.routeKmToday ?? 0,
   );
-  const hasReviewWarning =
-    Boolean(officer.reviewFlags?.length) || officer.foSafeKm?.reviewRequired;
+  const hasReviewWarning = !presenceOnly && (Boolean(officer.reviewFlags?.length) || officer.foSafeKm?.reviewRequired);
   const statusStyles =
     isOperationallyActive(officer)
       ? { chip: "bg-emerald-50 text-emerald-700" }
@@ -2402,13 +2401,16 @@ function OfficerDirectoryRow({ officer, selected, onSelect }) {
             <span
               className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-black ${statusStyles.chip}`}
             >
-              {operationalStatusLabel(officer.operationalStatus)}
+              {presenceOnly ? officer.presenceLabel : operationalStatusLabel(officer.operationalStatus)}
             </span>
           </div>
           <p className="mt-1 truncate text-[11px] font-semibold text-slate-500">
             {officer.designation || officer.role || "Field Operations"} -{" "}
             {officer.state || "--"}
           </p>
+          {presenceOnly ? (
+            <p className="mt-2 truncate text-xs font-semibold text-slate-600 dark:text-slate-300">{officer.currentSite || "No verified current site"}</p>
+          ) : <>
           <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
             <div>
               <span className="block text-[9px] font-bold uppercase tracking-wide text-slate-400">
@@ -2430,6 +2432,7 @@ function OfficerDirectoryRow({ officer, selected, onSelect }) {
           <p className="mt-2 truncate text-[10px] font-bold text-slate-500">
             Travel Mode: {officer.travelModeLabel || travelModeLabel(officer.travelMode)}
           </p>
+          </>}
           <div className="mt-2 flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-400">
             <span className="truncate">
               <Clock className="mr-1 inline h-3 w-3" />
@@ -3047,6 +3050,7 @@ function OperationsMap({
   command,
   onSelectOfficer,
   onCloseSelection,
+  presenceOnly = false,
 }) {
   // TODO: optional Google Maps provider switch using Google Maps JS API key
   const tileUrl =
@@ -3133,7 +3137,7 @@ function OperationsMap({
         command={command}
       />
       <MapBackgroundClose onClose={onCloseSelection} />
-      {showRoutes
+      {!presenceOnly && showRoutes
         ? safeRouteLines.map((route) => (
             <Polyline
               key={route.id}
@@ -3148,12 +3152,12 @@ function OperationsMap({
             />
           ))
         : null}
-      {showRoutes && routeTrailMessage ? (
+      {!presenceOnly && showRoutes && routeTrailMessage ? (
         <div className="pointer-events-none absolute bottom-4 left-1/2 z-[500] -translate-x-1/2 rounded-lg border border-amber-200 bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-sm">
           {routeTrailMessage}
         </div>
       ) : null}
-      {showSites
+      {!presenceOnly && showSites
         ? safeSitePins.map((site) => (
             <Marker
               key={site.id}
@@ -3197,7 +3201,9 @@ function OperationsMap({
                 {pin.state.state}
               </p>
               {pin.officers.map((officer) => (
-                <MapEmployeePopupCard key={officer.id} officer={officer} />
+                presenceOnly ? (
+                  <div key={officer.id}><strong>{officer.name}</strong><p>{officer.presenceLabel}</p><p>{officer.currentSite}</p></div>
+                ) : <MapEmployeePopupCard key={officer.id} officer={officer} />
               ))}
             </div>
           </Popup>
@@ -11506,6 +11512,172 @@ function useAnimatedOfficerMarkers(officers, selectedOfficerId, selectedRouteLog
   return animatedMarkers;
 }
 
+const OPERATIONS_SECTION = "overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_18px_46px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900";
+const OPERATIONS_GRID = "grid min-h-[700px] xl:grid-cols-[minmax(0,2.15fr)_minmax(360px,0.85fr)]";
+const OPERATIONS_MAP_HEADER = "flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3 dark:border-slate-800";
+const OPERATIONS_MAP_HEIGHT = "relative isolate h-[500px] overflow-hidden bg-sky-50 sm:h-[560px] lg:h-[640px] xl:h-[655px]";
+const OPERATIONS_DIRECTORY = "order-1 flex min-h-0 flex-col border-b border-slate-200 bg-white xl:order-2 xl:border-b-0 xl:border-l dark:border-slate-800 dark:bg-slate-900";
+const OPERATIONS_DIRECTORY_HEADER = "flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800";
+const OPERATIONS_DIRECTORY_LIST = "min-h-0 flex-1 space-y-2 overflow-y-auto p-2 xl:max-h-[540px]";
+const OPERATIONS_DIRECTORY_SEARCH = "w-full min-w-0 rounded-lg border border-slate-200 bg-white py-3 pl-10 pr-3 text-sm font-semibold text-slate-700 outline-none placeholder:text-slate-400 focus:border-qpms-400 focus:ring-2 focus:ring-qpms-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100";
+const OPERATIONS_FILTER_CARD = "rounded-xl border border-slate-200 bg-white p-3 shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:border-slate-800 dark:bg-slate-900";
+
+const HK_PRESENCE_EMPTY = [];
+const HK_PRESENCE_API = "/api/reliance-retail/mis";
+
+function OperationsWorkspaceHeader({ children }) {
+  return <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <h1 className="text-xl font-black tracking-normal text-slate-950 dark:text-white sm:text-2xl">Operations Command Center</h1>
+    <div className="flex flex-wrap items-center gap-2">{children}</div>
+  </div>;
+}
+
+// Reuse the standard Operations presentation, never mount its full-access data
+// controller in HK MIS. The server must return an explicitly scoped presence report.
+export function HkMisOperationsPresence() {
+  usePageTitle("Operations");
+  const [access, setAccess] = useState(null);
+  const [state, setState] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [report, setReport] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState("");
+  const [mapCommand, setMapCommand] = useState(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    authenticatedApiRequest({url:`${HK_PRESENCE_API}/access`,signal:abort.signal}).then(({data})=>{
+      if (abort.signal.aborted) return;
+      const grants=data?.result;
+      if (grants?.active!==true || grants.role!=="MIS_HK" || !grants.modules?.includes("operations") ||
+          !Array.isArray(grants.states) || !grants.states.length) throw Error("Operations access is unavailable.");
+      setAccess(grants);
+      setState(grants.states[0]);
+      setLoadError("");
+    }).catch(error=>{if(!abort.signal.aborted)setLoadError(error.response?.data?.message || error.message);});
+    return ()=>abort.abort();
+  },[]);
+  useEffect(() => {
+    if(!access?.states.includes(state))return;
+    const abort = new AbortController();
+    let pending=false;
+    async function fetchPresence(){
+      if(pending)return;
+      pending=true;
+      try{
+        const {data}=await authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations`,params:{state},signal:abort.signal});
+        if(abort.signal.aborted)return;
+        const result=data?.result;
+        if(result?.read_only!==true || result.presence_only!==true || result.states?.length!==1 || result.states[0]!==state ||
+           !Array.isArray(result.officers)) throw Error("Verified regional presence is unavailable.");
+        setReport({state,officers:result.officers});
+        setLoadError("");
+      }catch(error){
+        if(!abort.signal.aborted){setReport(null);setLoadError(error.response?.data?.message||error.message);}
+      }finally{pending=false;}
+    }
+    void fetchPresence();
+    return ()=>abort.abort();
+  },[access,state,refresh]);
+  const rows=report?.state===state?report.officers:HK_PRESENCE_EMPTY;
+  const officers=useMemo(()=>rows.flatMap(row=>{
+    if(row?.state!==state || typeof row.employee_code!=="string" || !row.employee_code)return [];
+    const cur=typeof row.current_site==="string" ? row.current_site : "";
+    const point=cur && row.online===true && typeof row.latitude==="number" && typeof row.longitude==="number"
+      ? normalizeCoordinates([row.latitude,row.longitude]) : null;
+    return [{
+      id:row.employee_code,employeeCode:row.employee_code,name:row.name,state,
+      designation:"Field Officer",
+      presenceLabel:cur?"On Site Visit":row.online===true?"Online":row.day_status||"Not started",
+      operationalStatus:cur?"ON_SITE":row.active_today===true?"ACTIVE_STATIONARY":row.day_status==="Ended Day"?"ENDED":"NOT_STARTED",
+      active:row.active_today===true,online:row.online===true,currentSite:cur,point,
+      lastSeen:row.last_seen_at ? formatTime(row.last_seen_at):null,
+    }];
+  }),[rows,state]);
+  const filtered=officers.filter(officer=>`${officer.name} ${officer.employeeCode}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const pins=filtered.flatMap(officer=>officer.point?[{
+    id:officer.id,state:{state},officers:[{...officer,isSelected:officer.id===selected}],coordinates:officer.point,
+    color:foMarkerColor(officer),
+  }]:[]);
+  function chooseOfficer(id){
+    setSelected(id);
+    const officer=filtered.find(item=>item.id===id);
+    if(officer?.point)setMapCommand({type:"current-location",coordinates:officer.point});
+  }
+  const map = (full)=><OperationsMap key={state} pins={pins} sitePins={HK_PRESENCE_EMPTY} routeLines={HK_PRESENCE_EMPTY}
+    expanded={full} showSites={false} showRoutes={false} mapTheme="light" command={mapCommand}
+    onSelectOfficer={chooseOfficer} onCloseSelection={()=>setSelected("")} presenceOnly />;
+  const selectedVisible=filtered.find(officer=>officer.id===selected);
+  return <div className="space-y-3">
+    <OperationsWorkspaceHeader>
+      <button className="focus-ring grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-qpms-700" type="button"
+        aria-label="Refresh operations data" onClick={()=>setRefresh(n=>n+1)} disabled={!state}><RefreshCw className="h-4 w-4" /></button>
+      <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> HK MIS · View only</span>
+    </OperationsWorkspaceHeader>
+    <section className={OPERATIONS_FILTER_CARD}>
+      <label className="block max-w-xs">
+        <span className="text-[11px] font-bold uppercase text-slate-500">State</span>
+        <select aria-label="Operations state" value={state} disabled={!access} onChange={event=>{
+          setState(event.target.value);setSelected("");setMapCommand(null);
+        }} className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 dark:bg-slate-950 dark:text-slate-100">
+          {(access?.states || []).map(code=><option key={code}>{code}</option>)}
+        </select>
+      </label>
+    </section>
+    {loadError ? <p role="alert" className="text-sm font-semibold text-rose-700">{loadError}</p>:null}
+    {!loadError && report?.state!==state ? <p role="status">Loading authorized Operations data…</p>:null}
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <FleetKpi label="Total Field Users" value={officers.length} icon={UserRoundCheck} tone="blue" />
+      <FleetKpi label="Active Today" value={officers.filter(o=>o.active).length} icon={RadioTower} tone="green" />
+      <FleetKpi label="Online" value={officers.filter(o=>o.online).length} icon={Bike} tone="blue" />
+      <FleetKpi label="On Site" value={officers.filter(o=>o.currentSite).length} icon={MapPin} tone="purple" />
+    </div>
+    <section className={OPERATIONS_SECTION}>
+      <div className={OPERATIONS_GRID}>
+        <div className="order-2 min-w-0 xl:order-1">
+          <div className={OPERATIONS_MAP_HEADER}>
+            <h2 className="text-lg font-black text-slate-950 dark:text-white">Field Operations Map</h2>
+            <button className="focus-ring inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 shadow-sm" type="button" onClick={()=>setExpanded(true)}>
+              <Maximize2 className="h-4 w-4" /> Full Screen Map
+            </button>
+          </div>
+          <div className={OPERATIONS_MAP_HEIGHT}>
+            {map(false)}
+            <button type="button" onClick={()=>setMapCommand({type:"fit-all",at:Date.now()})}
+              className="focus-ring absolute right-5 top-5 z-[520] inline-flex items-center gap-2 rounded-lg border border-white/70 bg-white/95 px-4 py-2.5 text-xs font-black text-slate-700 shadow-lg backdrop-blur">
+              <Maximize2 className="h-4 w-4" /> Fit All
+            </button>
+            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">No verified current site locations to show.</p>:null}
+          </div>
+        </div>
+        <aside className={OPERATIONS_DIRECTORY}>
+          <div className={OPERATIONS_DIRECTORY_HEADER}>
+            <div><h2 className="text-lg font-black text-slate-950 dark:text-white">Operations Directory</h2>
+              <p className="mt-1 text-xs font-semibold text-slate-500">{filtered.length} field users</p></div>
+            <Filter className="h-4 w-4 text-slate-400" />
+          </div>
+          <label className="relative block min-w-0 border-b border-slate-100 p-4 dark:border-slate-800">
+            <Search className="absolute left-7 top-7 h-4 w-4 text-slate-400" />
+            <input aria-label="Search field officers" placeholder="Search field officers" value={search} onChange={event=>setSearch(event.target.value)} className={OPERATIONS_DIRECTORY_SEARCH} />
+          </label>
+          {selectedVisible ? <p className="px-4 pt-3 text-xs font-semibold text-slate-500">{selectedVisible.name}: {selectedVisible.currentSite || selectedVisible.presenceLabel}</p> : null}
+          <div className={OPERATIONS_DIRECTORY_LIST}>
+            {filtered.map(officer=><OfficerDirectoryRow key={officer.id} officer={officer} selected={selected===officer.id} onSelect={()=>chooseOfficer(officer.id)} presenceOnly />)}
+            {report?.state===state && !filtered.length ? <p className="m-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm font-semibold text-slate-500">No field officers match these filters.</p>:null}
+          </div>
+        </aside>
+      </div>
+    </section>
+    {expanded ? <div role="dialog" aria-modal="true" aria-label="Full Screen Map" className="fixed inset-0 z-[900] flex flex-col bg-white p-3 dark:bg-slate-950"
+      onKeyDown={event=>{if(event.key==="Escape")setExpanded(false);}}>
+      <div className={OPERATIONS_MAP_HEADER}><h2 className="font-black">Field Operations Map</h2>
+        <button type="button" autoFocus onClick={()=>setExpanded(false)} className="focus-ring rounded-lg border px-3 py-2 text-sm font-bold">Close map</button></div>
+      <div className="min-h-0 flex-1">{map(true)}</div>
+    </div>:null}
+  </div>;
+}
+
 export default function FOActivities() {
   usePageTitle("FO Activities");
   const { user, session, authStatus, authError } = useAuth();
@@ -13441,12 +13613,8 @@ export default function FOActivities() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-xl font-black tracking-normal text-slate-950 dark:text-white sm:text-2xl">
-          Operations Command Center
-        </h1>
-        <div className="flex flex-wrap items-center gap-2">
-            <button
+      <OperationsWorkspaceHeader>
+        <button
               type="button"
               onClick={() => {
                 setRefreshToken((value) => value + 1);
@@ -13467,8 +13635,7 @@ export default function FOActivities() {
                 {operationsAccessScope.label}
               </span>
             ) : null}
-        </div>
-      </div>
+      </OperationsWorkspaceHeader>
       {missingKmAdminOpen && canExportOctober ? (
         <div className="fixed inset-0 z-[1500] grid place-items-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-label="October missing KM Admin approvals">
           <div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
@@ -13520,7 +13687,7 @@ export default function FOActivities() {
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:border-slate-800 dark:bg-slate-900">
+      <section className={OPERATIONS_FILTER_CARD}>
         <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto_auto_auto_auto]">
           <label>
             <span className="text-[11px] font-bold uppercase text-slate-500">
@@ -13882,10 +14049,10 @@ export default function FOActivities() {
         />
       </div>
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_18px_46px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid min-h-[700px] xl:grid-cols-[minmax(0,2.15fr)_minmax(360px,0.85fr)]">
+      <section className={OPERATIONS_SECTION}>
+        <div className={OPERATIONS_GRID}>
           <div className="order-2 min-w-0 xl:order-1">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3 dark:border-slate-800">
+            <div className={OPERATIONS_MAP_HEADER}>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">
                 Field Operations Map
               </h2>
@@ -13897,7 +14064,7 @@ export default function FOActivities() {
                 <Maximize2 className="h-4 w-4" /> Full Screen Map
               </button>
             </div>
-          <div className="relative isolate h-[500px] overflow-hidden bg-sky-50 sm:h-[560px] lg:h-[640px] xl:h-[655px]">
+          <div className={OPERATIONS_MAP_HEIGHT}>
             <OperationsMap
               pins={pins}
               sitePins={sitePins}
@@ -14103,8 +14270,8 @@ export default function FOActivities() {
           </div>
           </div>
 
-          <aside className="order-1 flex min-h-0 flex-col border-b border-slate-200 bg-white xl:order-2 xl:border-b-0 xl:border-l dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800">
+          <aside className={OPERATIONS_DIRECTORY}>
+            <div className={OPERATIONS_DIRECTORY_HEADER}>
               <div>
                 <h2 className="text-lg font-black text-slate-950 dark:text-white">
                   Operations Directory
@@ -14121,7 +14288,7 @@ export default function FOActivities() {
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={directorySearchPlaceholder}
-                className="w-full min-w-0 rounded-lg border border-slate-200 bg-white py-3 pl-10 pr-3 text-sm font-semibold text-slate-700 outline-none placeholder:text-slate-400 focus:border-qpms-400 focus:ring-2 focus:ring-qpms-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                className={OPERATIONS_DIRECTORY_SEARCH}
               />
             </label>
             {fullTechnicalAccess ? (
@@ -14172,7 +14339,7 @@ export default function FOActivities() {
                 siteVisitCount={(supportOfficer || routeOfficer)?.visits?.length || 0}
               />
             )}
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 xl:max-h-[540px]">
+            <div className={OPERATIONS_DIRECTORY_LIST}>
               {visualFilteredOfficers.map((officer) => (
                 <OfficerDirectoryRow
                   key={officer.id}
@@ -14335,7 +14502,7 @@ export default function FOActivities() {
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder={directorySearchPlaceholder}
-                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white py-3 pl-10 pr-3 text-sm font-semibold text-slate-700 outline-none placeholder:text-slate-400 focus:border-qpms-400 focus:ring-2 focus:ring-qpms-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  className={OPERATIONS_DIRECTORY_SEARCH}
                 />
               </label>
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">

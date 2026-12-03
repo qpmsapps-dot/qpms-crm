@@ -22,7 +22,10 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
   if(path.endsWith('/hk-standard/attendance'))return send({result:{available_states:allowed,scope:'hk-mis',cutoff:today,can_upload:false,total:{complete:true},states:[],stores:[],trend:[]}});
   if(path.endsWith('/hk-standard/cleaning'))return send({report:{from,to,stores,submissions:[],schedules:null}});
   if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
-  if(path.endsWith('/hk-operations'))return send({result:{date:today,states:allowed,officers:[{employee_code:'fixture',name:'AP Field Officer',day_status:'Active Today',online:true,current_site:'Fixture AP Site'}],read_only:true,presence_only:true}});
+  if(path.endsWith('/hk-standard/operations'))return send({result:{date:today,states:[state],officers:[
+   {employee_code:'fixture-'+state,name:state+' Field Officer',state,day_status:'Active Today',active_today:true,online:true,current_site:'Fixture '+state+' Site',latitude:15.1,longitude:80.2},
+   {employee_code:'wrong',name:'Outside scope officer',state:'TN',current_site:'Outside scope site',online:true,latitude:13.1,longitude:80.1}
+  ],read_only:true,presence_only:true}});
   if(path.endsWith('/stores'))return send({result:stores.filter(s=>s.state===state)});
   return send({result:{}});
  });
@@ -36,16 +39,29 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(page.getByRole('button',{name:'Upload Day Attendance'})).toHaveCount(0);
  await page.locator('aside nav').getByRole('link',{name:'Operations',exact:true}).click();
  await expect(page).toHaveURL(/\/reliance-retail\/operations$/);
- await expect(page.getByRole('heading',{name:'Operations',exact:true,level:1})).toBeVisible();
- await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-operations'))).toBe(true);
- await expect(page.getByText('At Fixture AP Site')).toBeVisible();
- await expect(page.getByText("Today's site visits")).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Excel'})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Operations Command Center',exact:true,level:1})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Field Operations Map',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Operations Directory',exact:true})).toBeVisible();
+ const stateFilter=page.getByLabel('Operations state');
+ await expect(stateFilter.locator('option')).toHaveText(allowed);
+ await expect(page.getByText('Fixture AP-1 Site',{exact:true})).toBeVisible();
+ await stateFilter.selectOption('AP-2');
+ await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations')&&x.state==='AP-2')).toBe(true);
+ await expect(page.getByText('Fixture AP-2 Site',{exact:true})).toBeVisible();
+ await expect(page.getByText('Fixture AP-1 Site',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Outside scope officer')).toHaveCount(0);
+ await expect(page.getByText(/Today.s site visits|Payable KM|Petrol Amount|Travel Mode/)).toHaveCount(0);
+ await expect(page.getByRole('button',{name:/Excel|Detailed View|Support Actions|Route Trail|Travel Claim/})).toHaveCount(0);
+ await page.getByRole('button',{name:'Full Screen Map'}).click();
+ await expect(page.getByRole('dialog',{name:'Full Screen Map'})).toBeVisible();
+ await page.getByRole('button',{name:'Close map'}).click();
+ await expect(page.getByRole('dialog',{name:'Full Screen Map'})).toHaveCount(0);
  const nav=page.locator('aside nav');
  for(const [label,path] of [['Dashboard','dashboard'],['Training','training-hk'],['Deep Cleaning','cleaning']]){
    await expect(nav.getByRole('link',{name:label,exact:true})).toHaveAttribute('href','/reliance-retail/mis/'+path);
  }
  await expect(nav.getByRole('link',{name:'Store Master',exact:true})).toHaveCount(0);
  expect(calls.filter(x=>x.path.includes('reliance-retail')).every(x=>x.path.includes('/mis/')&&x.method==='GET')).toBe(true);
+ expect(calls.filter(x=>/fo-activities|fo-dashboard|travel-claim|route-logs|fo-support/.test(x.path))).toEqual([]);
  expect(faults).toEqual([]);
 });

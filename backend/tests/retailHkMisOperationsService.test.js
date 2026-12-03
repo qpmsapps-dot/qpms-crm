@@ -45,4 +45,9 @@ test('HK MIS returns only state-matched Reliance Retail FO attendance, site visi
   assert.equal(result.officers[0].latitude,13.01);
   assert.ok(!/route_km|petrol|eligible_km|rate_per_km|amount|travel_mode/i.test(JSON.stringify(result)));
   assert.ok(calls.every(({columns})=>!/route_km|petrol|eligible_km|rate_per_km|amount|travel_mode/i.test(columns)));
+  const presence=await retailHkMisOperations(client,{role:'MIS_HK',states:['TN'],active:true},{state:'TN',presenceOnly:true});
+  assert.equal(presence.presence_only,true);
+  assert.equal(presence.officers[0].latitude,null,'A presence map point requires a verified active site');
+  assert.ok(!('visits' in presence.officers[0]));
+  assert.ok(!('start_time' in presence.officers[0]));
 });
