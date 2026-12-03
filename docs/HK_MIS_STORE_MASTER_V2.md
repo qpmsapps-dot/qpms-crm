@@ -98,6 +98,8 @@ Every screenshot contains synthetic data. No production workbook is exported.
 The five legacy regression skips require unavailable source workbooks or
 separately enabled legacy PostgreSQL/browser harnesses. They are not passes.
 The new Store Master native migration and browser harnesses were executed.
+Browser acceptance also asserts a single initial inventory request under React
+StrictMode; unchanged debounce values no longer refetch the same inventory.
 The 140-store synthetic fixture measured 262 ms including Docker/psql process
 overhead and 23,534 bytes for a 50-row page; this is not hosted latency.
 

@@ -28,7 +28,9 @@ async function open(page,scope){states=scope;pg.sql(`update retail_mis_assignmen
  await expect(page.getByRole('table',{name:'Authorized stores'}).locator('tbody tr')).toHaveCount(scope.length);
 }
 test('standard-state view and tablet layout use only authorized records',async({page})=>{
+ const inventoryRequests=[];page.on('request',r=>{if(new URL(r.url()).pathname==='/api/reliance-retail/mis/store-master')inventoryRequests.push(r.url());});
  await open(page,['KL']);await expect(page.locator('aside nav').getByRole('link',{name:'Store Master',exact:true})).toBeVisible();await expect(page.getByText('Synthetic AP-1 Store',{exact:true})).toHaveCount(0);await page.screenshot({path:output+'/standard-state.png',fullPage:true});
+ await page.waitForTimeout(350);expect(inventoryRequests).toHaveLength(1);
  await page.setViewportSize({width:820,height:1180});await expect.poll(()=>page.locator('aside').evaluate(el=>el.getBoundingClientRect().right)).toBeLessThanOrEqual(1);await page.screenshot({path:output+'/tablet.png',fullPage:true});
 });
 test('AP filters, direct creation/edit/NULL clear, lifecycle, history and all-matching Excel',async({page})=>{

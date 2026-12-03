@@ -15,10 +15,10 @@ export default function RetailHkStoreMaster(){
  const [data,setData]=useState(null),[filters,setFilters]=useState({state:'',q:'',format:'',status:'',aop:'',page:1}),[search,setSearch]=useState('');
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[editor,setEditor]=useState(null),[detail,setDetail]=useState(null),[refresh,setRefresh]=useState(0),[exporting,setExporting]=useState(false);
  const sequence=useRef(0);
- useEffect(()=>{const timer=setTimeout(()=>setFilters(f=>({...f,q:search,page:1})),250);return()=>clearTimeout(timer);},[search]);
+ useEffect(()=>{const timer=setTimeout(()=>setFilters(f=>f.q===search?f:{...f,q:search,page:1}),250);return()=>clearTimeout(timer);},[search]);
  useEffect(()=>{const request=++sequence.current;let live=true;
-  api.list(filters).then(value=>{if(live&&request===sequence.current){const lastPage=Math.max(1,Math.ceil(value.total/50));if(filters.page>lastPage){setFilters(f=>({...f,page:lastPage}));return;}setData(value);setError('');}}).catch(e=>{if(live&&request===sequence.current)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live&&request===sequence.current)setLoading(false);});
-  return()=>{live=false;};
+  const timer=setTimeout(()=>{api.list(filters).then(value=>{if(live&&request===sequence.current){const lastPage=Math.max(1,Math.ceil(value.total/50));if(filters.page>lastPage){setFilters(f=>({...f,page:lastPage}));return;}setData(value);setError('');}}).catch(e=>{if(live&&request===sequence.current)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live&&request===sequence.current)setLoading(false);});},0);
+  return()=>{live=false;clearTimeout(timer);};
  },[filters,refresh]);
  const filter=(key,value)=>{setLoading(true);setFilters(f=>({...f,[key]:value,page:1}));};
  const states=data?.states||[],today=data?.business_date||'',summary=data?.summary||{};
