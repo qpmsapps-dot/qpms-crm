@@ -117,3 +117,11 @@ test('export name uses month only when the visible KPI window covers that full m
  assert.equal(cleaningExportMonth({from:'2026-11-01',to:'2026-12-03'}),null);
  assert.equal(cleaningExportFilename({format:'pptx',range:{from:'2026-11-01',to:'2026-11-23'}}),'myQPMS_Deep_Cleaning_2026-11-01_2026-11-23.pptx');
 });
+
+test('a single submission can still export when the monthly list exceeds its batch limit',async()=>{
+ const rows=Array.from({length:501},(_,i)=>row('large-selection-'+i));
+ const f=fixture(rows);
+ await assert.rejects(loadCleaningExport({request:f.request,...range}),/500/);
+ const selected=await loadCleaningExport({request:f.request,...range,row:rows[500]});
+ assert.deepEqual(selected.rows.map(record=>record.id),['large-selection-500']);
+});

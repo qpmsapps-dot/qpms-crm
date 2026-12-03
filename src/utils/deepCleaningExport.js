@@ -13,8 +13,8 @@ export async function loadCleaningExport({request,month,from,to,filter={},row}) 
   if(!report||report.from!==range.from||report.to!==range.to||!Array.isArray(report.submissions)||!Array.isArray(report.stores)||report.complete===false)throw Error('Authorized cleaning report is incomplete. Export cancelled.');
   const {rows,linkedRows,schedules,allRows}=cleaningExportSelection(report,range,filter,row);
   if(allRows.some(r=>!r.id||!r.store?.id||!r.store?.store_code||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Persisted submission/store identity could not be verified.');
-  if(allRows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters; no export was downloaded.');
   if(row&&(!rows.length||rows[0].store.id!==row.store?.id||rows[0].deep_cleaning_date!==row.deep_cleaning_date))throw Error('Submission is no longer available in this authorized view. Refresh before exporting.');
+  if(rows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters; no export was downloaded.');
   if(linkedRows.some(r=>!r.store?.id||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Associated historical submission/store identity could not be verified.');
   if(rows.length+linkedRows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected including historical links. Narrow the selection.');
   return {rows,linkedRows,schedules,range,params,exceptions:report.exceptions?.length||0};
