@@ -11,18 +11,21 @@ export async function loadCleaningExport({request,month,from,to,filter={},row}) 
   const response=await request({url:REPORT,params});
   const report=response.data?.report;
   if(!report||report.from!==range.from||report.to!==range.to||!Array.isArray(report.submissions)||!Array.isArray(report.stores)||report.complete===false)throw Error('Authorized cleaning report is incomplete. Export cancelled.');
+  const {rows,linkedRows,schedules,allRows}=cleaningExportSelection(report,range,filter,row);
+  if(allRows.some(r=>!r.id||!r.store?.id||!r.store?.store_code||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Persisted submission/store identity could not be verified.');
+  if(allRows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters; no export was downloaded.');
+  if(row&&(!rows.length||rows[0].store.id!==row.store?.id||rows[0].deep_cleaning_date!==row.deep_cleaning_date))throw Error('Submission is no longer available in this authorized view. Refresh before exporting.');
+  if(linkedRows.some(r=>!r.store?.id||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Associated historical submission/store identity could not be verified.');
+  if(rows.length+linkedRows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected including historical links. Narrow the selection.');
+  return {rows,linkedRows,schedules,range,params,exceptions:report.exceptions?.length||0};
+}
+export function cleaningExportSelection(report,range,filter={},row) {
   const view=cleaningView(report,{schedules:[],submissions:[]},{status:filter.status,query:filter.query});
-  const work=view.work;
-  const rows=[...new Map(work.filter(r=>r.source_kind!=='IFMS_EXCEL'&&submitted(r)&&r.deep_cleaning_date>=range.from&&r.deep_cleaning_date<=range.to).map(r=>[r.id,r])).values()];
-  if(rows.some(r=>!r.id||!r.store?.id||!r.store?.store_code||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Persisted submission/store identity could not be verified.');
-  const selected=row?rows.filter(r=>r.id===row.id):rows;
-  if(row&&(!selected.length||selected[0].store.id!==row.store?.id||selected[0].deep_cleaning_date!==row.deep_cleaning_date))throw Error('Submission is no longer available in this authorized view. Refresh before exporting.');
-  if(selected.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters; no export was downloaded.');
+  const rows=[...new Map(view.work.filter(r=>r.source_kind!=='IFMS_EXCEL'&&submitted(r)&&
+    r.deep_cleaning_date>=range.from&&r.deep_cleaning_date<=range.to).map(r=>[r.id,r])).values()];
   const schedules=Array.isArray(report.schedules)?view.schedules.filter(plan=>!row||plan.submission_ids?.includes(row.id)||plan.id===row.schedule_id):null;
   const linkedRows=row?[]:[...new Map((report.submissions||[]).filter(r=>r.linked_only&&submitted(r)&&schedules?.some(plan=>plan.submission_ids?.includes(r.id))).map(r=>[r.id,{...r,scheduled_date:r.scheduled_date||schedules.find(plan=>plan.submission_ids?.includes(r.id))?.scheduled_date}])).values()];
-  if(linkedRows.some(r=>!r.store?.id||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Associated historical submission/store identity could not be verified.');
-  if(selected.length+linkedRows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected including historical links. Narrow the selection.');
-  return {rows:selected,linkedRows,schedules,range,params,exceptions:report.exceptions?.length||0};
+  return {rows:row?rows.filter(r=>r.id===row.id):rows,linkedRows,schedules,allRows:rows};
 }
 export async function collectCleaningExport({rows,linkedRows=[],schedules=null,params,exceptions=0,request,photos=false,readPhoto=readCleaningPhoto,onProgress=()=>{}}) {
   const actualIds=new Set(rows.map(r=>r.id));
@@ -98,6 +101,12 @@ export function webpDimensions(b) {
   else if(word(12,16)==='VP8L'&&b[20]===47){width=1+((b[21]|b[22]<<8)&16383);height=1+((b[22]>>6|b[23]<<2|b[24]<<10)&16383);}
   else if(word(12,16)==='VP8 '&&b[23]===157&&b[24]===1&&b[25]===42){width=(b[26]|b[27]<<8)&16383;height=(b[28]|b[29]<<8)&16383;}
   if(!(width>0&&height>0))throw Error('Invalid WebP dimensions');return {width,height};
+}
+export function cleaningExportMonth(range) {
+  const month=range.from?.slice(0,7);
+  if(!/^\d{4}-\d{2}$/.test(month||'')||Number(month.slice(5))<1||Number(month.slice(5))>12)return null;
+  const full=trainingMonthRange(month);
+  return full.from===range.from&&full.to===range.to?month:null;
 }
 export function cleaningExportFilename({format,month,range,record}) {
   const safe=value=>String(value||'Not_recorded').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,90);

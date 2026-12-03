@@ -241,7 +241,7 @@ export default function RetailScopedDeepCleaning() {
     <div className="dc-main">
       <header className="thv2-header"><div><p className="thv2-eyebrow">RELIANCE RETAIL / OPERATIONS</p><h1>Deep Cleaning</h1><p>Manage monthly cleaning schedules, completed visits and photo evidence.</p></div>
         <div className="thv2-actions">
-          <DeepCleaningExportControls from={from} to={to} state={state} store={store} status={status} query={query} disabled={!report || busy || exporting}><button disabled={!report || busy || exporting} onClick={()=>void exportReport()}><Download size={16}/>{exporting?'Exporting...':'Export Report'}</button></DeepCleaningExportControls>
+          <DeepCleaningExportControls report={report} from={from} to={to} state={state} stateLabel={REPORTING_STATES.find(item=>item.code===state)?.label} store={store} status={status} query={query} disabled={!report || busy || exporting}><button disabled={!report || busy || exporting} onClick={()=>void exportReport()}><Download size={16}/>{exporting?'Exporting...':'Export Report'}</button></DeepCleaningExportControls>
           <button aria-expanded={scheduleHistory} aria-controls="dc-schedule-history" onClick={()=>{setTab('scheduled');setScheduleHistory(value=>!value);requestAnimationFrame(()=>historySection.current?.scrollIntoView({block:'nearest'}));}}><History size={16}/>Schedule History</button>
           <button aria-expanded={instructions} aria-controls="dc-instructions" onClick={()=>setInstructions(value=>!value)}><Info size={16}/>Instructions</button>
         </div>

@@ -21,6 +21,7 @@ test('Deep Cleaning redesign: unchanged totals, responsive before/after, tabs, e
   const browser=await chromium.launch({headless:true});let denyReport=false,denyEvidence=false,novemberReports=false,newCompletion=false;const calls=[];
   const store={id:'store-1',store_code:'0012',store_name:'SYNTHETIC TEST STORE',state:'TN'};
   const row={id:'synthetic-cleaning-1',store,status:'submitted',final_outcome:'Completed',deep_cleaning_date:'2026-11-14',fo_name:'Synthetic FO',submitted_by_employee_code:'0007',before_count:1,after_count:1};
+  const klStore={...store,id:'store-kl',state:'KL'};
   const apStore={id:'synthetic-ap-store',store_code:'AP-001',store_name:'SYNTHETIC AP STORE',state:'AP-1'};
   const novemberRows=[...Array.from({length:14},(_,i)=>({...row,id:'confirmed-'+i,store:i<12?apStore:store})),
     {...row,id:'unknown-outcome',final_outcome:null},
@@ -43,7 +44,7 @@ test('Deep Cleaning redesign: unchanged totals, responsive before/after, tabs, e
       calls.push({method:req.method(),path:url.pathname,params:Object.fromEntries(url.searchParams)});assert.equal(req.method(),'GET');
       if(url.pathname.endsWith('/mis/access'))return route.fulfill({json:{result:{active:true,role:'SUPER_ADMIN',read_only:false,cleaning_schedule_admin:true,modules:[]}}});
       if(url.pathname.endsWith('/cleaning/plans'))return route.fulfill({json:{result:{schedules:[]}}});
-      if(url.pathname.endsWith('/module-reports/deep-cleaning'))return denyReport?route.fulfill({status:403,json:{message:'Synthetic report authorization denied'}}):route.fulfill({json:{report:{from:url.searchParams.get('from'),to:url.searchParams.get('to'),submissions:novemberReports?[...novemberRows,...(newCompletion?[{...row,id:'new-confirmed-report'}]:[])]:[row],stores:[store,apStore],schedules:novemberReports?novemberSchedules:[{id:'completed-plan',store,scheduled_date:'2026-11-14',display_status:'Completed',submission_ids:[row.id]},{id:'pending-plan',store,scheduled_date:'2026-11-15',display_status:'Scheduled',submission_ids:[]},{id:'another-plan',store,scheduled_date:'2026-11-16',display_status:'Scheduled',submission_ids:[]}],totals:{scheduled:novemberReports?423:3,completed:novemberReports?(newCompletion?15:14):1,not_completed:0,pending:novemberReports?423:2},exceptions:[]}}});
+      if(url.pathname.endsWith('/module-reports/deep-cleaning'))return denyReport?route.fulfill({status:403,json:{message:'Synthetic report authorization denied'}}):route.fulfill({json:{report:{from:url.searchParams.get('from'),to:url.searchParams.get('to'),submissions:url.searchParams.get('state')==='KL'?(url.searchParams.get('from')==='2026-11-01'?[{...row,store:klStore}]:[]):novemberReports?[...novemberRows,...(newCompletion?[{...row,id:'new-confirmed-report'}]:[])]:[row],stores:[store,apStore,klStore],schedules:novemberReports?novemberSchedules:[{id:'completed-plan',store,scheduled_date:'2026-11-14',display_status:'Completed',submission_ids:[row.id]},{id:'pending-plan',store,scheduled_date:'2026-11-15',display_status:'Scheduled',submission_ids:[]},{id:'another-plan',store,scheduled_date:'2026-11-16',display_status:'Scheduled',submission_ids:[]}],totals:{scheduled:novemberReports?423:3,completed:novemberReports?(newCompletion?15:14):1,not_completed:0,pending:novemberReports?423:2},exceptions:[]}}});
       if(url.pathname.endsWith('/evidence'))return denyEvidence?route.fulfill({status:403,json:{message:'Synthetic evidence denied'}}):route.fulfill({json:{uploads}});
       if(url.pathname.endsWith('/module-reports/ifms-history'))return route.fulfill({json:{report:{rows:[],total:0}}});
       return route.fulfill({json:{}});
@@ -76,10 +77,19 @@ test('Deep Cleaning redesign: unchanged totals, responsive before/after, tabs, e
     await page.getByRole('tab',{name:/Scheduled Deep Cleaning/}).focus();await page.keyboard.press('ArrowRight');assert.equal(await page.getByRole('tab',{name:/Submitted Work & Evidence/}).getAttribute('aria-selected'),'true');
     await page.getByRole('button',{name:'Instructions',exact:true}).click();await page.getByRole('heading',{name:'Reporting instructions'}).waitFor();await page.getByRole('button',{name:'Instructions',exact:true}).click();
     const oldPending=page.waitForEvent('download');await page.getByRole('button',{name:'Export Report',exact:true}).click();assert.equal((await oldPending).suggestedFilename(),'Retail_Deep_Cleaning.xlsx');
-    await page.getByLabel('More Deep Cleaning export options').click();await page.getByLabel('Deep Cleaning export month').fill('2026-11');
-    async function download(label,name){const pending=page.waitForEvent('download');await page.getByRole('button',{name:label,exact:true}).click();const file=await pending;assert.equal(await file.failure(),null);await file.saveAs(path.join(output,name));await page.getByRole('status').filter({hasText:'Download prepared:'}).waitFor();}
+    // Reproduce the reported rollover: December's clock with November Kerala selected.
+    await page.clock.setFixedTime(new Date('2026-12-03T08:00:00Z'));await page.reload();
+    await page.getByLabel('Cleaning reporting month').fill('2026-11');
+    await page.getByLabel('Cleaning state').selectOption('KL');
+    await page.getByRole('tab',{name:/Submitted Work & Evidence/}).click();
+    await page.getByRole('button',{name:'View evidence for 0012',exact:true}).waitFor();
+    await page.getByLabel('More Deep Cleaning export options').click();
+    assert.equal(await page.getByLabel('Deep Cleaning export month').count(),0);
+    await page.getByText(/2026-11-01 to 2026-11-30.*Kerala.*1 submitted report/).waitFor();
+    async function download(label,name){const pending=page.waitForEvent('download');await page.getByRole('button',{name:label,exact:true}).click();const file=await pending;assert.equal(await file.failure(),null);if(label.endsWith('Monthly'))assert.match(file.suggestedFilename(),/2026-11\.(xlsx|pptx)$/);await file.saveAs(path.join(output,name));await page.getByRole('status').filter({hasText:'Download prepared:'}).waitFor();}
     for(const [label,name] of [['Export Excel — Monthly','BROWSER_monthly.xlsx'],['Export PowerPoint — Monthly','BROWSER_monthly.pptx'],['Export Excel — Current Filtered View','BROWSER_filtered.xlsx']])await download(label,name);
-    assert.ok(calls.some(c=>c.path.endsWith('/module-reports/deep-cleaning')&&c.params.to==='2026-11-30'));
+    assert.ok(calls.some(c=>c.path.endsWith('/module-reports/deep-cleaning')&&c.params.state==='KL'&&c.params.from==='2026-11-01'&&c.params.to==='2026-11-30'));
+    assert.ok(calls.some(c=>c.path.endsWith('/evidence')&&c.params.state==='KL'&&c.params.from==='2026-11-01'&&c.params.to==='2026-11-30'));
     await page.getByRole('button',{name:'Close',exact:true}).click();await page.getByLabel('Download cleaning submission 0012').click();await download('Export Excel — This Submission','BROWSER_individual.xlsx');await download('Export PowerPoint — This Submission','BROWSER_individual.pptx');
     denyEvidence=true;await download('Export PowerPoint — This Submission','BROWSER_denied-evidence.pptx');assert.match(await page.getByRole('status').filter({hasText:'Download prepared:'}).innerText(),/authorization denied or pending/);
     denyReport=true;let badDownload=false;const listener=()=>{badDownload=true;};page.on('download',listener);await page.getByRole('button',{name:'Export Excel — This Submission'}).click();await page.getByRole('alert').filter({hasText:'Synthetic report authorization denied'}).waitFor();assert.equal(badDownload,false);page.off('download',listener);
@@ -90,6 +100,8 @@ test('Deep Cleaning redesign: unchanged totals, responsive before/after, tabs, e
     for(const name of ['BROWSER_monthly.xlsx','BROWSER_filtered.xlsx','BROWSER_individual.xlsx']){const book=new ExcelJS.Workbook();await book.xlsx.readFile(path.join(output,name));assert.equal(book.getWorksheet('Submissions').getCell('C2').value,'0012');}
     for(const name of ['BROWSER_monthly.pptx','BROWSER_individual.pptx','BROWSER_denied-evidence.pptx']){const zip=await JSZip.loadAsync(await readFile(path.join(output,name))),docs=await Promise.all(Object.keys(zip.files).filter(p=>p.endsWith('.xml')||p.endsWith('.rels')).map(async p=>({path:p,xml:await zip.file(p).async('string')})));assert.deepEqual(await page.evaluate(d=>d.filter(x=>new DOMParser().parseFromString(x.xml,'application/xml').querySelector('parsererror')).map(x=>x.path),docs),[]);assert.ok(!docs.some(d=>d.xml.includes('NEVER_RETAIN')));if(!name.includes('denied'))assert.ok(Object.keys(zip.files).some(p=>p.startsWith('ppt/media/')));}
     await page.getByRole('button',{name:'Close evidence details'}).click();
+    await page.getByLabel('Cleaning state').selectOption('');
+    await page.getByLabel('Cleaning reporting month').fill('2026-11');
     novemberReports=true;await page.getByRole('button',{name:'Refresh',exact:true}).click();
     await page.locator('[data-kpi=completed] strong').filter({hasText:/^14$/}).waitFor();
     assert.equal(await page.locator('[data-kpi=scheduled] strong').innerText(),'423');
