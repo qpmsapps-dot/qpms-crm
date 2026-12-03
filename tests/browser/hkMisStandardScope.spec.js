@@ -14,7 +14,8 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await page.route('**/api/**',route=>{
   const req=route.request(), url=new URL(req.url()), path=url.pathname, state=url.searchParams.get('state');
   const from=url.searchParams.get('from'),to=url.searchParams.get('to');
-  calls.push({method:req.method(),path,state});
+  const combined=url.searchParams.get('map_scope')==='ap-combined';
+  calls.push({method:req.method(),path,state,combined});
   const send=(body)=>route.fulfill({json:{ok:true,...body}});
   if(!path.includes('/mis/'))return send({});
   if(path.endsWith('/access'))return send({result:{active:true,role:'MIS_HK',states:allowed,hk_schedule_import:true,hk_store_maker:false,modules:['dashboard','attendance-hk','training-hk','operations','cleaning']}});
@@ -22,7 +23,8 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
   if(path.endsWith('/hk-standard/attendance'))return send({result:{available_states:allowed,scope:'hk-mis',cutoff:today,can_upload:false,total:{complete:true},states:[],stores:[],trend:[]}});
   if(path.endsWith('/hk-standard/cleaning'))return send({report:{from,to,stores,submissions:[],schedules:null}});
   if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
-  if(path.endsWith('/hk-standard/operations'))return send({result:{date:today,states:[state],officers:[
+  if(path.endsWith('/hk-standard/operations'))return send({result:{date:today,states:combined?allowed:[state],...(combined?{map_scope:'ap-combined'}:{}),officers:[
+   ...(combined?[{employee_code:'live-ap',name:'AP Live Officer',state:'AP-1 / AP-2',day_status:'Active Today',active_today:true,online:true,current_site:null,pin_kind:'live_gps',latitude:16.506,longitude:80.648}]:[]),
    {employee_code:'fixture-'+state,name:state+' Field Officer',state,day_status:'Active Today',active_today:true,online:true,current_site:'Fixture '+state+' Site',latitude:15.1,longitude:80.2},
    {employee_code:'wrong',name:'Outside scope officer',state:'TN',current_site:'Outside scope site',online:true,latitude:13.1,longitude:80.1}
   ],read_only:true,presence_only:true}});
@@ -43,7 +45,13 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(page.getByRole('heading',{name:'Field Operations Map',exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Operations Directory',exact:true})).toBeVisible();
  const stateFilter=page.getByLabel('Operations state');
- await expect(stateFilter.locator('option')).toHaveText(allowed);
+ await expect(stateFilter.locator('option')).toHaveText(['AP Combined',...allowed]);
+ await expect(stateFilter).toHaveValue('ap-combined');
+ await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations')&&x.combined)).toBe(true);
+ await expect(page.getByText('AP Live Officer',{exact:true})).toBeVisible();
+ await expect(page.locator('.leaflet-marker-pane .leaflet-marker-icon')).toHaveCount(1);
+ await stateFilter.selectOption('AP-1');
+ await expect(page.getByText('AP Live Officer',{exact:true})).toHaveCount(0);
  await expect(page.getByText('Fixture AP-1 Site',{exact:true})).toBeVisible();
  await stateFilter.selectOption('AP-2');
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations')&&x.state==='AP-2')).toBe(true);

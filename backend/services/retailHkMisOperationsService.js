@@ -1,4 +1,5 @@
 import { assertRetailMis, retailMisState } from '../shared/retailMisAccess.js';
+import { isWithinAndhraPradeshInterior } from '../shared/andhraPradeshGps.js';
 import { indiaToday } from '../shared/retailAttendance.js';
 
 // Purposefully return operational fields only. Never select or serialize
@@ -16,11 +17,17 @@ export async function retailHkMisOperations(client, access, input = {}) {
   }
   assertRetailMis(access, 'attendance-hk');
   const grantedStates = [...new Set((access.states || []).map(retailMisState).filter(Boolean))];
+  const apStates=['AP-1','AP-2'];
+  const combined=input.mapScope==='ap-combined';
+  if(input.mapScope!=null && !combined || combined && (input.state!=null || input.presenceOnly!==true ||
+      !apStates.every(state=>grantedStates.includes(state)))) {
+    throw Object.assign(Error('AP Combined requires both AP Operations grants.'),{statusCode:403});
+  }
   const requestedState = input.state ? retailMisState(input.state) : null;
   if(input.state && (!requestedState || !grantedStates.includes(requestedState))) {
     throw Object.assign(Error('Outside assigned Operations state.'), {statusCode:403});
   }
-  const states = requestedState ? [requestedState] : grantedStates;
+  const states = combined ? apStates : requestedState ? [requestedState] : grantedStates;
   // AP HK MIS is a presence-only view, including on the legacy URL.
   const presenceOnly = input.presenceOnly===true || grantedStates.some(state=>['AP-1','AP-2'].includes(state));
   if (!states.length) throw Object.assign(Error('No authorized state.'), { statusCode: 403 });
@@ -47,7 +54,8 @@ export async function retailHkMisOperations(client, access, input = {}) {
     &&key(profile.employee_code)&&officerStates(profile).length);
 
   const date = indiaToday();
-  if (!profiles.length) return { date, states, officers: [], read_only: true, presence_only: presenceOnly };
+  const scope = {date,states,read_only:true,presence_only:presenceOnly,...(combined?{map_scope:'ap-combined'}:{})};
+  if (!profiles.length) return {...scope,officers:[]};
   const codes = [...new Set(profiles.map(p => key(p.employee_code)))];
   const start = new Date(date + 'T00:00:00+05:30');
   const end = new Date(start.getTime() + 86400000);
@@ -57,7 +65,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
       .in('employee_code', codes).eq('attendance_date', date)
       .order('updated_at', { ascending: false }),
     client.from('fo_live_status')
-      .select('fo_user_id,active_site_visit_id,latitude,longitude,last_seen_at,is_online,is_tracking,current_status')
+      .select('fo_user_id,active_site_visit_id,latitude,longitude,last_seen_at,is_online,is_tracking,accuracy')
       .in('fo_user_id', codes)
       .order('last_seen_at', { ascending: false }),
     client.from('fo_site_visits')
@@ -112,16 +120,19 @@ export async function retailHkMisOperations(client, access, input = {}) {
     const started = Boolean(a?.login_time);
     const active_today = started && !ended;
     const lastSeen = live?.last_seen_at || null;
-    const recentlySeen = lastSeen && Date.now() - new Date(lastSeen).getTime() < 10 * 60000;
+    const signalAge=lastSeen?Date.now()-new Date(lastSeen).getTime():Infinity;
+    const recentlySeen = signalAge>=0 && signalAge<10*60000;
     const online = Boolean(active_today && live?.is_online && recentlySeen);
     const latitude = live?.latitude == null ? null : Number(live.latitude);
     const longitude = live?.longitude == null ? null : Number(live.longitude);
-    // AP roster membership is shared, but GPS is not a state grant. For a
-    // generic AP officer, show a point only during a live, authorized visit
-    // with the exact current visit ID; between visits, show presence only.
+    // Single-region views require the existing exact, current site match.
+    // Only dual-grant Combined can display in-state GPS between site visits.
     const currentVisit = online && live?.active_site_visit_id
       ? ownVisits.find(visit=>visit.id===live.active_site_visit_id && !visit.check_out_time) : null;
-    const locationInScope = !presenceOnly || Boolean(currentVisit);
+    const accuracy=live?.accuracy==null?null:Number(live.accuracy);
+    const withinCombined=combined && online && live?.is_tracking===true && Number.isFinite(accuracy) &&
+      accuracy>0 && accuracy<=1000 && isWithinAndhraPradeshInterior(latitude,longitude);
+    const locationInScope = combined ? withinCombined : !presenceOnly || Boolean(currentVisit);
     const validCoordinates = locationInScope && Number.isFinite(latitude) && Number.isFinite(longitude)
       && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
     const summary = {
@@ -135,7 +146,8 @@ export async function retailHkMisOperations(client, access, input = {}) {
       latitude: validCoordinates ? latitude : null,
       longitude: validCoordinates ? longitude : null,
     };
-    if (presenceOnly) return {...summary, current_site: currentVisit?.site_name || null};
+    if (presenceOnly) return {...summary,current_site:currentVisit?.site_name||null,
+      pin_kind:validCoordinates?(currentVisit?'verified_site':combined?'live_gps':null):null};
     return {...summary,
       start_time: a?.login_time || null,
       end_time: a?.logout_time || null,
@@ -149,5 +161,5 @@ export async function retailHkMisOperations(client, access, input = {}) {
       })),
     };
   }).sort((a,b) => a.state.localeCompare(b.state) || a.name.localeCompare(b.name));
-  return { date, states, officers, read_only: true, presence_only: presenceOnly, location_type: 'last_known' };
+  return {...scope,officers,location_type:'last_known'};
 }
