@@ -1,4 +1,5 @@
 import {phase6AdminReadAccess} from '../services/phase6AdminReadAccess.js';
+import {createRetailHkStoreMasterRouter} from './retailHkStoreMasterRoutes.js';
 import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import {assertRetailMis,RETAIL_MIS_ROLES,RETAIL_MIS_MODULES,retailMisScopeStates,RETAIL_MIS_ASSIGNABLE_ROLES,isRetailMisOnboardingAdmin} from '../shared/retailMisAccess.js';
@@ -32,7 +33,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  router.get('/identity',run(async(r,c)=>{if(!isRetailMisOnboardingAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});return misRpc(c,'rpc_retail_mis_identity',{p_actor:r.profile.id,p_employee:r.query.employee_code});}));
  router.get('/store-reviews',run(async(r,c)=>{if(!isInitialRetailAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});return misRpc(c,'rpc_retail_mis_store_reviews',{p_actor:r.profile.id});}));
  router.post('/store-reviews',express.json({limit:'8kb'}),run(async(r,c)=>{if(!isInitialRetailAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});if(environment.RETAIL_STORE_IMPORT_WRITES_ENABLED!=='true')throw Object.assign(Error('Existing Store Master write gate remains closed.'),{statusCode:503});return misRpc(c,'rpc_retail_mis_store_review',{p_actor:r.profile.id,p_proposal:r.body?.proposal_id,p_approve:r.body?.approve,p_reason:r.body?.reason});}));
- router.post('/assignments',express.json({limit:'8kb'}),run(async(r,c)=>{if(!isRetailMisOnboardingAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});const b=r.body||{};if(b.role!==null&&!RETAIL_MIS_ASSIGNABLE_ROLES.includes(b.role))throw Object.assign(Error('Select a Retail MIS role or revoke assignment.'),{statusCode:400});const states=b.role===null||b.role==='CENTRAL_MIS'?[]:retailMisScopeStates(b.states);return misRpc(c,'rpc_retail_mis_assign',{p_actor:r.profile.id,p_target:b.profile_id,p_auth:b.auth_user_id,p_employee:b.employee_code,p_role:b.role,p_states:states,p_reason:b.reason,p_expected:b.revision??0});}));
+ router.post('/assignments',express.json({limit:'8kb'}),run(async(r,c)=>{if(!isRetailMisOnboardingAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});const b=r.body||{};if(b.role!==null&&!RETAIL_MIS_ASSIGNABLE_ROLES.includes(b.role))throw Object.assign(Error('Select a Retail MIS role or revoke assignment.'),{statusCode:400});const states=b.role===null||b.role==='CENTRAL_MIS'?[]:retailMisScopeStates(b.states,{role:b.role});return misRpc(c,'rpc_retail_mis_assign',{p_actor:r.profile.id,p_target:b.profile_id,p_auth:b.auth_user_id,p_employee:b.employee_code,p_role:b.role,p_states:states,p_reason:b.reason,p_expected:b.revision??0});}));
  // Monthly administrator capability never authorizes corrections or other modules.
  router.use(async(req,res,next)=>{
   if(!(req.path==='/access'||/^\/cleaning\/plans(?:\/?$|\/(?:preview|import)\/?$|\/[^/]+\/history\/?$)/.test(req.path)))return next();
@@ -40,7 +41,10 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   catch(e){res.status(e.statusCode||503).json({ok:false,message:'Deep Cleaning administrator capability could not be verified.'});}
  });
  router.use(async(req,res,next)=>{try{req.retailMis=(req.cleaningScheduleAdmin?phase6AdminReadAccess(req)||{active:true,role:req.profile.role,modules:[],read_only:false}:null)||phase6AdminReadAccess(req)||await retailMisAccess(getClient(),req.profile,req.authUser);if(!req.retailMis?.active&&(req.path==='/access'||/^\/cleaning\/plans(?:\/|$)/.test(req.path))&&!Object.hasOwn(RETAIL_MIS_ROLES,req.profile?.role||'')){req.retailMis=await cleaningScheduleWriterAccess(getClient(),req.profile,req.authUser);req.cleaningScheduleWriter=req.retailMis.active;}if(!req.retailMis?.active&&isOos12Specialist(req.profile)&&(/^\/oos(?:\/|$)/.test(req.path)||req.path==='/access'||req.path==='/command/oos'))req.retailMis=await misRpc(getClient(),'rpc_retail_oos12_access',{p_actor:req.profile.id,p_auth:req.authUser.id});if(!req.retailMis?.active)return res.status(403).json({ok:false,message:'Active verified Retail MIS assignment required.'});next();}catch(e){res.status(e.statusCode||503).json({ok:false,message:'Retail MIS assignment could not be verified.'});}});
- // HK MIS is strictly view/download-only. Server denies all mutations, even direct calls.
+ // The approved Store Master exception has its own actor/auth/state checks.
+ // Keep the remaining HK module mutation denial unchanged.
+ router.use('/store-master',createRetailHkStoreMasterRouter({getClient,environment}));
+ // Other HK MIS modules remain view/download-only.
  router.use((req,res,next)=>{
   if(req.retailMis?.role==='MIS_HK'&&!['GET','HEAD','OPTIONS'].includes(req.method))
    return res.status(403).json({ok:false,message:'HK MIS is view and download only.'});

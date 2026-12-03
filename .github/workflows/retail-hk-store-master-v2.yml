@@ -1,0 +1,39 @@
+name: Retail HK Store Master V2
+on:
+  pull_request:
+    paths: ['.github/**', 'backend/**', 'src/**', 'supabase/**', 'tests/**', 'package*.json', 'playwright*.js']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Native isolated PostgreSQL and authorization regressions
+        env:
+          RUN_HK_STORE_POSTGRES: 'true'
+        run: node --test backend/tests/retailHkStoreMasterV2.test.js tests/retailHkStoreMasterExport.test.js backend/tests/retailMisAccess.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/retailHkMisStandard.test.js backend/tests/retailMonthlyAop.test.js backend/tests/retailAttendanceReportScope.test.js backend/tests/faultTrackerStoreScope.test.js backend/tests/retailMisIssue139.test.js backend/tests/retailMisUserManagement.test.js
+      - name: Scoped lint
+        run: npx eslint backend/routes/retailHkStoreMasterRoutes.js backend/services/retailHkStoreMasterService.js backend/tests/retailHkStoreMasterV2.test.js src/pages/reliance-retail/RetailHkStoreMaster.jsx src/utils/retailHkStoreMasterExport.js src/services/retailHkStoreMasterApi.js tests/browser/hkStoreMasterV2.spec.js tests/retailHkStoreMasterExport.test.js
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Real local API/RPC/browser acceptance
+        run: npx playwright test --config playwright.hk-store-master.config.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hk-store-master-v2-browser-evidence
+          path: |
+            outputs/hk-store-master-v2-20261203
+            test-results/hk-store-master-v2

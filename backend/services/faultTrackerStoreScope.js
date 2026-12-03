@@ -26,7 +26,7 @@ export async function faultTrackerAssignmentGrants(client,profile,isAdmin){
  if(!access.access_granted||access.source!=='unified')throw fail(403,'Verified Retail Fault Tracker scope required.');
  return access.assignments.map(a=>({states:a.scopes.filter(s=>s.scope_type==='state').map(s=>s.scope_code||s.scope_text),stores:a.scopes.filter(s=>s.scope_type==='store').map(s=>s.scope_id),all:a.scopes.some(s=>['global','client','all_client'].includes(s.scope_type))}));
 }
-export function scopeFaultTickets(source,master,{readAll=false,profileState='',stateCode,isAdmin=false,grants=null,allowedStates=null}={}){
+export function scopeFaultTickets(source,master,{readAll=false,profileState='',stateCode,isAdmin=false,grants=null,allowedStates=null,includeInactiveStores=false}={}){
  const ownState=geographicState(profileState,stateCode);
  // A verified leadership state scope overrides generic all-state role defaults.
  // An explicitly supplied but empty/invalid scope denies rather than falling back.
@@ -46,8 +46,8 @@ export function scopeFaultTickets(source,master,{readAll=false,profileState='',s
  for(const ticket of source){
   const code=normalizedFaultStoreCode(ticket.store_code),store=byCode.get(code);
   if(!store||ambiguous.has(code)){unmatched.add(code||'[MISSING STORE CODE]');continue;}
-  if(ticket.is_active===false||compact(store.status)!=='ACTIVE'||!allowed(store))continue;
-  tickets.push({...ticket,canonical_store_id:store.id,canonical_store_code:code,operational_state_code:stateCode(reportingState(store.state))});
+  if(ticket.is_active===false||(!includeInactiveStores&&compact(store.status)!=='ACTIVE')||!allowed(store))continue;
+  tickets.push({...ticket,canonical_store_id:store.id,canonical_store_code:code,canonical_store_status:store.status,operational_state_code:stateCode(reportingState(store.state))});
  }
  return {tickets,...(isAdmin?{reconciliation:{imported_tickets:source.length,matched_in_scope_tickets:tickets.length,excluded_tickets:source.length-tickets.length,unmatched_store_codes:[...unmatched].sort()}}:{})};
 }
@@ -74,11 +74,14 @@ export async function scopedFaultTrackerReport(client,profile,input,authorizatio
   pages(()=>client.from('fault_tracker_tickets').select('*').eq('import_batch_id',batchId).order('created_at_source',{ascending:false,nullsFirst:false}).order('id')),
   faultTrackerAssignmentGrants(client,profile,authorization.isAdmin),
  ]);
- const scoped=scopeFaultTickets(source,master,{...authorization,profileState:profile.state,grants});
+ // Explicit reporting-only history. State/store grants still intersect, and the
+ // update service never supplies this option. Default operational scope is unchanged.
+ const includeInactiveStores=input.include_inactive_stores==='true';
+ const scoped=scopeFaultTickets(source,master,{...authorization,profileState:profile.state,grants,includeInactiveStores});
  // Authorize source rows before resolving history; filter retained values.
  const retained=await retainFaultTrackerUpdates(client,scoped.tickets);
  const filtered=filterScopedFaultTickets(retained,input,authorization.stateCode);
- for(const ticket of filtered)ticket.can_update=authorization.isAdmin===true&&canEditFaultTracker(profile);
+ for(const ticket of filtered)ticket.can_update=ticket.canonical_store_status==='Active'&&authorization.isAdmin===true&&canEditFaultTracker(profile);
  if((input.ticket_id||input.id||input.ticket_no)&&!filtered.length)throw fail(404,'Ticket unavailable in the authorized operational scope.');
  const batches=await rows(client.from('fault_tracker_import_batches').select('*').eq('id',batchId).limit(1)),batch=batches[0];
  // A pending IFMS Excel is a snapshot. Only compare the latest to an older
@@ -100,7 +103,7 @@ export async function scopedFaultTrackerReport(client,profile,input,authorizatio
   if(prior){
    const previousSource=await pages(()=>client.from('fault_tracker_tickets').select('*')
     .eq('import_batch_id',prior.id).order('created_at_source',{ascending:false,nullsFirst:false}).order('id'));
-   const earlier=scopeFaultTickets(previousSource,master,{...authorization,profileState:profile.state,grants}).tickets;
+   const earlier=scopeFaultTickets(previousSource,master,{...authorization,profileState:profile.state,grants,includeInactiveStores}).tickets;
    const missing=summarizeDisappearedFaultTickets(earlier,scoped.tickets);
    closed_since_previous={...missing,previous_file:prior.original_file_name,latest_file:batch.original_file_name,
     basis:'inferred_missing_from_latest_pending_snapshot',scope:'eligible_active_unique_store_master'};

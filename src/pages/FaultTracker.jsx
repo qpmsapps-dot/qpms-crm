@@ -1509,6 +1509,7 @@ export default function FaultTracker({ retailScope = false }) {
   const [reconciliation,setReconciliation]=useState(null);
   const [closedBetweenDumps,setClosedBetweenDumps]=useState(null);
   const [filters, setFilters] = useState(emptyFilters);
+  const [includeInactiveStores,setIncludeInactiveStores]=useState(false);
   const [editingTicket, setEditingTicket] = useState(null);
   const [draftStage, setDraftStage] = useState('');
   const [draftRemarks, setDraftRemarks] = useState('');
@@ -1563,6 +1564,7 @@ export default function FaultTracker({ retailScope = false }) {
         url: '/api/fault-tracker/tickets',
         params: {
           latest: true,
+          include_inactive_stores: String(includeInactiveStores),
           ...(retailScope ? { business: 'Reliance Retail' } : {}),
           ...params,
         },
@@ -1584,7 +1586,7 @@ export default function FaultTracker({ retailScope = false }) {
     } finally {
       setIsFaultTrackerLoading(false);
     }
-  }, [retailScope]);
+  }, [retailScope,includeInactiveStores]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -1797,6 +1799,7 @@ export default function FaultTracker({ retailScope = false }) {
         </div>
 
         <div className="flex justify-end border-t border-slate-100 px-5 py-3">
+          <label className="mr-auto flex items-center gap-2 text-xs"><input type="checkbox" checked={includeInactiveStores} onChange={event=>setIncludeInactiveStores(event.target.checked)}/>Include inactive stores (read-only history)</label>
           <button type="button" onClick={()=>exportScopedFaults(pcFilteredTickets)} className="mr-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold">Export scoped tickets</button>
           <button
             type="button"

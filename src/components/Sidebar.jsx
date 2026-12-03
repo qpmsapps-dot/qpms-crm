@@ -313,6 +313,7 @@ export default function Sidebar({ isOpen, onClose }) {
   const retailWorkspace = location.pathname.startsWith('/reliance-retail') || (location.pathname === '/fault-tracker' && retailWebAccess(user).dashboard);
   const misRole=retailMisRole(user?.rawRole||user?.role);
   const hkMisNavigation = {
+    stores: { label: 'Store Master', icon: Store },
     dashboard: { label: 'Dashboard', icon: Home },
     operations: { label: 'Operations', icon: MapPinned },
     'attendance-hk': { label: 'Attendance', icon: ClipboardCheck },

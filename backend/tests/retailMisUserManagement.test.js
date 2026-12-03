@@ -16,6 +16,7 @@ test('MIS user provisioning requires exact server-verified Super Admin, revision
  await assert.rejects(prepareRetailMisUser(client,{profile},body),/Super Admin/);
  await assert.rejects(prepareRetailMisUser(client,{...request,authUser:{id:'forged'}},{...body,role:'OOS-MIS'}),/Super Admin/);
  await assert.rejects(prepareRetailMisUser(client,request,{...body,retail_mis_states:['PY']}),/separate PY/);
+ const hkScope=await prepareRetailMisUser(client,request,{...body,role:'MIS_HK',retail_mis_states:['TN','PY']});assert.deepEqual(hkScope.states,['PY','TN']);
  await assert.rejects(prepareRetailMisUser(client,request,{...body,retail_mis_states:['AP']}),/ambiguous/);
  await assert.rejects(prepareRetailMisUser(client,request,{...body,retail_mis_reason:''}),/audit/);
  await assert.rejects(prepareRetailMisUser(client,request,{...body,hospital_access:{enabled:true}}),/unrelated/);

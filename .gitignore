@@ -149,3 +149,4 @@ vite.config.ts.timestamp-*
 .phase4-test-output/
 test-results/
 playwright-report/
+/outputs/hk-store-master-v2-20261203/

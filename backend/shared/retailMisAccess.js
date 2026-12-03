@@ -4,9 +4,10 @@ export const RETAIL_MIS_ASSIGNABLE_ROLES = Object.freeze(['MIS_HK','MIS_MEPC','M
 export const RETAIL_OOS_STATES = Object.freeze(['TN','KA','KL','TG','AP-1','AP-2']);
 export const retailOosState = value => retailMisState(value)==='PY'?'TN':retailMisState(value);
 export const RETAIL_MIS_STATES = Object.freeze(['AP-1','AP-2','KA','KL','TG','TN','PY']);
+export const retailMisAssignableStates=role=>role==='MIS_HK'?RETAIL_MIS_STATES:RETAIL_OOS_STATES;
 export const RETAIL_MIS_MODULES = Object.freeze({
  CENTRAL_MIS:['dashboard','stores','attendance-hk','attendance-mepc','cleaning','pest','training-hk','training-mepc','fault','maintenance','thermography','oos','imports'],
- MIS_HK:['dashboard','operations','attendance-hk','training-hk','cleaning'],
+ MIS_HK:['dashboard','operations','attendance-hk','training-hk','cleaning','stores'],
  MIS_MEPC:['stores','attendance-mepc','fault','maintenance','thermography','training-mepc'],
  MIS_OOS:['oos'],
 });
@@ -26,11 +27,11 @@ export function isRetailMisOnboardingAdmin(profile,authUser){
 }
 export function retailMisRole(value){return Object.hasOwn(RETAIL_MIS_ROLES,value)?value:null;}
 export function retailMisApiAllowed(profile,path){return !retailMisRole(profile?.role)||/^\/api\/(?:reliance-retail\/(?:mis(?:\/|$)|access$)|profile\/(?:me|password-setup-complete|avatar)$)/.test(path);}
-export function retailMisState(value){const s=String(value||'').trim().toUpperCase();return s==='KN'?'KA':RETAIL_MIS_STATES.includes(s)?s:null;}
-export function retailMisScopeStates(states){
+export function retailMisState(value){const s=String(value||'').trim().toUpperCase();return s==='KN'?'KA':s==='TS'?'TG':RETAIL_MIS_STATES.includes(s)?s:null;}
+export function retailMisScopeStates(states,{role='MIS_OOS'}={}){
  if(!Array.isArray(states)||!states.length)throw Object.assign(Error('Assign one or more explicit Retail states; AP and All States are not state grants.'),{statusCode:400});
- const result=states.map(retailOosState);if(result.some(s=>!s))throw Object.assign(Error('Unknown or ambiguous Retail state.'),{statusCode:400});
- // Six-state selection; only OOS authorization consolidates original PY stores.
+ const result=states.map(role==='MIS_HK'?retailMisState:retailOosState);if(result.some(s=>!s))throw Object.assign(Error('Unknown or ambiguous Retail state.'),{statusCode:400});
+ // HK retains explicit PY. Existing other-role assignment selectors are unchanged.
  return [...new Set(result)].sort();
 }
 export function retailMisCan(access,module,state){return Boolean(access?.active===true&&RETAIL_MIS_MODULES[access.role]?.includes(module)&&(!state||retailMisState(state)&&(access.role==='CENTRAL_MIS'||access.states?.some(s=>(module==='oos'?retailOosState(s):retailMisState(s))===(module==='oos'?retailOosState(state):retailMisState(state))))));}
