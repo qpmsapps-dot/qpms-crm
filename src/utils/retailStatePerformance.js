@@ -60,25 +60,25 @@ export function summarizeTrainingEntries(rows){
 }
 export function operationalTrainingRows(rows){
  const seen=new Set();return (rows||[]).filter(row=>{
-  if(!row.id||row.source_kind==='IFMS_EXCEL'||!['submitted','completed'].includes(String(row.status).toLowerCase())||!['HK','MEPC'].includes(row.training_class)||seen.has(row.id))return false;
+  if(!row.id||row.source_kind==='IFMS_EXCEL'||!['submitted','completed'].includes(String(row.status).toLowerCase())||!['HK','MEPC','PC'].includes(row.training_class)||seen.has(row.id))return false;
   seen.add(row.id);return true;
  });
 }
 
 export function summarizeTrainingByClass(rows){
  const base=summarizeTrainingEntries(rows);
- const byState=new Map(base.rows.map(row=>[row.state,{hk_total:0,hk_completed:0,mepc_total:0,mepc_completed:0}]));
+ const byState=new Map(base.rows.map(row=>[row.state,{hk_total:0,hk_completed:0,mepc_total:0,mepc_completed:0,pc_total:0,pc_completed:0}]));
  for(const row of rows||[]){
   const state=retailReportState(row.reporting_state||row.state),target=byState.get(state);
   if(!target)continue;
   const type=String(row.training_class||'').trim().toUpperCase();
-  if(type!=='HK'&&type!=='MEPC')continue;
+  if(!['HK','MEPC','PC'].includes(type))continue;
   const key=type.toLowerCase();
   const status=String(row.status||'').trim().toLowerCase();
   target[`${key}_total`]++;
   if(['completed','done','submitted','verified'].includes(status))target[`${key}_completed`]++;
  }
- const keys=['hk_total','hk_completed','mepc_total','mepc_completed'];
+ const keys=['hk_total','hk_completed','mepc_total','mepc_completed','pc_total','pc_completed'];
  const results=base.rows.map(row=>({...row,...byState.get(row.state)}));
  const total={...base.total,...Object.fromEntries(keys.map(key=>[key,results.reduce((n,r)=>n+r[key],0)]))};
  return {rows:results,total};

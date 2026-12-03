@@ -29,7 +29,7 @@ export async function loadMonthlyTrainingExport({request,loadSnapshot,month,filt
 }
 function normalizeSession(detail,row,snapshot) {
   const session=detail.session;
-  if(!session?.id||session.id!==row.id||!['hk','technical_mep'].includes(detail.category?.code)) throw Error('Training session identity or class could not be verified.');
+  if(!session?.id||session.id!==row.id||!['hk','technical_mep','pest_control'].includes(detail.category?.code)) throw Error('Training session identity or class could not be verified.');
   if(row.training_date&&session.training_date!==row.training_date) throw Error('Training date changed after the report loaded. Refresh before exporting.');
   if(!['submitted','completed'].includes(session.status)) throw Error('Only persisted submitted Training sessions can be exported. Refresh the dashboard.');
   const attendees=Array.isArray(detail.attendees)?detail.attendees:null;
@@ -38,7 +38,7 @@ function normalizeSession(detail,row,snapshot) {
   if(!evidence||!topics) throw Error('Training detail response is incomplete. Export cancelled.');
   // An empty optional attendee register does not prove zero people attended.
   const attendeeCount=Number.isInteger(session.attendee_count)&&session.attendee_count>=0?session.attendee_count:attendees?.length?attendees.length:null;
-  return {id:session.id,date:session.training_date,trainingClass:detail.category.code==='hk'?'HK':'MEPC',
+  return {id:session.id,date:session.training_date,trainingClass:detail.category.code==='hk'?'HK':detail.category.code==='technical_mep'?'MEPC':'Pest Control',
     storeCode:detail.store?.store_code||session.store_code_snapshot,storeName:detail.store?.store_name||session.store_name_snapshot,
     state:detail.store?.state||session.state_snapshot,
     zone:snapshot?.zones?.find(z=>z.id===row.ownership?.zone_id)?.zone_name,

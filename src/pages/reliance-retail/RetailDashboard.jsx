@@ -119,7 +119,7 @@ export default function RetailDashboard() {
   const columns = [
     { title: 'Attendance', fields: [['HK %', m => value(m.attendance.hk, '%')], ['MEPC %', m => value(m.attendance.mepc, '%')]] },
     { title: 'Deep Cleaning', fields: [['Scheduled', m => value(m.cleaning.counts.Scheduled)], ['Submitted', m => value(m.cleaning.value)], [novemberCleaningSummary ? 'Target balance' : 'Pending', m => value(m.cleaning.counts[novemberCleaningSummary ? 'Target balance' : 'Pending'])]] },
-    { title: 'Training', fields: [['HK', m => value(m.training.counts['HK sessions'])], ['MEPC', m => value(m.training.counts['MEPC sessions'])]] },
+    { title: 'Training', fields: [['HK', m => value(m.training.counts['HK sessions'])], ['MEPC', m => value(m.training.counts['MEPC sessions'])], ['PC', m => value(m.training.counts['PC sessions'])]] },
     { title: 'CM/PM', fields: [['CM %', m => value(m.cm.value, '%') + (m.cm.managementConfirmed ? '*' : '')], ['PM %', m => value(m.pm.value, '%')]] },
     { title: 'Thermography', fields: [['Scheduled', m => value(m.thermography.counts.Scheduled)], ['Approved', m => value(m.thermography.value)], ['Awaiting', m => value(m.thermography.counts['Awaiting approval'])]] },
   ];

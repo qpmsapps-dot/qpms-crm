@@ -4,7 +4,7 @@ const text=value=>String(notRecorded(value));
 const date=value=>value&&/^\d{4}-\d{2}-\d{2}/.test(value)&&!Number.isNaN(Date.parse(value))?new Date(value):notRecorded(null);
 function stateTotals(sessions) {
   const states=new Map();
-  for(const s of sessions){const state=text(s.state),row=states.get(state)||{state,hk:0,mepc:0};row[s.trainingClass==='HK'?'hk':'mepc']++;states.set(state,row);}
+  for(const s of sessions){const state=text(s.state),row=states.get(state)||{state,hk:0,mepc:0,pc:0};{const key=({HK:'hk',MEPC:'mepc','Pest Control':'pc'})[s.trainingClass];if(!key)throw Error('Unknown training class');row[key]++;};states.set(state,row);}
   return [...states.values()].sort((a,b)=>a.state.localeCompare(b.state));
 }
 export async function buildTrainingWorkbook(data,{title,scope}) {
@@ -20,10 +20,10 @@ export async function buildTrainingWorkbook(data,{title,scope}) {
     s.eachRow((r,index)=>{if(index>1){r.alignment={vertical:'top',wrapText:true};let lineCount=1;r.eachCell(c=>{if(c.value instanceof Date)c.numFmt=headers[c.col-1]?.includes('Timestamp')?'yyyy-mm-dd hh:mm:ss "UTC"':'yyyy-mm-dd';else lineCount=Math.max(lineCount,Math.ceil(String(c.value??'').length/Math.max(10,s.getColumn(c.col).width-3)));});r.height=Math.min(409,Math.max(30,lineCount*16+8));}});
     return s;
   };
-  sheet('Summary',['Metric / State','HK sessions','MEPC sessions','Total / Value'],[
-    [title,'','',scope],['Verified sessions',data.sessions.filter(s=>s.trainingClass==='HK').length,data.sessions.filter(s=>s.trainingClass==='MEPC').length,data.sessions.length],
-    ...stateTotals(data.sessions).map(s=>[s.state,s.hk,s.mepc,s.hk+s.mepc]),
-    ['Historical Excel rows (separate)','','',data.historical.length],['Attendee note','','','An empty optional register is Not recorded, not zero attendees.'],
+  sheet('Summary',['Metric / State','HK sessions','MEPC sessions','Pest Control sessions','Total / Value'],[
+    [title,'','','',scope],['Verified sessions',data.sessions.filter(s=>s.trainingClass==='HK').length,data.sessions.filter(s=>s.trainingClass==='MEPC').length,data.sessions.filter(s=>s.trainingClass==='Pest Control').length,data.sessions.length],
+    ...stateTotals(data.sessions).map(s=>[s.state,s.hk,s.mepc,s.pc,s.hk+s.mepc+s.pc]),
+    ['Historical Excel rows (separate)','','','',data.historical.length],['Attendee note','','','','An empty optional register is Not recorded, not zero attendees.'],
     ['Evidence note','','','References require a new authorized request through myQPMS. No signed Storage links are included.']
   ]);
   sheet('Sessions',['Session ID','Training Date','Class','State','Zone','Historical Zone ID','Historical FO ID','Store Code','Store Name','Trainer','Trainer Employee Code','Attendee Count','Status','Submission Timestamp','Evidence Count'],data.sessions.map(s=>[
@@ -44,7 +44,7 @@ export function containTrainingPhoto(width,height,x,y,w,h) {
 }
 export async function buildTrainingPresentation(data,{title,scope}) {
   const {default:PptxGenJS}=await import('pptxgenjs'),pptx=new PptxGenJS();
-  pptx.layout='LAYOUT_WIDE';pptx.author='myQPMS';pptx.subject='Reliance Retail HK & MEPC Training';pptx.title=title;pptx.company='QPMS';pptx.lang='en-IN';
+  pptx.layout='LAYOUT_WIDE';pptx.author='myQPMS';pptx.subject='Reliance Retail HK, MEPC & Pest Control Training';pptx.title=title;pptx.company='QPMS';pptx.lang='en-IN';
   pptx.theme={headFontFace:'Aptos',bodyFontFace:'Aptos',lang:'en-IN'};
   const slide=(heading)=>{const s=pptx.addSlide();s.background={color:'FFFFFF'};s.addText(heading,{x:.55,y:.35,w:12.2,h:.9,fontSize:30,bold:true,color:BLUE,breakLine:false,margin:0,fit:'resize'});s.addText('myQPMS | Reliance Retail Training',{x:.55,y:7.08,w:11.8,h:.22,fontSize:10,color:'64748B',margin:0});return s;};
   const lines=(s,items,y=1.55)=>s.addText(items.join('\n'),{x:.6,y,w:12,h:5.15-(y-1.55),fontSize:18,color:INK,breakLine:false,margin:0,paraSpaceAfterPt:10,valign:'top'});
@@ -53,10 +53,10 @@ export async function buildTrainingPresentation(data,{title,scope}) {
     const wrapped=items.flatMap(item=>text(item).match(/.{1,88}(?:\s|$)|.{1,88}/g)||['']);
     for(const batch of chunks(wrapped,10))lines(slide(heading),batch.map(line=>line.trim()));
   };
-  pages(title,[scope,`${data.sessions.length} verified sessions`,`${data.sessions.filter(s=>s.trainingClass==='HK').length} HK | ${data.sessions.filter(s=>s.trainingClass==='MEPC').length} MEPC`,...(data.sessions.length?[]:['No submitted sessions match this selection.'])]);
+  pages(title,[scope,`${data.sessions.length} verified sessions`,`${data.sessions.filter(s=>s.trainingClass==='HK').length} HK | ${data.sessions.filter(s=>s.trainingClass==='MEPC').length} MEPC | ${data.sessions.filter(s=>s.trainingClass==='Pest Control').length} Pest Control`,...(data.sessions.length?[]:['No submitted sessions match this selection.'])]);
   for(const batch of chunks(stateTotals(data.sessions),10)) {
     const s=slide('State-wise Training overview');
-    s.addTable([['State','HK','MEPC','Total'],...batch.map(r=>[r.state,r.hk,r.mepc,r.hk+r.mepc])],{x:.6,y:1.55,w:12,h:4.9,fontSize:18,color:INK,border:{pt:.5,color:'DCE5F1'},rowH:.4,autoPage:false});
+    s.addTable([['State','HK','MEPC','Pest Control','Total'],...batch.map(r=>[r.state,r.hk,r.mepc,r.pc,r.hk+r.mepc+r.pc])],{x:.6,y:1.55,w:12,h:4.9,fontSize:18,color:INK,border:{pt:.5,color:'DCE5F1'},rowH:.4,autoPage:false});
   }
   const ordered=[...data.sessions].sort((a,b)=>text(a.state).localeCompare(text(b.state))||text(a.storeCode).localeCompare(text(b.storeCode))||text(a.date).localeCompare(text(b.date)));
   let previousStore;

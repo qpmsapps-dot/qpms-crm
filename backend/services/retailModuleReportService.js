@@ -190,7 +190,8 @@ export async function retailModuleDashboard(client,profile,input={}) {
   const report=await reportRead('dashboard.completed_training',()=>retailCompletedTraining(client,profile,range,snapshot));
   modules.technical={status:'ready',rows:report.states.map(r=>({state:r.state,completed:r.mepc})),identity_exceptions:report.exceptions.length};
   modules.soft={status:'ready',rows:report.states.map(r=>({state:r.state,completed:r.hk})),identity_exceptions:report.exceptions.length};
- }catch{modules.technical=modules.soft=unavailable('Completed Training is unavailable in this authorized scope or its reporting dependency failed.');}})();
+  modules.pest_training={status:'ready',rows:report.states.map(r=>({state:r.state,completed:r.pc})),identity_exceptions:report.exceptions.length};
+ }catch{modules.pest_training=modules.technical=modules.soft=unavailable('Completed Training is unavailable in this authorized scope or its reporting dependency failed.');}})();
  const operationsRead=(async()=>{try{
   const {source,month}=await reportRead('dashboard.operations_source',()=>retailOperationsSource(client,profile,'maintenance',{month:range.from.slice(0,7)}));
   const current={...source,calls:source.calls.filter(c=>c.completed_on<=range.to),thermography:source.thermography.filter(t=>t.scheduled_date<=range.to)};

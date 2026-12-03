@@ -8,7 +8,7 @@ export const EXECUTIVE_MODULES = [
   { id: 'cm', title: 'CM', route: '/reliance-retail/cmpm', unit: '%', note: 'Completed / applicable stores' },
   { id: 'pm', title: 'PM', route: '/reliance-retail/cmpm', unit: '%', note: 'Completed / applicable stores' },
   { id: 'cleaning', title: 'Deep Cleaning', route: '/reliance-retail/deep-cleaning', unit: '', note: 'Submitted reports, scheduled or independent' },
-  { id: 'training', title: 'Training', route: '/reliance-retail/training', unit: '', note: 'HK + MEPC operational sessions' },
+  { id: 'training', title: 'Training', route: '/reliance-retail/training', unit: '', note: 'HK + MEPC + Pest Control operational sessions' },
 ];
 export const EXECUTIVE_STATES = ['TN', 'KN', 'KL', 'AP-1', 'AP-2', 'TG'];
 export const stateName = state => state === 'KN' ? 'KA' : state;
@@ -61,9 +61,9 @@ function novemberCmConfirmation(report, rows, scope) {
 export function moduleMetric(report, id, scope = {}) {
   const unavailable = reason => ({ id, value: null, ready: false, reason, counts: {}, rows: [] });
   if (id === 'training') {
-    const hk = moduleMetric(report, 'soft', scope), mepc = moduleMetric(report, 'technical', scope);
-    if (!hk.ready || !mepc.ready || !valid(hk.value) || !valid(mepc.value)) return unavailable('Both authorized Training classes are required for a combined total.');
-    return { id, ready: true, value: hk.value + mepc.value, counts: { 'HK sessions': hk.value, 'MEPC sessions': mepc.value }, rows: [] };
+    const hk = moduleMetric(report, 'soft', scope), mepc = moduleMetric(report, 'technical', scope), pc = moduleMetric(report, 'pest_training', scope);
+    if (!hk.ready || !mepc.ready || !pc.ready || !valid(hk.value) || !valid(mepc.value) || !valid(pc.value)) return unavailable('All three authorized Training classes are required for a combined total.');
+    return { id, ready: true, value: hk.value + mepc.value + pc.value, counts: { 'HK sessions': hk.value, 'MEPC sessions': mepc.value, 'PC sessions': pc.value }, rows: [] };
   }
   const rows = sourceRows(report, id, scope);
   if (!rows) return unavailable(scope.store ? 'Per-store aggregates are not supplied by this dashboard endpoint. Open the scoped module report.' : report?.modules?.[id]?.reason || 'Authorized report unavailable.');
