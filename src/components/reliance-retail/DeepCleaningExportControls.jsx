@@ -5,7 +5,7 @@ import {authenticatedApiRequest} from '../../services/api.js';
 import {loadCleaningExport,collectCleaningExport,cleaningExportFilename,cleaningExportSelection,cleaningExportMonth} from '../../utils/deepCleaningExport.js';
 import './trainingExports.css';
 
-export default function DeepCleaningExportControls({row,from,to,state,store,status,query,disabled=false,report,stateLabel,children}) {
+export default function DeepCleaningExportControls({row,from,to,state,store,status,query,disabled=false,report,stateLabel,reportPath,children}) {
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[position,setPosition]=useState(null);
   const running=useRef(false),toggle=useRef(null),menu=useRef(null),menuId=useId();
   useEffect(()=>{if(open)menu.current?.querySelector('input,button')?.focus();},[open]);
@@ -16,7 +16,7 @@ export default function DeepCleaningExportControls({row,from,to,state,store,stat
     if(running.current)return;
     running.current=true;setBusy(true);setError('');setMessage('Preparing authorized Deep Cleaning export...');
     try {
-      const loaded=await loadCleaningExport({request:authenticatedApiRequest,from,to,filter,row});
+      const loaded=await loadCleaningExport({request:authenticatedApiRequest,from,to,filter,row,reportPath});
       const data=await collectCleaningExport({...loaded,request:authenticatedApiRequest,photos:format==='pptx',onProgress:setMessage});
       const {downloadCleaningExport}=await import('../../utils/deepCleaningExportFiles.js');
       const record=row?data.records[0]:null;

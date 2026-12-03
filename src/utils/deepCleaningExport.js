@@ -4,11 +4,11 @@ import {EXPORT_LIMITS,indiaMonth,trainingMonthRange,readTrainingPhoto} from './t
 export {indiaMonth,trainingMonthRange};
 const REPORT='/api/reliance-retail/module-reports/deep-cleaning';
 const submitted=row=>['submitted','completed'].includes(String(row.status||'').toLowerCase());
-export async function loadCleaningExport({request,month,from,to,filter={},row}) {
+export async function loadCleaningExport({request,month,from,to,filter={},row,reportPath=REPORT}) {
   const range=month?trainingMonthRange(month):{from,to};
   if(!/^\d{4}-\d{2}-\d{2}$/.test(range.from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(range.to||'')||range.from>range.to)throw Error('Select a valid reporting date range.');
   const params={...range,state:filter.state||undefined,store:filter.store||undefined};
-  const response=await request({url:REPORT,params});
+  const response=await request({url:reportPath,params});
   const report=response.data?.report;
   if(!report||report.from!==range.from||report.to!==range.to||!Array.isArray(report.submissions)||!Array.isArray(report.stores)||report.complete===false)throw Error('Authorized cleaning report is incomplete. Export cancelled.');
   const {rows,linkedRows,schedules,allRows}=cleaningExportSelection(report,range,filter,row);
@@ -17,7 +17,7 @@ export async function loadCleaningExport({request,month,from,to,filter={},row}) 
   if(rows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters; no export was downloaded.');
   if(linkedRows.some(r=>!r.store?.id||!report.stores.some(s=>s.id===r.store.id&&s.store_code===r.store.store_code)))throw Error('Associated historical submission/store identity could not be verified.');
   if(rows.length+linkedRows.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected including historical links. Narrow the selection.');
-  return {rows,linkedRows,schedules,range,params,exceptions:report.exceptions?.length||0};
+  return {rows,linkedRows,schedules,range,params,reportPath,exceptions:report.exceptions?.length||0};
 }
 export function cleaningExportSelection(report,range,filter={},row) {
   const view=cleaningView(report,{schedules:[],submissions:[]},{status:filter.status,query:filter.query});
@@ -27,7 +27,7 @@ export function cleaningExportSelection(report,range,filter={},row) {
   const linkedRows=row?[]:[...new Map((report.submissions||[]).filter(r=>r.linked_only&&submitted(r)&&schedules?.some(plan=>plan.submission_ids?.includes(r.id))).map(r=>[r.id,{...r,scheduled_date:r.scheduled_date||schedules.find(plan=>plan.submission_ids?.includes(r.id))?.scheduled_date}])).values()];
   return {rows:row?rows.filter(r=>r.id===row.id):rows,linkedRows,schedules,allRows:rows};
 }
-export async function collectCleaningExport({rows,linkedRows=[],schedules=null,params,exceptions=0,request,photos=false,readPhoto=readCleaningPhoto,onProgress=()=>{}}) {
+export async function collectCleaningExport({rows,linkedRows=[],schedules=null,params,exceptions=0,request,reportPath=REPORT,photos=false,readPhoto=readCleaningPhoto,onProgress=()=>{}}) {
   const actualIds=new Set(rows.map(r=>r.id));
   const unique=[...new Map([...linkedRows,...rows].map(r=>[r.id,r])).values()];
   if(unique.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters.');
@@ -35,7 +35,7 @@ export async function collectCleaningExport({rows,linkedRows=[],schedules=null,p
   if(exceptions)data.warnings.push(`${exceptions} source records excluded by the server because canonical store identity could not be resolved.`);
   for(const [index,row] of unique.entries()) {
     onProgress(`Loading authorized evidence ${index+1} of ${unique.length}`);
-    const reference=`${REPORT}/${encodeURIComponent(row.id)}/evidence`;
+    const reference=`${reportPath}/${encodeURIComponent(row.id)}/evidence`;
     const record={id:row.id,scope:actualIds.has(row.id)?'Actual-period report':'Associated historical evidence; excluded from actual-period report totals',storeCode:row.store.store_code,storeName:row.store.store_name,state:row.store.state,date:row.deep_cleaning_date,
       scheduledDate:row.scheduled_date,fo:recordedFoName(row),employeeCode:recordedFoCode(row),status:row.status,submittedAt:row.submitted_at,source:row.source_kind,evidence:[],evidenceStatus:'Not requested'};
     let uploads;
