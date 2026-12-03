@@ -45,7 +45,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   next();
  });
  router.get('/hk-standard/attendance',run((r,c)=>retailHkStandardAttendance(c,r.profile,r.retailMis,r.query)));
- router.get('/hk-standard/operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state,presenceOnly:true})));
+ router.get('/hk-standard/operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state,mapScope:r.query.map_scope,presenceOnly:true})));
  router.get('/hk-operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state})));
  // Existing HK read-only middleware above remains authoritative. The SQL RPC
  // independently verifies actor/auth, state scope, mutation fence and conflicts.

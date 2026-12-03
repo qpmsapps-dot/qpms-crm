@@ -11545,6 +11545,8 @@ export function HkMisOperationsPresence() {
   const [selected, setSelected] = useState("");
   const [mapCommand, setMapCommand] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  const apCombined = state==="ap-combined";
+  const hasBothAp = access?.states.includes("AP-1") && access.states.includes("AP-2");
   useEffect(() => {
     const abort = new AbortController();
     authenticatedApiRequest({url:`${HK_PRESENCE_API}/access`,signal:abort.signal}).then(({data})=>{
@@ -11553,23 +11555,26 @@ export function HkMisOperationsPresence() {
       if (grants?.active!==true || grants.role!=="MIS_HK" || !grants.modules?.includes("operations") ||
           !Array.isArray(grants.states) || !grants.states.length) throw Error("Operations access is unavailable.");
       setAccess(grants);
-      setState(grants.states[0]);
+      setState(grants.states.includes("AP-1") && grants.states.includes("AP-2") ? "ap-combined" : grants.states[0]);
       setLoadError("");
     }).catch(error=>{if(!abort.signal.aborted)setLoadError(error.response?.data?.message || error.message);});
     return ()=>abort.abort();
   },[]);
   useEffect(() => {
-    if(!access?.states.includes(state))return;
+    if(!access || (apCombined ? !hasBothAp : !access.states.includes(state)))return;
     const abort = new AbortController();
     let pending=false;
     async function fetchPresence(){
       if(pending)return;
       pending=true;
       try{
-        const {data}=await authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations`,params:{state},signal:abort.signal});
+        const {data}=await authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations`,params:apCombined?{map_scope:"ap-combined"}:{state},signal:abort.signal});
         if(abort.signal.aborted)return;
         const result=data?.result;
-        if(result?.read_only!==true || result.presence_only!==true || result.states?.length!==1 || result.states[0]!==state ||
+        const scoped=apCombined
+          ? result?.map_scope==="ap-combined" && result.states?.length===2 && result.states.includes("AP-1") && result.states.includes("AP-2")
+          : result?.states?.length===1 && result.states[0]===state;
+        if(result?.read_only!==true || result.presence_only!==true || !scoped ||
            !Array.isArray(result.officers)) throw Error("Verified regional presence is unavailable.");
         setReport({state,officers:result.officers});
         setLoadError("");
@@ -11578,26 +11583,35 @@ export function HkMisOperationsPresence() {
       }finally{pending=false;}
     }
     void fetchPresence();
-    return ()=>abort.abort();
-  },[access,state,refresh]);
+    const refreshVisible=()=>{if(document.visibilityState==="visible")void fetchPresence();};
+    const timer=apCombined ? window.setInterval(refreshVisible,15000) : null;
+    if(apCombined)document.addEventListener("visibilitychange",refreshVisible);
+    return ()=>{
+      abort.abort();
+      if(timer!==null)window.clearInterval(timer);
+      if(apCombined)document.removeEventListener("visibilitychange",refreshVisible);
+    };
+  },[access,state,refresh,apCombined,hasBothAp]);
   const rows=report?.state===state?report.officers:HK_PRESENCE_EMPTY;
   const officers=useMemo(()=>rows.flatMap(row=>{
-    if(row?.state!==state || typeof row.employee_code!=="string" || !row.employee_code)return [];
+    const allowed=apCombined?["AP-1","AP-2","AP-1 / AP-2"].includes(row?.state):row?.state===state;
+    if(!allowed || typeof row.employee_code!=="string" || !row.employee_code)return [];
     const cur=typeof row.current_site==="string" ? row.current_site : "";
-    const point=cur && row.online===true && typeof row.latitude==="number" && typeof row.longitude==="number"
+    const gpsOnly=apCombined && row.pin_kind==="live_gps";
+    const point=(cur||gpsOnly) && row.online===true && typeof row.latitude==="number" && typeof row.longitude==="number"
       ? normalizeCoordinates([row.latitude,row.longitude]) : null;
     return [{
-      id:row.employee_code,employeeCode:row.employee_code,name:row.name,state,
+      id:row.employee_code,employeeCode:row.employee_code,name:row.name,state:row.state,
       designation:"Field Officer",
-      presenceLabel:cur?"On Site Visit":row.online===true?"Online":row.day_status||"Not started",
+      presenceLabel:cur?"On Site Visit":gpsOnly&&point?"GPS active":row.online===true?"Online":row.day_status||"Not started",
       operationalStatus:cur?"ON_SITE":row.active_today===true?"ACTIVE_STATIONARY":row.day_status==="Ended Day"?"ENDED":"NOT_STARTED",
       active:row.active_today===true,online:row.online===true,currentSite:cur,point,
       lastSeen:row.last_seen_at ? formatTime(row.last_seen_at):null,
     }];
-  }),[rows,state]);
+  }),[rows,state,apCombined]);
   const filtered=officers.filter(officer=>`${officer.name} ${officer.employeeCode}`.toLowerCase().includes(search.trim().toLowerCase()));
   const pins=filtered.flatMap(officer=>officer.point?[{
-    id:officer.id,state:{state},officers:[{...officer,isSelected:officer.id===selected}],coordinates:officer.point,
+    id:officer.id,state:{state:apCombined?"AP Combined":state},officers:[{...officer,isSelected:officer.id===selected}],coordinates:officer.point,
     color:foMarkerColor(officer),
   }]:[]);
   function chooseOfficer(id){
@@ -11621,6 +11635,7 @@ export function HkMisOperationsPresence() {
         <select aria-label="Operations state" value={state} disabled={!access} onChange={event=>{
           setState(event.target.value);setSelected("");setMapCommand(null);
         }} className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 dark:bg-slate-950 dark:text-slate-100">
+          {hasBothAp?<option value="ap-combined">AP Combined</option>:null}
           {(access?.states || []).map(code=><option key={code}>{code}</option>)}
         </select>
       </label>
@@ -11648,7 +11663,7 @@ export function HkMisOperationsPresence() {
               className="focus-ring absolute right-5 top-5 z-[520] inline-flex items-center gap-2 rounded-lg border border-white/70 bg-white/95 px-4 py-2.5 text-xs font-black text-slate-700 shadow-lg backdrop-blur">
               <Maximize2 className="h-4 w-4" /> Fit All
             </button>
-            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">No verified current site locations to show.</p>:null}
+            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">{apCombined?"No fresh, verified AP GPS locations to show.":"No verified current site locations to show."}</p>:null}
           </div>
         </div>
         <aside className={OPERATIONS_DIRECTORY}>
