@@ -5,6 +5,7 @@ import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAc
 import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
 import {indiaToday,validDate,stateLabel,reportingState,storeKey} from '../shared/retailAttendance.js';
 import {attendanceAccess} from './retailAttendanceService.js';
+import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
 import {uploadedAttendanceCutoff,authorizedAttendanceSummary} from '../shared/retailAttendanceReporting.js';
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
@@ -175,7 +176,8 @@ export async function retailModuleDashboard(client,profile,input={}) {
   const ids=new Set(stores.map(s=>s.id));
   const attendance=(snapshot.attendance||[]).filter(r=>ids.has(r.retail_store_id));
   const cutoff=uploadedAttendanceCutoff(attendance,range.to);
-  const summary=authorizedAttendanceSummary({stores,catalogStores:snapshot.stores,authorizedStates:scope.states||(scope.state?[scope.state]:snapshot.stores.map(s=>s.state)),attendance,aop:snapshot.aop||[],cutoff:cutoff||range.to});
+  const aop=await retailMonthlyAopSource(client,stores,range.to,snapshot.aop||[]);
+  const summary=authorizedAttendanceSummary({stores,catalogStores:snapshot.stores,authorizedStates:scope.states||(scope.state?[scope.state]:snapshot.stores.map(s=>s.state)),attendance,aop,cutoff:cutoff||range.to});
   modules.attendance={status:'ready',rows:summary.states,total:summary.total,attendance_cutoff:cutoff,requested_cutoff:range.to,aop_scope_note:summary.aop_scope_note};
  }catch{modules.attendance=unavailable('Attendance is unavailable in this authorized scope.');}
  try{

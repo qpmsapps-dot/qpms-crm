@@ -6,12 +6,17 @@ import {indiaToday} from '../shared/retailAttendance.js';
 const admin={id:'admin',role:'Admin',status:'Active',is_active:true};
 const stores=Array.from({length:851},(_,i)=>({id:`store-${i}`,store_code:`CODE${i}`,store_name:`Store ${i}`,state:i===850?'KA':'TN',status:'Active'}));
 function fixture({empty=false}={}) {
-  const batches=[],rpcCalls=[];
+  const batches=[],rpcCalls=[],aopReads=[];
   const client={
     from(table) {
       if(table==='reliance_retail_store_master')return {
         select(){return this;},order(){return this;},
         async range(from,to){return {data:stores.slice(from,to+1)};},
+      };
+      if(table==='retail_attendance_aop_versions')return {
+        select(){return this;},order(){return this;},is(){return this;},lte(){return this;},
+        in(_column,ids){aopReads.push(ids);return this;},
+        async range(){return {data:[]};},
       };
       assert.equal(table,'retail_employee_daily_attendance');
       let ids;
@@ -25,17 +30,19 @@ function fixture({empty=false}={}) {
     },
     async rpc(name,args){assert.equal(name,'rpc_retail_attendance_report_source');rpcCalls.push(args);return {data:{attendance:[],aop:[],latest_date:null}};},
   };
-  return {client,batches,rpcCalls};
+  return {client,batches,rpcCalls,aopReads};
 }
 test('default period stays in the current month and retains all 851 authorized stores',async()=>{
  const f=fixture(),report=await retailAttendanceReport(f.client,admin);
  assert.equal(report.requested_cutoff,indiaToday());assert.equal(report.cutoff,indiaToday());
  assert.equal(f.batches.length,0);assert.equal(f.rpcCalls[0].p_store_ids.length,851);
  assert.equal(f.rpcCalls[0].p_from,indiaToday().slice(0,7)+'-01');
+ if(indiaToday()>='2026-12-01')assert.deepEqual(f.aopReads.flat(),f.rpcCalls[0].p_store_ids);
 });
 test('default period excludes stores outside the selected state',async()=>{
  const f=fixture();await retailAttendanceReport(f.client,admin,{state:'TN'});
  assert.equal(f.rpcCalls[0].p_store_ids.length,850);assert.equal(f.rpcCalls[0].p_store_ids.includes('store-850'),false);
+ if(indiaToday()>='2026-12-01')assert.deepEqual(f.aopReads.flat(),f.rpcCalls[0].p_store_ids);
 });
 test('explicit dates and an empty month never fall back to a prior month',async()=>{
  const f=fixture({empty:true});const report=await retailAttendanceReport(f.client,admin,{cutoff:'2026-11-30'});

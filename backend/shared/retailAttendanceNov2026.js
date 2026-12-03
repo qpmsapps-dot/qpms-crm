@@ -32,12 +32,16 @@ const finish = row => {
   return row;
 };
 
-// Returns null outside November: normal approved-store AOP reporting remains unchanged.
-// Attendance is always the authorized, already-imported store attendance source.
-// The state denominator is never divided across stores (which would invent store budgets).
-export function novemberStateAttendanceSummary({ stores = [], attendance = [], cutoff, view = 'mtd' }) {
+// Keep the historical November entry point and date restriction unchanged.
+export function novemberStateAttendanceSummary(options) {
+  validDate(options.cutoff);
+  if (!options.cutoff.startsWith('2026-11-')) return null;
+  return centralMisStateAttendanceBaseline(options);
+}
+
+// The approved state totals stay at state level, never allocated to stores.
+export function centralMisStateAttendanceBaseline({ stores = [], attendance = [], cutoff, view = 'mtd' }) {
   validDate(cutoff);
-  if (!cutoff.startsWith('2026-11-')) return null;
   if (!['daily', 'mtd'].includes(view)) throw new Error('Invalid attendance view.');
   const dates = view === 'daily' ? [cutoff] : monthDates(cutoff);
   const dateSet = new Set(dates);

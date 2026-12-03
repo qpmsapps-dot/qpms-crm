@@ -16,7 +16,17 @@ const monthRows=(days=29,classes=['HK','MEPC'])=>catalog.flatMap(s=>Array.from({
 const budgets=catalog.map(s=>({retail_store_id:s.id,hk_count:2,mepc_count:1,effective_from:'2026-11-01',effective_to:null}));
 function fixture({rows=monthRows(),aop=[],states=null}={}){
  const calls=[];
- const client={from(table){const values=table==='reliance_retail_store_master'?catalog:[];const q={select(){return q},order(){return q},eq(){return q},in(){return q},gte(){return q},lte(){return q},is(){return q},limit(){return q},range(a,b){return Promise.resolve({data:values.slice(a,b+1)})},then(ok,bad){return Promise.resolve({data:values}).then(ok,bad)}};return q},async rpc(name,args){
+ const client={from(table){
+  let values=table==='reliance_retail_store_master'?catalog:table==='retail_attendance_aop_versions'?aop:[];
+  const isAop=table==='retail_attendance_aop_versions';
+  const q={select(){return q},order(){return q},eq(){return q},
+   in(field,list){if(isAop)values=values.filter(r=>list.includes(r[field]));return q},
+   gte(){return q},lte(field,date){if(isAop)values=values.filter(r=>r[field]<=date);return q},
+   is(field){if(isAop)values=values.filter(r=>r[field]==null);return q},
+   or(){return q},limit(){return q},range(a,b){return Promise.resolve({data:values.slice(a,b+1)})},
+   then(ok,bad){return Promise.resolve({data:values}).then(ok,bad)}};
+  return q;
+ },async rpc(name,args){
   calls.push({name,args});
   if(name==='retail_role_states')return {data:states||[]};
   const stores=catalog.filter(s=>!states||states.includes(s.state)),ids=new Set(stores.map(s=>s.id));
@@ -108,6 +118,30 @@ test('month transitions, future records, zero credits and explicit commit proven
  const summary=authorizedAttendanceSummary({stores:[catalog[0]],catalogStores:catalog,authorizedStates:['TN'],attendance:[],aop:budgets,cutoff:'2026-10-31'});
  assert.equal(summary.state_aop_source,undefined);
 });
+test('December attendance detail, dashboard, restricted MIS, trend and Excel use the same whole-month AOP',async()=>{
+ const targetStore=catalog[4];
+ const rows=['HK','MEPC'].map(kind=>({retail_store_id:targetStore.id,attendance_date:'2026-12-01',class:kind,credit:1}));
+ const aop=[
+  {retail_store_id:targetStore.id,hk_count:4,mepc_count:2,effective_from:'2026-11-01',effective_to:'2026-11-30'},
+  {retail_store_id:targetStore.id,hk_count:5,mepc_count:null,aop_class:'HK',effective_from:'2026-12-05'},
+  {retail_store_id:targetStore.id,hk_count:99,mepc_count:99,effective_from:'2027-01-01'},
+ ];
+ const end='2026-12-01',f=fixture({rows,aop,states:['KL']}),profile=leader(['KL']);
+ const detail=await retailAttendanceReport(f.client,profile,{cutoff:end});
+ const dashboard=await retailModuleDashboard(f.client,profile,{from:end,to:end});
+ const hk=await retailMisReport(f.client,admin,{active:true,role:'MIS_HK',states:['KL']},'attendance-hk',{to:end,view:'daily'});
+ assert.equal(detail.total.hk_pct,20);
+ assert.equal(detail.total.mepc_pct,50);
+ assert.equal(detail.trend[0].hk_pct,20);
+ assert.deepEqual(dashboard.modules.attendance.total,detail.total);
+ assert.equal(hk.summary.total.hk_pct,20);
+ assert.equal(hk.trend[0].hk_pct,20);
+ assert.equal(hk.aop[0].mepc_count,null);
+ assert.equal(hk.summary.total.mepc_target,0);
+ assert.equal(attendanceExportRows(detail,'consolidated')[1][7],5);
+ assert.equal(detail.total.hk_actual,1);
+});
+
 test('unauthorized, inactive and forged geographic requests fail before broad source access',async()=>{
  for(const profile of [{...admin,role:'FO'},{...admin,is_active:false},{...admin,status:'Inactive'}])await assert.rejects(retailAttendanceReport(fixture().client,profile,request),e=>e.statusCode===403);
  await assert.rejects(retailMisReport(fixture().client,{...admin,is_active:false},{active:true,role:'MIS_HK',states:['TN']},'attendance-hk',range),e=>e.statusCode===403);
@@ -136,4 +170,53 @@ test('administrator apply still checks stored kind, server actor and write gate 
   calls.length=0;process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED='true';assert.equal((await request()).status,200);
   assert.equal(calls[0].name,'rpc_retail_unified_snapshot');assert.equal(calls.at(-1).name,'rpc_retail_unified_apply');assert.ok(calls.every(c=>c.args.p_actor===admin.id));
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));if(prior===undefined)delete process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED;else process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED=prior;}
+});
+
+test('December state fallback keeps November rates at state level, not in partial scope or store export',async()=>{
+ const s=catalog[4],end='2026-12-01',rows=['HK','MEPC'].map(kind=>({retail_store_id:s.id,attendance_date:end,class:kind,credit:1}));
+ const aop=[{retail_store_id:s.id,hk_count:7,mepc_count:null,aop_class:'HK',effective_from:'2026-12-05'}];
+ const f=fixture({rows,aop,states:['KL']}),profile=leader(['KL']);
+ const detail=await retailAttendanceReport(f.client,profile,{cutoff:end});
+ const dash=await retailModuleDashboard(f.client,profile,{from:end,to:end});
+ const mis=await retailMisReport(f.client,admin,{active:true,role:'MIS_MEPC',states:['KL']},'attendance-mepc',{to:end,view:'daily'});
+ assert.equal(detail.state_aop_source,'nov_2026_central_mis_carry_forward');
+ assert.equal(detail.total.hk_target,7);
+ assert.equal(detail.total.mepc_target,54);
+ assert.equal(detail.total.complete,true);
+ assert.equal(detail.trend[0].mepc_target,54);
+ assert.equal(detail.stores[0].mepc_target,0);
+ assert.deepEqual(dash.modules.attendance.total,detail.total);
+ assert.equal(mis.summary.total.mepc_target,54);
+ assert.equal(mis.summary.total.hk_target,0);
+ assert.equal(attendanceExportRows(detail,'states')[1][2],54);
+ assert.equal(attendanceExportRows(detail,'stores')[1][5],'N/A');
+ const single=await retailAttendanceReport(f.client,profile,{cutoff:end,store_id:s.id});
+ // An explicit store filter must not authorize the state fallback, even if
+ // synthetic inventory contains only one store for this state.
+ assert.equal(single.state_aop_source,undefined);
+});
+
+test('state baseline stays unavailable for partial TN or PY scope and cannot invent missed uploads',()=>{
+ const rows=[{retail_store_id:catalog[0].id,attendance_date:'2026-12-01',class:'HK',credit:1}];
+ const base={catalogStores:catalog,attendance:rows,aop:[],cutoff:'2026-12-02'};
+ const tn=catalog.filter(s=>['TN','PY'].includes(s.state));
+ const full=authorizedAttendanceSummary({...base,stores:tn,authorizedStates:['TN','PY']});
+ assert.equal(full.total.hk_aop,296.5);
+ assert.equal(full.total.hk_pct,null);
+ assert.deepEqual(full.total.missing_dates,['2026-12-01','2026-12-02']);
+ const partial=authorizedAttendanceSummary({...base,stores:tn.filter(s=>s.state==='TN'),authorizedStates:['TN']});
+ assert.equal(partial.total.hk_target,0);
+ assert.equal(partial.state_aop_source,undefined);
+});
+
+test('December 1 aggregate matches the approved November rates across reporting regions',()=>{
+ const byState={TN:[100,10],KA:[120,30],KL:[80,20],TG:[60,15],'AP-1':[40,8],'AP-2':[70,12]};
+ const attendance=Object.entries(byState).flatMap(([state,actual])=>actual.map((credit,i)=>({
+  retail_store_id:catalog.find(s=>s.state===state).id,attendance_date:'2026-12-01',class:i?'MEPC':'HK',credit
+ })));
+ const r=authorizedAttendanceSummary({stores:catalog,catalogStores:catalog,authorizedStates:catalog.map(s=>s.state),
+  attendance,aop:[],cutoff:'2026-12-01'});
+ assert.equal(r.total.total_actual,565);
+ assert.equal(r.total.total_target,2031.53);
+ assert.equal(r.total.overall_pct.toFixed(2),'27.81');
 });
