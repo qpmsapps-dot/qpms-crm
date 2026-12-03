@@ -49,9 +49,9 @@ export async function retailMisReport(client,profile,access,module,input={}){
   // Return the effective monthly targets, not an expanded historical AOP payload.
   if(usesMonthlyAop(cutoff))result.aop=monthlyAttendanceAop(result.aop,cutoff,[kind]).map(a=>({...a,hk_count:a.hk_count??null,mepc_count:a.mepc_count??null,aop_class:kind}));
   result.to=cutoff;result.requested_cutoff=to;result.attendance_cutoff=latest;
-  result.summary=authorizedAttendanceSummary({stores:result.stores,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff,view:input.view||'mtd'});
+  result.summary=authorizedAttendanceSummary({stores:result.stores,allowStateBaseline:!storeId,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff,view:input.view||'mtd'});
   Object.assign(result.summary,{requested_cutoff:to,attendance_cutoff:latest});
-  result.trend=authorizedAttendanceTrend({stores:result.stores,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff});
+  result.trend=authorizedAttendanceTrend({stores:result.stores,allowStateBaseline:!storeId,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff});
  }
  return result;
 }

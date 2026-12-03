@@ -26,6 +26,7 @@ export function attendanceAopCoverage(report, state) {
 export function attendanceAopValue(report, row, key) {
   if (row.store_code) return row.missing_aop.includes(report.cutoff) ? null : row[key];
   if (report?.state_aop_source === 'nov_2026_central_mis_temporary') return row[key] ?? null;
+  if (report?.state_aop_source === 'nov_2026_central_mis_carry_forward') return row.missing_aop.length ? null : row[key];
   const state = row.state === report.total.state ? undefined : row.state.replace(/ Total$/, '');
   const coverage = attendanceAopCoverage(report, state);
   return coverage.configured ? coverage[key] : null;
@@ -52,6 +53,8 @@ export async function exportRetailAttendance(report, scope) {
   const coverage = attendanceAopCoverage(report);
   sheet.addRow(['AOP coverage at cutoff', report.state_aop_source === 'nov_2026_central_mis_temporary'
     ? `Temporary Central MIS November 2026: ${coverage.configured} reporting states; no store-level AOP allocation. Incomplete attendance dates remain N/A.`
+    : report.state_aop_source === 'nov_2026_central_mis_carry_forward'
+    ? 'State totals may use carried-forward November AOP; store rows use approved store AOP only.'
     : `${coverage.configured} of ${coverage.stores} stores; ${coverage.missing} missing. Aggregate AOP is the configured subtotal; incomplete targets and percentages remain N/A.`]);
   sheet.addRow(['MEPC target policy', report.mepc_target_policy || 'Aggregate 7-day planning cycle; not employee weekly-off allocation']);
   sheet.addRow(['Unique employees with positive attendance', report.employee_counts?.unique_employees ?? 'N/A']);

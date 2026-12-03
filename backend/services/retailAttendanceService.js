@@ -240,7 +240,7 @@ export async function retailAttendanceReport(client, profile, input = {}) {
   const visibleStores=selected.filter(s=>s.status==='Active'||source.attendance.some(r=>r.retail_store_id===s.id)||source.aop.some(r=>r.retail_store_id===s.id));
   const authorizedStates=scope.states||scope.mis?.states||(scope.state?[scope.state]:allStores.map(s=>s.state));
   const aop=await retailMonthlyAopSource(client,visibleStores,requestedCutoff,source.aop);
-  const options={stores:visibleStores,coverageStores:selected,catalogStores:inventory.stores,authorizedStates,attendance:source.attendance,aop,cutoff,view:input.view||'mtd'};
+  const options={stores:visibleStores,allowStateBaseline:!storeId,coverageStores:selected,catalogStores:inventory.stores,authorizedStates,attendance:source.attendance,aop,cutoff,view:input.view||'mtd'};
   const summary=authorizedAttendanceSummary(options);
   const trend=authorizedAttendanceTrend({...options,attendance:trendSource.attendance,aop:usesMonthlyAop(requestedCutoff)?aop:trendSource.aop});
   return {...summary,requested_cutoff:requestedCutoff,attendance_cutoff:latestUploaded,trend,trend_latest_imported_date:latestUploaded,

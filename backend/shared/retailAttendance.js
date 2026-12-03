@@ -48,7 +48,7 @@ export function dailyTarget(aop, date, kind, cycleAnchor = date.slice(0,7) + '-0
 }
 export function percentage(actual, target) { return target === 0 ? null : actual / target * 100; }
 const rounded = value => Math.round((value + Number.EPSILON) * 1e8) / 1e8;
-function finalize(row) {
+export function finalizeAttendanceRow(row) {
   for (const field of ['hk_aop', 'mepc_aop', 'hk_actual', 'mepc_actual', 'hk_target', 'mepc_target']) row[field] = rounded(row[field]);
   row.total_aop = rounded(row.hk_aop + row.mepc_aop);
   row.total_actual = rounded(row.hk_actual + row.mepc_actual);
@@ -92,7 +92,7 @@ export function summarizeAttendance({ stores, attendance, aop, cutoff, view = 'm
       if ((hkTarget > 0 && !actual?.classes.has('HK')) || (mepcTarget > 0 && !actual?.classes.has('MEPC')) || (!actual && (hk.length !== 1 || mepc.length !== 1))) result.missing_dates.push(date);
       if (actual) { result.hk_actual += actual.HK; result.mepc_actual += actual.MEPC; }
     }
-    return finalize(result);
+    return finalizeAttendanceRow(result);
   });
   const states = new Map();
   const total = empty({ state: 'Grand Total' });
@@ -105,5 +105,5 @@ export function summarizeAttendance({ stores, attendance, aop, cutoff, view = 'm
     }
     states.set(row.state, group);
   }
-  return { cutoff, view, hk_replacement_count: null, replacement_mapping_status: 'Unavailable: source does not identify replacement relationships.', mepc_target_policy: 'Aggregate 7-day planning cycle (day 8: 7 eligible days; day 15: 13). Not an employee weekly-off roster. Approved cycle anchors override the month-start planning default.', states: [...states.values()].map(finalize).sort((a, b) => a.state.localeCompare(b.state)), stores: details, total: finalize(total) };
+  return { cutoff, view, hk_replacement_count: null, replacement_mapping_status: 'Unavailable: source does not identify replacement relationships.', mepc_target_policy: 'Aggregate 7-day planning cycle (day 8: 7 eligible days; day 15: 13). Not an employee weekly-off roster. Approved cycle anchors override the month-start planning default.', states: [...states.values()].map(finalizeAttendanceRow).sort((a, b) => a.state.localeCompare(b.state)), stores: details, total: finalizeAttendanceRow(total) };
 }

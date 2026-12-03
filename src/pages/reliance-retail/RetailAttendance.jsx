@@ -158,6 +158,7 @@ export default function RetailAttendance() {
       {error}<button className={`${button} ml-3`} onClick={()=>setRefresh(n=>n+1)}>Retry</button></div>}
     {report&&<>
       <p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || cutoff}<br/>Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p>
+      {report.state_aop_source==='nov_2026_central_mis_carry_forward'&&<p className="text-xs text-slate-500">{report.aop_scope_note}</p>}
       <RetailAttendanceTrend report={report}/>
       <RetailAttendanceKpis report={report}/>
       <RetailAttendanceExceptions cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>
@@ -170,7 +171,7 @@ export default function RetailAttendance() {
       </details>}
       <details className="rr-attendance-technical">
         <summary>Source coverage and calculation details</summary>
-        <p>Period: {period} · Latest imported: {report.latest_imported_date||'None'} · {temporaryStateAop ? 'Temporary Central MIS November state AOP' : 'Approved AOP'}: {number(aop.total_aop)} across {aop.configured}/{aop.stores} {temporaryStateAop ? 'states (not store allocations)' : 'stores'}.
+        <p>Period: {period} · Latest imported: {report.latest_imported_date||'None'} · {temporaryStateAop ? 'Temporary Central MIS November state AOP' : 'Approved store AOP coverage'}: {number(aop.total_aop)} across {aop.configured}/{aop.stores} {temporaryStateAop ? 'states (not store allocations)' : 'stores'}.
          HK: {number(aop.hk_aop)} · MEPC: {number(aop.mepc_aop)}.</p>
         <p>{report.mepc_target_policy} Decimal AOPs are preserved. Percentages require complete {temporaryStateAop ? 'uploaded attendance dates' : 'approved coverage'}.</p>
         <p>Unique attended employees: {number(report.employee_counts?.unique_employees)} · Attended employee-days: {number(report.employee_counts?.employee_days)}.
