@@ -7,7 +7,8 @@ import { acquireAttendancePreviewSlot, parseAttendanceWorkbookStreaming } from '
 import {compactPreviewSummary,encodeAttendanceSource,decodeAttendanceSource,previewDatabase} from './retailAttendancePreviewAudit.js';
 import { retailAccess, assertRetailAccess } from './relianceRetailManagementService.js';
 import { ATTENDANCE_MAX_FILE_BYTES, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, indiaToday } from '../shared/retailAttendance.js';
-import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend} from '../shared/retailAttendanceReporting.js';
+import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
+import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,usesMonthlyAop} from '../shared/retailAttendanceReporting.js';
 export {uploadedAttendanceCutoff} from '../shared/retailAttendanceReporting.js';
 import {retailMisRole,assertRetailMis} from '../shared/retailMisAccess.js';
 import {isRetailLeadership} from '../shared/retailSouthHeadAccess.js';
@@ -238,9 +239,10 @@ export async function retailAttendanceReport(client, profile, input = {}) {
   const cutoff=input.view==='daily'?requestedCutoff:latestUploaded||requestedCutoff;
   const visibleStores=selected.filter(s=>s.status==='Active'||source.attendance.some(r=>r.retail_store_id===s.id)||source.aop.some(r=>r.retail_store_id===s.id));
   const authorizedStates=scope.states||scope.mis?.states||(scope.state?[scope.state]:allStores.map(s=>s.state));
-  const options={stores:visibleStores,coverageStores:selected,catalogStores:inventory.stores,authorizedStates,attendance:source.attendance,aop:source.aop,cutoff,view:input.view||'mtd'};
+  const aop=await retailMonthlyAopSource(client,visibleStores,requestedCutoff,source.aop);
+  const options={stores:visibleStores,coverageStores:selected,catalogStores:inventory.stores,authorizedStates,attendance:source.attendance,aop,cutoff,view:input.view||'mtd'};
   const summary=authorizedAttendanceSummary(options);
-  const trend=authorizedAttendanceTrend({...options,attendance:trendSource.attendance,aop:trendSource.aop});
+  const trend=authorizedAttendanceTrend({...options,attendance:trendSource.attendance,aop:usesMonthlyAop(requestedCutoff)?aop:trendSource.aop});
   return {...summary,requested_cutoff:requestedCutoff,attendance_cutoff:latestUploaded,trend,trend_latest_imported_date:latestUploaded,
     employee_counts:source.employee_counts||null,available_states:states,latest_imported_date:latestUploaded,can_upload:scope.admin,
     aop_mapping_blocked:'Budget workbook has conflicting proposed/current/WO and regional sources. Approved sheet, component totals and effective dates must be confirmed before AOP import.'};

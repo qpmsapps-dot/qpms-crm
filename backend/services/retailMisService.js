@@ -1,6 +1,7 @@
 import {assertRetailMis,RETAIL_MIS_MODULES,retailOosState} from '../shared/retailMisAccess.js';
 import {indiaToday,validDate,stateLabel} from '../shared/retailAttendance.js';
-import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,liveAttendance} from '../shared/retailAttendanceReporting.js';
+import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
+import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,liveAttendance,monthlyAttendanceAop,usesMonthlyAop} from '../shared/retailAttendanceReporting.js';
 import {parseQuotation} from './retailQuotationImport.js';
 import {assertScopedQuotation} from '../shared/retailMisAccess.js';
 export async function misRpc(client,name,args){const {data,error}=await client.rpc(name,args);if(error){const statusCode=({'42501':403,'22023':400,'22007':400,'22008':400,'22P02':400,'22003':400,'23514':400,'23505':409,'40001':409,P0001:409,PGRST202:503,'42883':503}[error.code])||503;throw Object.assign(Error(statusCode===503?'Retail MIS capability unavailable; no result can be confirmed.':error.message),{statusCode});}return data;}
@@ -42,8 +43,11 @@ export async function retailMisReport(client,profile,access,module,input={}){
   result.stores=catalogStores.filter(s=>(!requestedState||s.state===requestedState)&&(!storeId||s.id===storeId));
   const ids=new Set(result.stores.map(s=>s.id));
   result.rows=result.rows.filter(r=>ids.has(r.retail_store_id)&&r.class===kind&&liveAttendance(r)&&r.attendance_date>=from&&r.attendance_date<=to);
-  result.aop=result.aop.filter(a=>ids.has(a.retail_store_id)).map(a=>({...a,hk_count:kind==='HK'?a.hk_count:null,mepc_count:kind==='MEPC'?a.mepc_count:null}));
+  const budgets=await retailMonthlyAopSource(client,result.stores,to,result.aop,[kind]);
+  result.aop=budgets.filter(a=>ids.has(a.retail_store_id)).map(a=>({...a,hk_count:kind==='HK'?a.hk_count:null,mepc_count:kind==='MEPC'?a.mepc_count:null}));
   const latest=uploadedAttendanceCutoff(result.rows,to,[kind]),cutoff=input.view==='daily'?to:latest||to;
+  // Return the effective monthly targets, not an expanded historical AOP payload.
+  if(usesMonthlyAop(cutoff))result.aop=monthlyAttendanceAop(result.aop,cutoff,[kind]).map(a=>({...a,hk_count:a.hk_count??null,mepc_count:a.mepc_count??null,aop_class:kind}));
   result.to=cutoff;result.requested_cutoff=to;result.attendance_cutoff=latest;
   result.summary=authorizedAttendanceSummary({stores:result.stores,catalogStores,authorizedStates:access.states,attendance:result.rows,aop:result.aop,classes:[kind],cutoff,view:input.view||'mtd'});
   Object.assign(result.summary,{requested_cutoff:to,attendance_cutoff:latest});

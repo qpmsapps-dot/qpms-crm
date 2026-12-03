@@ -51,11 +51,45 @@ function projectNovemberClass(summary,{classes,stores,attendance,cutoff,view}){
  return summary;
 }
 
+// November's temporary state controls remain historical. Starting in December,
+// resolve each store/class once for the full calendar month (not as of cutoff).
+export const usesMonthlyAop=date=>date.slice(0,7)>='2026-12';
+export function monthEndForAop(date){
+ validDate(date);
+ return new Date(Date.UTC(Number(date.slice(0,4)),Number(date.slice(5,7)),0)).toISOString().slice(0,10);
+}
+export function monthlyAttendanceAop(aop,cutoff,classes=['HK','MEPC']){
+ const monthStart=cutoff.slice(0,7)+'-01',end=monthEndForAop(cutoff),latest=new Map();
+ for(const row of aop){
+  // The approval workflow may split older versions around a finite window.
+  // A preserved suffix is not a new approval and must not reset a carry-forward.
+  if(row.superseded_at||!row.effective_from||row.effective_from>end||row.source_version?.startsWith('Preserved suffix of '))continue;
+  for(const kind of classes){
+   const field=kind==='HK'?'hk_count':'mepc_count';
+   if(row.aop_class&&row.aop_class!==kind||row[field]==null)continue;
+   const key=row.retail_store_id+':'+kind,previous=latest.get(key);
+   if(!previous||previous.row.effective_from<row.effective_from)latest.set(key,{row,field,kind,ambiguous:false});
+   else if(previous.row.effective_from===row.effective_from)previous.ambiguous=true;
+  }
+ }
+ const budgets=new Map();
+ for(const {row,field,kind,ambiguous} of latest.values()){
+  // Same-date conflicting versions must remain unavailable, not be guessed.
+  if(ambiguous)continue;
+  const b=budgets.get(row.retail_store_id)||{retail_store_id:row.retail_store_id,effective_from:monthStart,effective_to:end};
+  b[field]=row[field];
+  if(kind==='MEPC')b.mepc_cycle_anchor=row.mepc_cycle_anchor;
+  budgets.set(row.retail_store_id,b);
+ }
+ return [...budgets.values()];
+}
+
 export function authorizedAttendanceSummary({stores,coverageStores=stores,catalogStores,authorizedStates,attendance,aop,cutoff,view='mtd',classes=['HK','MEPC']}){
  const ids=new Set(stores.map(s=>s.id));
  const rows=attendance.filter(r=>ids.has(r.retail_store_id)&&liveAttendance(r)&&classes.includes(r.class));
  const budgets=aop.filter(r=>ids.has(r.retail_store_id)&&!r.superseded_at);
- const classBudgets=classes.length===2?budgets:budgets.map(a=>({...a,hk_count:classes.includes('HK')?a.hk_count:0,mepc_count:classes.includes('MEPC')?a.mepc_count:0,aop_class:null}));
+ const applicable=usesMonthlyAop(cutoff)?monthlyAttendanceAop(budgets,cutoff,classes):budgets;
+ const classBudgets=classes.length===2?applicable:applicable.map(a=>({...a,hk_count:classes.includes('HK')?a.hk_count:0,mepc_count:classes.includes('MEPC')?a.mepc_count:0,aop_class:null}));
  const summary=summarizeAttendance({stores,attendance:rows,aop:classBudgets,cutoff,view});
  const completeScope=completeAttendanceRegionScope({stores:coverageStores,catalogStores,authorizedStates});
  const november=completeScope?projectNovemberClass(novemberStateAttendanceSummary({stores,attendance:rows,cutoff,view}),{classes,stores,attendance:rows,cutoff,view}):null;
@@ -63,7 +97,7 @@ export function authorizedAttendanceSummary({stores,coverageStores=stores,catalo
   summary.states=november.states;summary.total=november.total;summary.state_aop_source=november.state_aop_source;
   summary.mepc_target_policy='Temporary November 2026 state AOP: daily targets retain full AOP; MEPC MTD eligible days = elapsed days minus floor((elapsed days - 1)/7). Weekly offs never remove uploaded actuals.';
  }
- summary.aop_scope_note=november?'Complete authorized reporting geography; November Central MIS state AOP.':'Approved store-level AOP only. Full-state targets require complete geographic and store scope; missing approved AOP remains N/A.';
+ summary.aop_scope_note=november?'Complete authorized reporting geography; November Central MIS state AOP.':usesMonthlyAop(cutoff)?'Approved store-level AOP applies to the full reporting month and carries forward until replaced. Missing approved AOP remains N/A.':'Approved store-level AOP only. Full-state targets require complete geographic and store scope; missing approved AOP remains N/A.';
  return summary;
 }
 
