@@ -1,3 +1,4 @@
+import HkMisOfficerHistory from "../components/reliance-retail/HkMisOfficerHistory.jsx";
 import { savedFoPayableKm, savedFoPetrolAmount, savedSiteRouteKm, savedRouteKmLabel } from '../utils/savedFoFinancials.js';
 import { runSupportedKmPeriod, supportedKmDryRun } from '../utils/supportedKmReconciliation.js';
 import { octoberRecoveryExportRows } from '../utils/octoberRecoveryExport.js';
@@ -11556,7 +11557,7 @@ function OperationsWorkspaceHeader({ children }) {
 const hkActualKmLabel=value=>typeof value==="number" && Number.isFinite(value) && value>=0
   ? `${value.toLocaleString("en-IN",{maximumFractionDigits:2})} km` : "Not available";
 
-function HkMisOfficerPanel({officer,onClose}) {
+function HkMisOfficerPanel({officer,onClose,onHistory}) {
   if(!officer)return null;
   return <section aria-label="Selected field officer" className="border-b border-slate-100 bg-white p-3 dark:border-slate-800 dark:bg-slate-950">
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
@@ -11581,6 +11582,7 @@ function HkMisOfficerPanel({officer,onClose}) {
           <div className="flex justify-between gap-3"><dt className="text-slate-500">Verified visits today</dt><dd>{officer.verifiedVisits??"Not available"}</dd></div>
         </> : null}
       </dl>
+      {officer.showTravelSummary ? <button type="button" onClick={onHistory} className="focus-ring mx-4 mb-3 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-qpms-700 dark:border-slate-700 dark:text-blue-300">Open history and report</button>:null}
       {officer.showTravelSummary && officer.verifiedSites.length ? <section aria-label="Sites visited today" className="border-t border-slate-100 px-4 py-3 dark:border-slate-800">
         <h4 className="text-xs font-black text-slate-700 dark:text-slate-100">Sites visited today</h4>
         <ol className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs text-slate-700 dark:text-slate-300">
@@ -11603,6 +11605,7 @@ export function HkMisOperationsPresence() {
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
+  const [historyOfficer, setHistoryOfficer] = useState("");
   const [mapCommand, setMapCommand] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const apCombined = state==="ap-combined";
@@ -11685,11 +11688,13 @@ export function HkMisOperationsPresence() {
   }]:[]);
   function chooseOfficer(id){
     setSelected(id);
+    if(historyOfficer!==id)setHistoryOfficer("");
     const officer=visibleOnMap.find(item=>item.id===id);
     setMapCommand(officer?.point ? {type:"current-location",coordinates:officer.point} : {type:"fit-all"});
   }
   function closeOfficer(){
     setSelected("");
+    setHistoryOfficer("");
     setMapCommand({type:"fit-all"});
   }
   const map = (full)=><OperationsMap key={state} pins={pins} sitePins={HK_PRESENCE_EMPTY} routeLines={HK_PRESENCE_EMPTY}
@@ -11709,7 +11714,7 @@ export function HkMisOperationsPresence() {
       <label className="block max-w-xs">
         <span className="text-[11px] font-bold uppercase text-slate-500">State</span>
         <select aria-label="Operations state" value={state} disabled={!access} onChange={event=>{
-          setState(event.target.value);setSelected("");setMapCommand(null);
+          setState(event.target.value);setSelected("");setHistoryOfficer("");setMapCommand(null);
         }} className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 dark:bg-slate-950 dark:text-slate-100">
           {hasBothAp?<option value="ap-combined">AP Combined</option>:null}
           {(access?.states || []).map(code=><option key={code}>{code}</option>)}
@@ -11754,7 +11759,8 @@ export function HkMisOperationsPresence() {
             <Search className="absolute left-7 top-7 h-4 w-4 text-slate-400" />
             <input aria-label="Search field officers" placeholder="Search field officers" value={search} onChange={event=>setSearch(event.target.value)} className={OPERATIONS_DIRECTORY_SEARCH} />
           </label>
-          <HkMisOfficerPanel officer={selectedVisible} onClose={closeOfficer} />
+          <HkMisOfficerPanel officer={selectedVisible} onClose={closeOfficer} onHistory={()=>setHistoryOfficer(selected)} />
+          {selectedVisible?.showTravelSummary && historyOfficer===selected ? <HkMisOfficerHistory key={`${state}-${selected}`} officer={selectedVisible} state={state} onClose={()=>setHistoryOfficer("")} />:null}
           <div className={OPERATIONS_DIRECTORY_LIST}>
             {filtered.map(officer=><OfficerDirectoryRow key={officer.id} officer={officer} selected={selected===officer.id} onSelect={()=>chooseOfficer(officer.id)} presenceOnly />)}
             {report?.state===state && !filtered.length ? <p className="m-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm font-semibold text-slate-500">No field officers match these filters.</p>:null}
