@@ -1,4 +1,5 @@
 import { assertRetailMis, retailMisState } from '../shared/retailMisAccess.js';
+import { storedAllowanceColumns, storedOfficerAllowance } from './retailHkMisOperationsService.js';
 import { indiaToday } from '../shared/retailAttendance.js';
 
 const DAY = 86400000;
@@ -77,7 +78,7 @@ export async function retailHkMisOperationsHistory(client, access, input = {}, n
   const start = istMidnight(from), end = istMidnight(to) + DAY;
   const [attendance, visits] = await Promise.all([
     allRows(() => client.from('fo_attendance')
-      .select('id,employee_code,attendance_date,login_time,logout_time,actual_travel_km,updated_at')
+      .select('id,employee_code,attendance_date,login_time,logout_time,actual_travel_km,updated_at,'+storedAllowanceColumns)
       .eq('employee_code', employee_code).gte('attendance_date', from).lte('attendance_date', to)
       .order('updated_at', {ascending:false, nullsFirst:false}).order('id')),
     allRows(() => client.from('fo_site_visits')
@@ -132,7 +133,8 @@ export async function retailHkMisOperationsHistory(client, access, input = {}, n
   const byDate = new Map();
   for (let date = fromDate; date <= toDate; date += DAY) {
     const key = iso(date).slice(0, 10);
-    const row = {date:key, actual_travel_km:km(sessions.get(key)?.[0]?.actual_travel_km), visits:[]};
+    const session = sessions.get(key)?.[0];
+    const row = {date:key, actual_travel_km:km(session?.actual_travel_km), ...storedOfficerAllowance(session), visits:[]};
     byDate.set(key, row);
     days.push(row);
   }

@@ -27,15 +27,16 @@ const testData=()=>{
   profiles:code.map((employee_code,i)=>({id:i,employee_code,full_name:'Synthetic '+employee_code,role:'FO',business:'Reliance Retail',
     state:employee_code==='TN'?'TN':employee_code==='AP2'?'AP-2':'AP',...(employee_code==='NONRETAIL'?{business:'Standalone'}:{}),is_active:true,status:'Active'})),
   fo_attendance:code.filter(c=>c!=='OFFDUTY').map(employee_code=>({id:'day-'+employee_code,employee_code,attendance_date:date,login_time:fresh,status:'Started',
-   actual_travel_km:({AP1:'3.46',AP2:0,NEGATIVE:-8,NOTFINITE:'Infinity'})[employee_code], eligible_km:911, petrol_amount:900})),
+   actual_travel_km:({AP1:'3.46',AP2:0,NEGATIVE:-8,NOTFINITE:'Infinity'})[employee_code], eligible_km:employee_code==='AP2'?0:911, petrol_amount:employee_code==='NOTFINITE'?'Infinity':900,
+   rate_per_km:employee_code==='AP2'?null:'4.00', travel_mode:employee_code==='NOTFINITE'?'unknown':' BIKE ',fare_amount:99999})),
   fo_live_status:Object.values(raw),fo_site_visits:[]
  };
 };
 function mock(rows,calls=[]){
  return {from(table){
-  let accepted=rows[table]||[];
-  const q={select(columns){calls.push({table,columns});return q;},eq(k,v){accepted=accepted.filter(x=>x[k]===v);return q;},
-   in(k,v){accepted=accepted.filter(x=>v.includes(x[k]));return q;},gte(){return q;},lt(){return q;},order(){return q;},
+  let accepted=rows[table]||[], call;
+  const q={select(columns){call={table,columns};calls.push(call);return q;},eq(k,v){accepted=accepted.filter(x=>x[k]===v);return q;},
+   in(k,v){if(call && k==='employee_code')call.codes=v;accepted=accepted.filter(x=>v.includes(x[k]));return q;},gte(){return q;},lt(){return q;},order(){return q;},
    then(yes,no){return Promise.resolve({data:accepted}).then(yes,no);}};
   return q;
  }};
@@ -59,7 +60,7 @@ test('AP Combined requires both grants, cannot override single-region selection 
  assert.deepEqual(answer.officers.filter(x=>x.latitude!==null).map(x=>x.employee_code).sort(),['AP1','AP2','CHENNAI','HYDERABAD','NEGATIVE','NOTFINITE']);
  assert.ok(answer.officers.filter(x=>x.latitude!==null).every(x=>x.current_site===null&&x.pin_kind==='live_gps'));
  assert.ok(answer.officers.every(x=>!('visits' in x)&&!('start_time' in x)));
- assert.ok(calls.every(x=>!/route_km|claim|petrol|amount|eligible_km|payable/i.test(x.columns)));
+ assert.ok(calls.every(x=>!/route_km|claim|fare_amount|total_approved_km|metadata/i.test(x.columns)));
  const by=Object.fromEntries(answer.officers.map(x=>[x.employee_code,x]));
  assert.equal(by.AP1.actual_travel_km,3.46);
  assert.equal(by.AP2.actual_travel_km,0);
@@ -67,13 +68,30 @@ test('AP Combined requires both grants, cannot override single-region selection 
  assert.equal(by.NOTFINITE.actual_travel_km,null);
  assert.equal(by.OFFDUTY.latitude,null);
  assert.ok(!Object.hasOwn(by.AP1,'eligible_km'));
- assert.ok(!Object.hasOwn(by.AP1,'petrol_amount'));
+ assert.equal(by.AP1.payable_km,911);
+ assert.equal(by.AP2.payable_km,0);
+ assert.equal(by.AP1.rate_per_km,4);
+ assert.equal(by.AP2.rate_per_km,null);
+ assert.equal(by.AP1.petrol_amount,900);
+ assert.equal(by.AP1.travel_mode,'bike');
+ assert.equal(by.NOTFINITE.petrol_amount,null);
+ assert.equal(by.NOTFINITE.travel_mode,null);
+ assert.equal(by.OFFDUTY.payable_km,null);
+ assert.equal(by.OFFDUTY.petrol_amount,null);
+ assert.ok(!Object.hasOwn(by.AP1,'fare_amount'));
 });
 test('existing single-state view still does not release GPS without a canonical site check-in',async()=>{
- const result=await retailHkMisOperations(mock(testData()),scope,{state:'AP-1',presenceOnly:true});
+ const calls=[];
+ const result=await retailHkMisOperations(mock(testData(),calls),scope,{state:'AP-1',presenceOnly:true});
  assert.ok(result.officers.length>0);
  assert.equal(result.officers.some(x=>x.latitude!==null||x.pin_kind!==null),false);
- assert.ok(result.officers.every(x=>!Object.hasOwn(x,'actual_travel_km')&&!Object.hasOwn(x,'verified_visits_today')&&!Object.hasOwn(x,'verified_sites_today')));
+ assert.ok(result.officers.every(x=>!Object.hasOwn(x,'actual_travel_km')&&!Object.hasOwn(x,'verified_visits_today')&&!Object.hasOwn(x,'verified_sites_today')&&!Object.hasOwn(x,'payable_km')&&!Object.hasOwn(x,'travel_mode')));
+ assert.ok(calls.every(x=>!/eligible_km|rate_per_km|petrol_amount|travel_mode/.test(x.columns)));
+ const mixedCalls=[];
+ const mixed=await retailHkMisOperations(mock(testData(),mixedCalls),scope,{state:'AP-2',presenceOnly:true});
+ assert.equal(mixed.officers.find(x=>x.employee_code==='AP2').payable_km,0);
+ assert.ok(mixed.officers.filter(x=>x.employee_code!=='AP2').every(x=>!Object.hasOwn(x,'payable_km')));
+ assert.deepEqual(mixedCalls.filter(x=>/eligible_km/.test(x.columns)).map(x=>x.codes),[['AP2']]);
 });
 
 test('AP Combined verifies cross-state current sites and verified visit counts without guessing or returning history',async()=>{
