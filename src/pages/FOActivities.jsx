@@ -3227,7 +3227,7 @@ function OperationsMap({
               </p>
               {pin.officers.map((officer) => (
                 presenceOnly ? (
-                  <div key={officer.id}><strong>{officer.name}</strong><p>{officer.presenceLabel}</p><p>{officer.currentSite}</p>
+                  <div key={officer.id}><strong>{officer.name}</strong><p>{officer.presenceLabel}</p><p>{officer.currentSite}</p>{officer.lastKnownPin ? <p>Last known location · {officer.lastSeen}</p> : null}
                     {officer.currentSiteCode && officer.currentSiteCode !== officer.currentSite ? <p>Store code: {officer.currentSiteCode}</p> : null}
                     {officer.showTravelSummary ? <p>Actual travel: {hkActualKmLabel(officer.actualKm)} · Visits: {officer.verifiedVisits ?? "—"}</p> : null}</div>
                 ) : <MapEmployeePopupCard key={officer.id} officer={officer} />
@@ -11582,7 +11582,7 @@ function HkMisOfficerPanel({officer,onClose,onHistory}) {
           className="focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-slate-200 text-xs font-black text-slate-500 hover:text-rose-600 dark:border-slate-700">×</button>
       </div>
       <dl className="space-y-2 p-4 text-xs font-semibold">
-        <div className="flex justify-between gap-3"><dt className="text-slate-500">Location</dt><dd>{officer.point?"Shown on map":"No current GPS location"}</dd></div>
+        <div className="flex justify-between gap-3"><dt className="text-slate-500">Location</dt><dd>{officer.lastKnownPin?"Last known location":officer.point?"Shown on map":"No recorded GPS location"}</dd></div>
         <div className="flex justify-between gap-3"><dt className="text-slate-500">Last update</dt><dd>{officer.lastSeen||"Not available"}</dd></div>
         <div className="flex justify-between gap-3"><dt className="text-slate-500">Current site</dt><dd className="text-right">{officer.currentSite||"No verified site"}</dd></div>
         {officer.currentSiteCode && officer.currentSiteCode!==officer.currentSite?<div className="flex justify-between gap-3"><dt className="text-slate-500">Store code</dt><dd>{officer.currentSiteCode}</dd></div>:null}
@@ -11714,7 +11714,8 @@ export function HkMisOperationsPresence() {
     const cur=typeof row.current_site==="string" ? row.current_site : "";
     const viewer=apCombined || row.viewer_details_allowed===true;
     const gpsOnly=viewer && row.pin_kind==="live_gps";
-    const point=(cur||gpsOnly) && row.online===true && typeof row.latitude==="number" && typeof row.longitude==="number"
+    const lastKnown=viewer && row.pin_kind==="last_known_gps";
+    const point=(lastKnown || (cur||gpsOnly) && row.online===true) && typeof row.latitude==="number" && typeof row.longitude==="number"
       ? normalizeCoordinates([row.latitude,row.longitude]) : null;
     return [{
       id:row.employee_code,employeeCode:row.employee_code,name:row.name,state:row.state,
@@ -11733,7 +11734,8 @@ export function HkMisOperationsPresence() {
         typeof site?.site_name==="string" && typeof site.site_code==="string" && site.site_code
           ? [{name:site.site_name,code:site.site_code,status:["Checked In","Checked Out"].includes(site.status)?site.status:""}] : []) : [],
       currentSiteCode:typeof row.current_site_code==="string" ? row.current_site_code : "",point,
-      lastSeen:row.last_seen_at ? formatTime(row.last_seen_at):null,
+      lastSeen:lastKnown && point && row.pin_observed_at ? formatDateTime(row.pin_observed_at) : row.last_seen_at ? formatTime(row.last_seen_at):null,
+      lastKnownPin:lastKnown && Boolean(point),
     }];
   }),[rows,state,apCombined]);
   const matchesStatus=officer=>statusFilter==="all" || (statusFilter==="online" && officer.online) ||
@@ -11852,7 +11854,7 @@ export function HkMisOperationsPresence() {
               className="focus-ring absolute right-5 top-5 z-[520] inline-flex items-center gap-2 rounded-lg border border-white/70 bg-white/95 px-4 py-2.5 text-xs font-black text-slate-700 shadow-lg backdrop-blur">
               <Maximize2 className="h-4 w-4" /> Fit All
             </button>
-            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">{"No fresh GPS locations to show for these officers."}</p>:null}
+            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">{"No recorded GPS locations to show for these officers."}</p>:null}
           </div>
         </div>
         <aside className={OPERATIONS_DIRECTORY}>

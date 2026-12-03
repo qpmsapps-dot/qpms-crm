@@ -30,6 +30,58 @@ const VERIFIED_SITE_LIST_LIMIT=20;
 const checkinNotCancelled=visit=>![visit.status,visit.visit_status]
   .some(value=>/CANCELLED|CANCELED|VOIDED|DELETED|REJECTED/i.test(String(value||'')));
 
+const validWorkCoordinates = (latitude, longitude, accuracy) =>
+  Number.isFinite(latitude) && Number.isFinite(longitude) && Number.isFinite(accuracy) &&
+  Math.abs(latitude)<=90 && Math.abs(longitude)<=180 && !(latitude===0 && longitude===0) &&
+  accuracy>0 && accuracy<=1000;
+
+// Read only one usable historical work fix per authorized officer. The roster is
+// enforced before any GPS read. Never expose the log, session or device payload.
+async function lastKnownWorkPins(client, codes, now) {
+  const pinned=new Map();
+  const today=indiaToday(new Date(now));
+  for(let offset=0;offset<codes.length;offset+=5){
+    const batch=codes.slice(offset,offset+5);
+    const candidateGroups=await Promise.all(batch.map(async code=>{
+      const result=await client.from('fo_location_logs')
+        .select('id,employee_code,fo_user_id,attendance_id,latitude,longitude,accuracy,captured_at,source,is_mocked')
+        .eq('employee_code',code).eq('source','mobile').eq('is_mocked',false)
+        .not('attendance_id','is',null).lte('captured_at',new Date(now).toISOString())
+        .gt('accuracy',0).lte('accuracy',1000)
+        .order('captured_at',{ascending:false}).order('id',{ascending:false}).limit(32);
+      return requireRows(result,'Last work locations').filter(row=>key(row.employee_code)===code &&
+        row.attendance_id && key(row.source)==='MOBILE' && row.is_mocked===false &&
+        validWorkCoordinates(numericReading(row.latitude),numericReading(row.longitude),numericReading(row.accuracy)));
+    }));
+    const candidates=candidateGroups.flat();
+    const ids=[...new Set(candidates.map(row=>row.attendance_id))];
+    if(!ids.length)continue;
+    const sessions=requireRows(await client.from('fo_attendance')
+      .select('id,employee_code,fo_user_id,attendance_date,login_time,logout_time,status,metadata')
+      .in('employee_code',batch).in('id',ids),'Last work location sessions');
+    const byId=new Map(sessions.map(row=>[row.id,row]));
+    for(const row of candidates){
+      const code=key(row.employee_code),session=byId.get(row.attendance_id),time=Date.parse(row.captured_at);
+      const owner=key(row.fo_user_id);
+      if(pinned.has(code)||!session||key(session.employee_code)!==code||!owner ||
+          ![code,key(session.fo_user_id)].includes(owner))continue;
+      const login=Date.parse(session.login_time),closed=Date.parse(session.logout_time);
+      const status=key(session.status),reopen=session.metadata;
+      if(/CANCELL?ED|REJECT|VOID|DELET/.test(status) ||
+          (!Number.isFinite(closed)&&(session.logout_time!=null||session.attendance_date!==today||status!=='ACTIVE')))continue;
+      const end=Math.min(Number.isFinite(closed)?closed:now,now);
+      if(!(time>=login && time<=end))continue;
+      if(reopen?.reopened_after_end_day===true||reopen?.reopen_count>0||reopen?.last_reopened_at||reopen?.previous_logout_time){
+        const previousEnd=Date.parse(reopen.previous_logout_time),restart=Date.parse(reopen.last_reopened_at);
+        if(!(previousEnd>=login&&restart>previousEnd&&restart<end) ||
+            !(time>=restart || Number(reopen.reopen_count)===1&&time<=previousEnd))continue;
+      }
+      pinned.set(code,{latitude:Number(row.latitude),longitude:Number(row.longitude),pin_observed_at:row.captured_at});
+    }
+  }
+  return pinned;
+}
+
 export async function retailHkMisOperations(client, access, input = {}) {
   if (access?.role !== 'MIS_HK') {
     throw Object.assign(Error('HK MIS access required.'), { statusCode: 403 });
@@ -237,5 +289,15 @@ export async function retailHkMisOperations(client, access, input = {}) {
       })),
     };
   }).sort((a,b) => a.state.localeCompare(b.state) || a.name.localeCompare(b.name));
+  // Explicit last-known pins supplement, never replace, a qualified live pin.
+  if(presenceOnly){
+    const fallbackCodes=officers.filter(officer=>officer.viewer_details_allowed && officer.latitude===null)
+      .map(officer=>officer.employee_code);
+    const lastKnown=await lastKnownWorkPins(client,fallbackCodes,Date.now());
+    for(const officer of officers){
+      const fallback=lastKnown.get(officer.employee_code);
+      if(fallback)Object.assign(officer,fallback,{pin_kind:'last_known_gps'});
+    }
+  }
   return {...scope,officers,location_type:'last_known'};
 }
