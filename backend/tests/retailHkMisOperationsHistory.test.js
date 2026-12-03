@@ -7,7 +7,8 @@ const access = (...states) => ({active:true, role:'MIS_HK', states});
 const combined = {map_scope:'ap-combined', employee_code:'FO1'};
 const profile = {employee_code:'FO1', role:'FO', business:'Reliance Retail', state:'AP', is_active:true, status:'Active'};
 const session = {id:'a1', employee_code:'FO1', attendance_date:'2026-12-03', login_time:'2026-12-02T18:35:00Z',
-  actual_travel_km:'12.3', payable_km:999, updated_at:'2026-12-03T06:00:00Z'};
+  actual_travel_km:'12.3', eligible_km:'8.5', rate_per_km:4, petrol_amount:'36.23', travel_mode:'own_vehicle',
+  payable_km:999, updated_at:'2026-12-03T06:00:00Z'};
 const visit = {id:'v1', employee_code:'FO1', attendance_id:'a1', business:'Retail', state:'KL',
   site_code:'STORE-A', site_name:'untrusted name', retail_store_id:'s1', check_in_time:'2026-12-02T18:45:00Z',
   check_out_time:'2026-12-02T18:50:00Z', status:'Checked Out', latitude:22, money:99};
@@ -40,7 +41,7 @@ const invoke = (client, actor=access('AP-1','AP-2'), input=combined) => history(
 test('dual AP grants default to current IST date and expose only canonical site, recorded KM and times', async()=>{
   const result = await invoke(db());
   assert.deepEqual(result, {employee_code:'FO1', state:null, map_scope:'ap-combined', from:'2026-12-03', to:'2026-12-03', days:[
-    {date:'2026-12-03',actual_travel_km:12.3,visits:[{site_code:'STORE-A',site_name:'Canonical Store',status:'Checked Out',
+    {date:'2026-12-03',actual_travel_km:12.3,payable_km:8.5,rate_per_km:4,petrol_amount:36.23,travel_mode:'own_vehicle',visits:[{site_code:'STORE-A',site_name:'Canonical Store',status:'Checked Out',
       check_in_time:'2026-12-02T18:45:00.000Z',check_out_time:'2026-12-02T18:50:00.000Z'}]},
   ]});
 });
@@ -101,4 +102,11 @@ test('duplicate canonical store codes and ambiguous unlinked attendance cannot v
 test('reads subsequent deterministic pages without silent truncation or exposing raw record IDs',async()=>{
   const visits=Array.from({length:251},(_,i)=>({...visit,id:String(i).padStart(3,'0')}));
   assert.equal((await invoke(db({fo_site_visits:visits}))).days[0].visits.length,251);
+});
+
+test('History preserves explicit zero and never imputes a missing stored allowance or mode',async()=>{
+  const client=db({fo_attendance:[{...session,eligible_km:0,rate_per_km:'  ',petrol_amount:null,travel_mode:'fake mode'}]});
+  const result=await invoke(client,undefined,{...combined,from:'2026-12-02'});
+  assert.deepEqual(result.days.map(d=>[d.payable_km,d.rate_per_km,d.petrol_amount,d.travel_mode]),
+    [[null,null,null,null],[0,null,null,null]]);
 });

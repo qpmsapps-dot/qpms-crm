@@ -2416,6 +2416,8 @@ function OfficerDirectoryRow({ officer, selected, onSelect, presenceOnly = false
               {officer.showTravelSummary ? <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 dark:border-slate-800">
                 <span>Actual travel: <strong>{hkActualKmLabel(officer.actualKm)}</strong></span>
                 <span>Verified visits: <strong>{officer.verifiedVisits ?? "—"}</strong></span>
+                <span>Payable KM: <strong>{hkActualKmLabel(officer.payableKm)}</strong></span>
+                <span>Petrol: <strong>{hkAmountLabel(officer.petrolAmount)}</strong></span>
               </p> : null}
             </div>
           ) : <>
@@ -2939,7 +2941,8 @@ function MapViewport({ pins, sitePins, routeLines, expanded, command, presenceOn
         });
         return;
       }
-      applyCommand((activeMap) => activeMap.flyTo(coordinates, 15, { duration: 0.55 }));
+      applyCommand(activeMap=>presenceOnly ? activeMap.setView(coordinates,15,{animate:false})
+        : activeMap.flyTo(coordinates,15,{duration:0.55}));
       return;
     }
 
@@ -2949,7 +2952,7 @@ function MapViewport({ pins, sitePins, routeLines, expanded, command, presenceOn
       if (points.length === 1) {
         safelyUseMap((activeMap) => activeMap.flyTo(points[0], 14, { duration: 0.45 }));
       } else if (points.length > 1) {
-        safelyUseMap((activeMap) => activeMap.fitBounds(points, { padding: [56, 56], maxZoom: 15 }));
+        applyCommand((activeMap) => activeMap.fitBounds(points, {padding:[56,56],maxZoom:15,...(presenceOnly?{animate:false}:{})}));
       } else {
         console.warn("[Operations Map] Fit Route skipped: no valid coordinates");
       }
@@ -2958,11 +2961,12 @@ function MapViewport({ pins, sitePins, routeLines, expanded, command, presenceOn
 
     if (command.type === "fit-all") {
       if (validPinPoints.length === 1) {
-        applyCommand((activeMap) => activeMap.flyTo(validPinPoints[0], 13, { duration: 0.45 }));
+        applyCommand(activeMap=>presenceOnly ? activeMap.setView(validPinPoints[0],13,{animate:false})
+          : activeMap.flyTo(validPinPoints[0],13,{duration:0.45}));
       } else if (validPinPoints.length > 1) {
         applyCommand((activeMap) => activeMap.fitBounds(
           validPinPoints,
-          { padding: [44, 44], maxZoom: 13 },
+          {padding:[44,44],maxZoom:13,...(presenceOnly?{animate:false}:{})},
         ));
       } else if(presenceOnly) {
         applyCommand((activeMap) => activeMap.setView(SOUTH_INDIA_CENTER,6));
@@ -3068,6 +3072,7 @@ function OperationsMap({
   onSelectOfficer,
   onCloseSelection,
   presenceOnly = false,
+  allowPresenceRoute = false,
 }) {
   // TODO: optional Google Maps provider switch using Google Maps JS API key
   const tileUrl =
@@ -3142,6 +3147,8 @@ function OperationsMap({
       zoom={6}
       minZoom={5}
       scrollWheelZoom
+      zoomAnimation={!presenceOnly}
+      fadeAnimation={!presenceOnly}
       className={`h-full w-full ${mapTheme === "dark" ? "fo-map-dark" : "fo-map-light"}`}
       attributionControl
     >
@@ -3155,7 +3162,7 @@ function OperationsMap({
         presenceOnly={presenceOnly}
       />
       <MapBackgroundClose onClose={onCloseSelection} />
-      {!presenceOnly && showRoutes
+      {(!presenceOnly || allowPresenceRoute) && showRoutes
         ? safeRouteLines.map((route) => (
             <Polyline
               key={route.id}
@@ -3170,7 +3177,7 @@ function OperationsMap({
             />
           ))
         : null}
-      {!presenceOnly && showRoutes && routeTrailMessage ? (
+      {(!presenceOnly || allowPresenceRoute) && showRoutes && routeTrailMessage ? (
         <div className="pointer-events-none absolute bottom-4 left-1/2 z-[500] -translate-x-1/2 rounded-lg border border-amber-200 bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-sm">
           {routeTrailMessage}
         </div>
@@ -11554,8 +11561,10 @@ function OperationsWorkspaceHeader({ children }) {
 
 // Reuse the standard Operations presentation, never mount its full-access data
 // controller in HK MIS. The server must return an explicitly scoped presence report.
-const hkActualKmLabel=value=>typeof value==="number" && Number.isFinite(value) && value>=0
+const hkReading=value=>typeof value==="number" && Number.isFinite(value) && value>=0?value:null;
+const hkActualKmLabel=value=>hkReading(value)!==null
   ? `${value.toLocaleString("en-IN",{maximumFractionDigits:2})} km` : "Not available";
+const hkAmountLabel=value=>hkReading(value)!==null?formatCurrency(value):"Not available";
 
 function HkMisOfficerPanel({officer,onClose,onHistory}) {
   if(!officer)return null;
@@ -11580,9 +11589,15 @@ function HkMisOfficerPanel({officer,onClose,onHistory}) {
         {officer.showTravelSummary ? <>
           <div className="flex justify-between gap-3"><dt className="text-slate-500">Actual travel today</dt><dd>{hkActualKmLabel(officer.actualKm)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-slate-500">Verified visits today</dt><dd>{officer.verifiedVisits??"Not available"}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Travel mode</dt><dd>{officer.savedMode ? travelModeLabel(officer.savedMode) : "Not available"}</dd></div>
+          <div className="grid grid-cols-3 gap-2 pt-2">
+            <div className="rounded-lg bg-emerald-50 p-2 text-center text-emerald-800"><dt>Payable KM</dt><dd className="font-black">{hkActualKmLabel(officer.payableKm)}</dd></div>
+            <div className="rounded-lg bg-blue-50 p-2 text-center text-blue-800"><dt>Saved rate / km</dt><dd className="font-black">{hkAmountLabel(officer.savedRate)}</dd></div>
+            <div className="rounded-lg bg-amber-50 p-2 text-center text-amber-900"><dt>Petrol amount</dt><dd className="font-black">{hkAmountLabel(officer.petrolAmount)}</dd></div>
+          </div>
         </> : null}
       </dl>
-      {officer.showTravelSummary ? <button type="button" onClick={onHistory} className="focus-ring mx-4 mb-3 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-qpms-700 dark:border-slate-700 dark:text-blue-300">Open history and report</button>:null}
+      {officer.showTravelSummary ? <button type="button" onClick={onHistory} className="focus-ring mx-4 mb-3 w-[calc(100%-2rem)] rounded-lg bg-qpms-700 px-3 py-2.5 text-sm font-black text-white hover:bg-qpms-800">Detailed View</button>:null}
       {officer.showTravelSummary && officer.verifiedSites.length ? <section aria-label="Sites visited today" className="border-t border-slate-100 px-4 py-3 dark:border-slate-800">
         <h4 className="text-xs font-black text-slate-700 dark:text-slate-100">Sites visited today</h4>
         <ol className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs text-slate-700 dark:text-slate-300">
@@ -11596,6 +11611,41 @@ function HkMisOfficerPanel({officer,onClose,onHistory}) {
   </section>;
 }
 
+function HkMisOfficerDetailsPage({officer,state,onBack}) {
+  const heading=useRef(null);
+  useEffect(()=>{heading.current?.focus();},[]);
+  return <section aria-label="Field officer detailed view" className="space-y-3">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex min-w-0 items-start gap-3">
+        <OperationsAvatar officer={officer} size="h-11 w-11" />
+        <div>
+          <p className="text-xs font-semibold text-slate-500">Operations / Detailed View</p>
+          <h1 ref={heading} tabIndex={-1} className="text-xl font-black text-slate-950 dark:text-white">{officer.name}</h1>
+          <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300">{officer.employeeCode} · Field Officer · {officer.state}</p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> HK MIS · View only</span>
+        <button type="button" onClick={onBack} className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">
+          <ChevronLeft className="h-4 w-4" /> Back to Operations
+        </button>
+      </div>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Officer overview">
+      <DetailSummaryCard icon={RadioTower} label="Current status" value={officer.presenceLabel} hint={officer.lastSeen?`Last update ${officer.lastSeen}`:"No recent update"} tone="blue" />
+      <DetailSummaryCard icon={MapPin} label="Current verified site" value={officer.currentSite||"No verified site"} hint={officer.currentSiteCode||"Only verified check-ins are shown"} tone="purple" />
+      <DetailSummaryCard icon={Navigation2} label="Actual travel today" value={hkActualKmLabel(officer.actualKm)} hint="Recorded distance · not payable KM" tone="green" />
+      <DetailSummaryCard icon={ClipboardList} label="Verified visits today" value={officer.verifiedVisits==null?"—":String(officer.verifiedVisits)} hint={officer.point?"Live pin available on Operations map":"No current GPS pin; visit history is still available"} tone="blue" />
+    </div>
+    <div className="grid gap-3 sm:grid-cols-3" aria-label="Recorded travel claim">
+      <DetailSummaryCard icon={Route} label="Payable KM" value={hkActualKmLabel(officer.payableKm)} hint="Stored attendance value" tone="green" />
+      <DetailSummaryCard icon={Bike} label="Saved rate per km" value={hkAmountLabel(officer.savedRate)} hint={officer.savedMode?travelModeLabel(officer.savedMode):"Recorded rate"} tone="blue" />
+      <DetailSummaryCard icon={Fuel} label="Petrol amount" value={hkAmountLabel(officer.petrolAmount)} hint="Stored amount · view only" tone="amber" />
+    </div>
+    <HkMisOfficerHistory officer={officer} state={state} fullPage />
+  </section>;
+}
+
 export function HkMisOperationsPresence() {
   usePageTitle("Operations");
   const [access, setAccess] = useState(null);
@@ -11604,10 +11654,12 @@ export function HkMisOperationsPresence() {
   const [report, setReport] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [selected, setSelected] = useState("");
-  const [historyOfficer, setHistoryOfficer] = useState("");
+  const [detailedOfficer, setDetailedOfficer] = useState("");
   const [mapCommand, setMapCommand] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  const [verifiedRoute, setVerifiedRoute] = useState(null);
   const apCombined = state==="ap-combined";
   const hasBothAp = access?.states.includes("AP-1") && access.states.includes("AP-2");
   useEffect(() => {
@@ -11671,7 +11723,11 @@ export function HkMisOperationsPresence() {
       operationalStatus:cur?"ON_SITE":row.active_today===true?"ACTIVE_STATIONARY":row.day_status==="Ended Day"?"ENDED":"NOT_STARTED",
       active:row.active_today===true,online:row.online===true,currentSite:cur,
       showTravelSummary:viewer,
-      actualKm:viewer && typeof row.actual_travel_km==="number" && Number.isFinite(row.actual_travel_km) && row.actual_travel_km>=0 ? row.actual_travel_km : null,
+      actualKm:viewer ? hkReading(row.actual_travel_km) : null,
+      payableKm:viewer ? hkReading(row.payable_km) : null,
+      savedRate:viewer ? hkReading(row.rate_per_km) : null,
+      petrolAmount:viewer ? hkReading(row.petrol_amount) : null,
+      savedMode:viewer && typeof row.travel_mode==="string" && row.travel_mode ? row.travel_mode : null,
       verifiedVisits:viewer && Number.isInteger(row.verified_visits_today) && row.verified_visits_today>=0 ? row.verified_visits_today : null,
       verifiedSites:viewer && Array.isArray(row.verified_sites_today) ? row.verified_sites_today.slice(0,20).flatMap(site=>
         typeof site?.site_name==="string" && typeof site.site_code==="string" && site.site_code
@@ -11680,30 +11736,60 @@ export function HkMisOperationsPresence() {
       lastSeen:row.last_seen_at ? formatTime(row.last_seen_at):null,
     }];
   }),[rows,state,apCombined]);
-  const filtered=officers.filter(officer=>`${officer.name} ${officer.employeeCode}`.toLowerCase().includes(search.trim().toLowerCase()));
-  const visibleOnMap=officers;
+  const matchesStatus=officer=>statusFilter==="all" || (statusFilter==="online" && officer.online) ||
+    (statusFilter==="active" && officer.active) || (statusFilter==="site" && officer.currentSite) ||
+    (statusFilter==="not-started" && officer.operationalStatus==="NOT_STARTED");
+  const visibleOnMap=officers.filter(matchesStatus);
+  const canReadSelectedRoute=visibleOnMap.some(officer=>officer.id===selected && officer.showTravelSummary);
+  useEffect(()=>{
+    if(!selected || !canReadSelectedRoute)return;
+    const abort=new AbortController();
+    const params=apCombined?{map_scope:"ap-combined",employee_code:selected}:{state,employee_code:selected};
+    authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations/route`,params,signal:abort.signal}).then(({data})=>{
+      if(abort.signal.aborted)return;
+      const result=data?.result;
+      const routeScope=apCombined?result?.map_scope==="ap-combined" && result.state===null:result?.state===state && result.map_scope===null;
+      if(!routeScope || result.employee_code!==selected || !Array.isArray(result.route_segments))return;
+      const lines=result.route_segments.flatMap((points,index)=>{
+        if(!Array.isArray(points))return [];
+        const path=points.map(normalizeCoordinates);
+        return path.length>=2 && path.every(Boolean)?[{id:`verified-route-${index}`,positions:path,color:"#16a34a"}]:[];
+      });
+      setVerifiedRoute({state,code:selected,lines});
+      if(lines.length)setMapCommand({type:"fit-route"});
+    }).catch(()=>{if(!abort.signal.aborted)setVerifiedRoute(null);});
+    return ()=>abort.abort();
+  },[apCombined,canReadSelectedRoute,selected,state]);
+  const currentRoute=verifiedRoute?.state===state && verifiedRoute.code===selected?verifiedRoute.lines:HK_PRESENCE_EMPTY;
+  const filtered=visibleOnMap.filter(officer=>`${officer.name} ${officer.employeeCode}`.toLowerCase().includes(search.trim().toLowerCase()));
   const pins=visibleOnMap.flatMap(officer=>officer.point?[{
     id:officer.id,state:{state:apCombined?"AP Combined":state},officers:[{...officer,isSelected:officer.id===selected}],coordinates:officer.point,
     color:foMarkerColor(officer),
   }]:[]);
   function chooseOfficer(id){
+    if(selected!==id)setVerifiedRoute(null);
     setSelected(id);
-    if(historyOfficer!==id)setHistoryOfficer("");
+    if(detailedOfficer!==id)setDetailedOfficer("");
     const officer=visibleOnMap.find(item=>item.id===id);
     setMapCommand(officer?.point ? {type:"current-location",coordinates:officer.point} : {type:"fit-all"});
   }
   function closeOfficer(){
     setSelected("");
-    setHistoryOfficer("");
+    setDetailedOfficer("");
+    setVerifiedRoute(null);
     setMapCommand({type:"fit-all"});
   }
-  const map = (full)=><OperationsMap key={state} pins={pins} sitePins={HK_PRESENCE_EMPTY} routeLines={HK_PRESENCE_EMPTY}
-    expanded={full} showSites={false} showRoutes={false} mapTheme="light" command={mapCommand}
-    onSelectOfficer={chooseOfficer} onCloseSelection={selected?closeOfficer:undefined} presenceOnly />;
+  const map = (full)=><OperationsMap key={state} pins={pins} sitePins={HK_PRESENCE_EMPTY} routeLines={currentRoute}
+    expanded={full} showSites={false} showRoutes={currentRoute.length>0} mapTheme="light" command={mapCommand}
+    onSelectOfficer={chooseOfficer} onCloseSelection={selected?closeOfficer:undefined} presenceOnly allowPresenceRoute />;
   const selectedVisible=officers.find(officer=>officer.id===selected);
   const showTeamKm=apCombined||officers.some(o=>o.showTravelSummary);
   const measuredKm=officers.filter(officer=>officer.actualKm!==null);
   const teamToday=measuredKm.length?measuredKm.reduce((total,officer)=>total+officer.actualKm,0):null;
+  const recordedPayable=visibleOnMap.filter(o=>o.payableKm!==null);
+  const recordedPetrol=visibleOnMap.filter(o=>o.petrolAmount!==null);
+  const detailed=officers.find(officer=>officer.id===detailedOfficer && officer.showTravelSummary);
+  if(detailed)return <HkMisOfficerDetailsPage key={`${state}-${detailed.id}`} officer={detailed} state={state} onBack={closeOfficer} />;
   return <div className="space-y-3">
     <OperationsWorkspaceHeader>
       <button className="focus-ring grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-qpms-700" type="button"
@@ -11711,25 +11797,45 @@ export function HkMisOperationsPresence() {
       <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> HK MIS · View only</span>
     </OperationsWorkspaceHeader>
     <section className={OPERATIONS_FILTER_CARD}>
-      <label className="block max-w-xs">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <label>
         <span className="text-[11px] font-bold uppercase text-slate-500">State</span>
         <select aria-label="Operations state" value={state} disabled={!access} onChange={event=>{
-          setState(event.target.value);setSelected("");setHistoryOfficer("");setMapCommand(null);
+          setState(event.target.value);setSelected("");setDetailedOfficer("");setVerifiedRoute(null);setMapCommand(null);
         }} className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 dark:bg-slate-950 dark:text-slate-100">
           {hasBothAp?<option value="ap-combined">AP Combined</option>:null}
           {(access?.states || []).map(code=><option key={code}>{code}</option>)}
         </select>
       </label>
+      <label>
+        <span className="text-[11px] font-bold uppercase text-slate-500">Business</span>
+        <input value="Reliance Retail" readOnly className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm dark:bg-slate-900" />
+      </label>
+      <label>
+        <span className="text-[11px] font-bold uppercase text-slate-500">Role</span>
+        <input value="Field Officers only" readOnly className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm dark:bg-slate-900" />
+      </label>
+      <label>
+        <span className="text-[11px] font-bold uppercase text-slate-500">Status</span>
+        <select value={statusFilter} onChange={event=>{setStatusFilter(event.target.value);closeOfficer();}}
+          className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:bg-slate-950">
+          <option value="all">All Status</option><option value="active">Active Today</option><option value="online">Online</option>
+          <option value="site">On Site</option><option value="not-started">Not Started</option>
+        </select>
+      </label>
+      </div>
     </section>
     {loadError ? <p role="alert" className="text-sm font-semibold text-rose-700">{loadError}</p>:null}
     {!loadError && report?.state!==state ? <p role="status">Loading authorized Operations data…</p>:null}
-    <div className={`grid gap-3 sm:grid-cols-2 ${showTeamKm?"xl:grid-cols-5":"xl:grid-cols-4"}`}>
+    <div className={`grid gap-3 sm:grid-cols-2 ${showTeamKm?"xl:grid-cols-7":"xl:grid-cols-4"}`}>
       <FleetKpi label="Total Field Users" value={officers.length} icon={UserRoundCheck} tone="blue" />
       <FleetKpi label="Active Today" value={officers.filter(o=>o.active).length} icon={RadioTower} tone="green" />
       <FleetKpi label="Online" value={officers.filter(o=>o.online).length} icon={Bike} tone="blue" />
       <FleetKpi label="On Site" value={officers.filter(o=>o.currentSite).length} icon={MapPin} tone="purple" />
       {showTeamKm?<FleetKpi label={apCombined?"AP Actual Travel Today":"Team Actual Travel Today"} value={hkActualKmLabel(teamToday)} icon={Navigation2} tone="blue"
         hint={`${measuredKm.length} of ${officers.length} officers measured`} />:null}
+      {showTeamKm?<FleetKpi label="Payable KM" value={hkActualKmLabel(recordedPayable.length?recordedPayable.reduce((n,o)=>n+o.payableKm,0):null)} icon={Route} tone="green" />:null}
+      {showTeamKm?<FleetKpi label="Petrol Amount" value={hkAmountLabel(recordedPetrol.length?recordedPetrol.reduce((n,o)=>n+o.petrolAmount,0):null)} icon={Fuel} tone="amber" />:null}
     </div>
     <section className={OPERATIONS_SECTION}>
       <div className={OPERATIONS_GRID}>
@@ -11759,10 +11865,14 @@ export function HkMisOperationsPresence() {
             <Search className="absolute left-7 top-7 h-4 w-4 text-slate-400" />
             <input aria-label="Search field officers" placeholder="Search field officers" value={search} onChange={event=>setSearch(event.target.value)} className={OPERATIONS_DIRECTORY_SEARCH} />
           </label>
-          <HkMisOfficerPanel officer={selectedVisible} onClose={closeOfficer} onHistory={()=>setHistoryOfficer(selected)} />
-          {selectedVisible?.showTravelSummary && historyOfficer===selected ? <HkMisOfficerHistory key={`${state}-${selected}`} officer={selectedVisible} state={state} onClose={()=>setHistoryOfficer("")} />:null}
+          <HkMisOfficerPanel officer={selectedVisible} onClose={closeOfficer} onHistory={()=>setDetailedOfficer(selected)} />
           <div className={OPERATIONS_DIRECTORY_LIST}>
-            {filtered.map(officer=><OfficerDirectoryRow key={officer.id} officer={officer} selected={selected===officer.id} onSelect={()=>chooseOfficer(officer.id)} presenceOnly />)}
+            {filtered.map(officer=><div key={officer.id} className="pb-1">
+              <OfficerDirectoryRow officer={officer} selected={selected===officer.id} onSelect={()=>chooseOfficer(officer.id)} presenceOnly />
+              {officer.showTravelSummary ? <button type="button" onClick={()=>setDetailedOfficer(officer.id)}
+                aria-label={`Detailed View: ${officer.name}`}
+                className="focus-ring ml-2 rounded-md px-2 py-1 text-xs font-bold text-qpms-700 hover:bg-qpms-50 dark:text-blue-300 dark:hover:bg-slate-800">Detailed View <ChevronRight className="inline h-3 w-3" /></button>:null}
+            </div>)}
             {report?.state===state && !filtered.length ? <p className="m-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm font-semibold text-slate-500">No field officers match these filters.</p>:null}
           </div>
         </aside>

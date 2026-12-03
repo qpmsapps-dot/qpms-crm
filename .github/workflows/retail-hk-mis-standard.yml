@@ -31,7 +31,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
       - name: Verify Attendance and Operations scope and reject mutations
-        run: node --test backend/tests/retailHkMisStandard.test.js backend/tests/retailHkMisOperationsService.test.js backend/tests/retailHkMisApCombined.test.js backend/tests/retailHkMisOperationsHistory.test.js backend/tests/retailMisIssue139.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/retailMonthlyAop.test.js
+        run: node --test backend/tests/retailHkMisStandard.test.js backend/tests/retailHkMisOperationsService.test.js backend/tests/retailHkMisApCombined.test.js backend/tests/retailHkMisOperationsHistory.test.js backend/tests/retailHkMisOperationsRouteService.test.js backend/tests/retailMisIssue139.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/retailMonthlyAop.test.js
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config playwright.hk-mis.config.js
