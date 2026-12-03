@@ -21,6 +21,8 @@ export async function retailHkMisOperations(client, access, input = {}) {
     throw Object.assign(Error('Outside assigned Operations state.'), {statusCode:403});
   }
   const states = requestedState ? [requestedState] : grantedStates;
+  // AP HK MIS is a presence-only view, including on the legacy URL.
+  const presenceOnly = grantedStates.some(state=>['AP-1','AP-2'].includes(state));
   if (!states.length) throw Object.assign(Error('No authorized state.'), { statusCode: 403 });
 
   // Employee business must be explicitly Reliance Retail, never generic
@@ -45,7 +47,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
     &&key(profile.employee_code)&&officerStates(profile).length);
 
   const date = indiaToday();
-  if (!profiles.length) return { date, states, officers: [], read_only: true };
+  if (!profiles.length) return { date, states, officers: [], read_only: true, presence_only: presenceOnly };
   const codes = [...new Set(profiles.map(p => key(p.employee_code)))];
   const start = new Date(date + 'T00:00:00+05:30');
   const end = new Date(start.getTime() + 86400000);
@@ -117,22 +119,26 @@ export async function retailHkMisOperations(client, access, input = {}) {
     // AP roster membership is shared, but GPS is not a state grant. For a
     // generic AP officer, show a point only during a live, authorized visit
     // with the exact current visit ID; between visits, show presence only.
-    const locationInScope = key(profile.state)!=='AP' || (online && live?.active_site_visit_id &&
-      ownVisits.some(visit=>visit.id===live.active_site_visit_id && !visit.check_out_time));
+    const currentVisit = online && live?.active_site_visit_id
+      ? ownVisits.find(visit=>visit.id===live.active_site_visit_id && !visit.check_out_time) : null;
+    const locationInScope = !presenceOnly || Boolean(currentVisit);
     const validCoordinates = locationInScope && Number.isFinite(latitude) && Number.isFinite(longitude)
       && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-    return {
+    const summary = {
       employee_code: code,
       name: profile.full_name || profile.display_name || code,
       state: officerStates(profile).sort().join(' / '),
       active_today,
       online,
       day_status: ended ? 'Ended Day' : started ? 'Active Today' : 'Not Started',
-      start_time: a?.login_time || null,
-      end_time: a?.logout_time || null,
       last_seen_at: lastSeen,
       latitude: validCoordinates ? latitude : null,
       longitude: validCoordinates ? longitude : null,
+    };
+    if (presenceOnly) return {...summary, current_site: currentVisit?.site_name || null};
+    return {...summary,
+      start_time: a?.login_time || null,
+      end_time: a?.logout_time || null,
       visited_count: distinctSites(ownVisits),
       visits: ownVisits.map(v => ({
         site_name: v.site_name || 'Site not recorded',
@@ -143,5 +149,5 @@ export async function retailHkMisOperations(client, access, input = {}) {
       })),
     };
   }).sort((a,b) => a.state.localeCompare(b.state) || a.name.localeCompare(b.name));
-  return { date, states, officers, read_only: true, location_type: 'last_known' };
+  return { date, states, officers, read_only: true, presence_only: presenceOnly, location_type: 'last_known' };
 }

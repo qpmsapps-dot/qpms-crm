@@ -22,7 +22,7 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
   if(path.endsWith('/hk-standard/attendance'))return send({result:{available_states:allowed,scope:'hk-mis',cutoff:today,can_upload:false,total:{complete:true},states:[],stores:[],trend:[]}});
   if(path.endsWith('/hk-standard/cleaning'))return send({report:{from,to,stores,submissions:[],schedules:null}});
   if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
-  if(path.endsWith('/hk-operations'))return send({result:{date:today,states:allowed,officers:[],read_only:true}});
+  if(path.endsWith('/hk-operations'))return send({result:{date:today,states:allowed,officers:[{employee_code:'fixture',name:'AP Field Officer',day_status:'Active Today',online:true,current_site:'Fixture AP Site'}],read_only:true,presence_only:true}});
   if(path.endsWith('/stores'))return send({result:stores.filter(s=>s.state===state)});
   return send({result:{}});
  });
@@ -38,6 +38,9 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(page).toHaveURL(/\/reliance-retail\/operations$/);
  await expect(page.getByRole('heading',{name:'Operations',exact:true,level:1})).toBeVisible();
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-operations'))).toBe(true);
+ await expect(page.getByText('At Fixture AP Site')).toBeVisible();
+ await expect(page.getByText("Today's site visits")).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Excel'})).toHaveCount(0);
  const nav=page.locator('aside nav');
  for(const [label,path] of [['Dashboard','dashboard'],['Training','training-hk'],['Deep Cleaning','cleaning']]){
    await expect(nav.getByRole('link',{name:label,exact:true})).toHaveAttribute('href','/reliance-retail/mis/'+path);

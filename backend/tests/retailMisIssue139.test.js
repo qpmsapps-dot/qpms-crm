@@ -42,7 +42,11 @@ test('AP visits require unique canonical Store Code and authorized region; GPS h
  rows.fo_site_visits=[visit('A1',{id:'visit-ap1'}),visit('A2',{state:'AP-1'}),visit('UNKNOWN',{state:'AP-1'}),visit('A1',{state:'AP-1',retail_store_id:'wrong'}),visit('A2',{id:'visit-ap2'}),visit('UNKNOWN'),visit('A1',{business:'Standalone'}),visit('A1',{retail_store_id:'wrong'})];
  const result=await retailHkMisOperations(client(rows,calls),access(['AP-1']));
  assert.equal(result.officers[0].active_today,true);assert.equal(result.officers[0].online,true);
- assert.equal(result.officers[0].visited_count,1);assert.equal(result.officers[0].visits.length,1);
+ assert.equal(result.presence_only,true);
+ assert.equal(result.officers[0].current_site,'A1');
+ assert.ok(!('visits' in result.officers[0]));
+ assert.ok(!('start_time' in result.officers[0]));
+ assert.ok(!('end_time' in result.officers[0]));
  assert.equal(result.officers[0].latitude,15);
  assert.equal((await retailHkMisOperations(client(rows),access(['AP-2']))).officers[0].latitude,null);
  rows.fo_live_status[0].active_site_visit_id='visit-ap2';
@@ -53,7 +57,7 @@ test('AP visits require unique canonical Store Code and authorized region; GPS h
  assert.ok(!/route_km|petrol|eligible_km|rate_per_km|amount|travel_mode|check_in_latitude/i.test(JSON.stringify(result)));
  assert.ok(calls.every(row=>!/route_km|petrol|eligible_km|rate_per_km|amount|travel_mode/i.test(row.columns)));
  rows.reliance_retail_store_master.push({id:'duplicate',store_code:'A1',state:'AP-2'});
- assert.equal((await retailHkMisOperations(client(rows),access(['AP-1']))).officers[0].visited_count,0);
+ assert.equal((await retailHkMisOperations(client(rows),access(['AP-1']))).officers[0].current_site,null);
 });
 for(const state of ['TN','PY','KA','KL','TG'])test(state+' direct FO reporting stays scoped and nonfinancial',async()=>{
  const rows={profiles:[fo('FO-OWN',state),fo('FO-OUT','AP')]};
