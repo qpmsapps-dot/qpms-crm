@@ -1,3 +1,5 @@
+import './retailExecutive.css';
+import './retailCompact.css';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -173,7 +175,7 @@ function AttendanceView({ report }) {
 }
 function OperationsView({ report }) {
   const [selected, setSelected] = useState('');
-  const officers = report?.officers || [];
+  const officers = report?.officers || [], presenceOnly=report?.presence_only===true;
   const current = officers.find(fo=>fo.employee_code===selected) || officers[0];
   const points = officers.filter(fo=>fo.latitude != null && fo.longitude != null);
   const center = stateCenters[report?.states?.[0]] || [13, 79];
@@ -181,11 +183,11 @@ function OperationsView({ report }) {
     {label:'Reliance Retail FOs',value:fmt(officers.length)},
     {label:'Active Today',value:fmt(officers.filter(x=>x.active_today).length)},
     {label:'Online (Recent GPS)',value:fmt(officers.filter(x=>x.online).length)},
-    {label:'Sites Visited Today',value:fmt(officers.reduce((n,x)=>n+x.visited_count,0))},
+    ...(!presenceOnly?[{label:'Sites Visited Today',value:fmt(officers.reduce((n,x)=>n+x.visited_count,0))}]:[]),
   ]}/>
     <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
       <section className={CARD}><h2 className="mb-3 font-semibold">Last known FO locations</h2>
-        <p className="mb-3 text-xs text-slate-500">Pins show the most recent reported GPS position, not necessarily a live position.</p>
+        <p className="mb-3 text-xs text-slate-500">{presenceOnly?'Pins are shown only for current, verified site visits in your region.':'Pins show the most recent reported GPS position, not necessarily a live position.'}</p>
         <div className="h-[450px] overflow-hidden rounded-xl">
           <MapContainer key={report?.states?.[0]} center={center} zoom={7} scrollWheelZoom={false} className="h-full w-full">
             <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
@@ -203,16 +205,21 @@ function OperationsView({ report }) {
           <button key={fo.employee_code} className={'w-full rounded-lg border p-3 text-left text-sm '+(current?.employee_code===fo.employee_code?'border-blue-600 bg-blue-50 dark:bg-slate-800':'border-slate-200 dark:border-slate-700')}
             onClick={()=>setSelected(fo.employee_code)}>
             <span className="block font-semibold">{fo.name} · {fo.employee_code}</span>
-            <span className="text-xs text-slate-500">{fo.day_status} · {fo.visited_count} sites visited</span>
+            <span className="text-xs text-slate-500">{fo.day_status} · {presenceOnly ? (fo.current_site || (fo.online?'Online · no verified site':'No current site')) : `${fo.visited_count} sites visited`}</span>
           </button>)}</div>
         {current && <div className="mt-4 border-t pt-3 dark:border-slate-700">
           <h3 className="font-semibold">{current.name}</h3>
+          {presenceOnly ? <>
+            <p className="text-sm text-slate-500">{current.current_site ? `At ${current.current_site}` : current.online ? 'Online · no verified current site' : current.day_status}</p>
+            <p className="text-sm text-slate-500">Last seen: {dayTime(current.last_seen_at)}</p>
+          </> : <>
           <p className="text-sm text-slate-500">Start: {dayTime(current.start_time)} · End: {dayTime(current.end_time)}</p>
           <p className="text-sm text-slate-500">Last location: {dayTime(current.last_seen_at)}</p>
           <h4 className="mt-3 font-semibold">Today's site visits</h4>
           <div className="max-h-48 overflow-y-auto text-sm">{(current.visits||[]).map((v,i)=><div key={i} className="border-b py-2 dark:border-slate-700">
             <strong>{v.site_name}</strong><p>{v.status} · In: {dayTime(v.check_in_time)} · Out: {dayTime(v.check_out_time)}</p>
           </div>)}{!current.visits?.length && <p className="text-slate-500">No recorded site visits today.</p>}</div>
+          </>}
         </div>}
       </section>
     </div></>;
@@ -272,6 +279,7 @@ function RecordsView({ report, module }) {
 
 function excelRows(module, report) {
   if(module==='attendance-hk')return {name:'HK Attendance',headers:['Store Code','Store','State','HK Actual','HK Target','HK Attendance %','Coverage'],rows:(report?.summary?.stores||[]).map(r=>[r.store_code,r.store_name,r.state,r.hk_actual,r.missing_aop?.length?'N/A':r.hk_target,r.hk_pct??'N/A',r.complete?'Complete':'Incomplete'])};
+  if(module==='operations'&&report?.presence_only)return {name:'FO Presence',headers:['FO Code','FO Name','State','Status','Online','Current site'],rows:(report?.officers||[]).map(r=>[r.employee_code,r.name,r.state,r.day_status,r.online?'Yes':'No',r.current_site||''])};
   if(module==='operations')return {name:'FO Attendance',headers:['FO Code','FO Name','State','Attendance','Start Day','End Day','Online','Visited Sites'],rows:(report?.officers||[]).map(r=>[r.employee_code,r.name,r.state,r.day_status,dayTime(r.start_time),dayTime(r.end_time),r.online?'Yes':'No',r.visited_count]),extra:{name:'Site Visits',headers:['FO Code','FO Name','Site Name','Check-In','Check-Out','Status'],rows:siteVisits(report).map(v=>[v.employee_code,v.employee_name,v.site_name,dayTime(v.check_in_time),dayTime(v.check_out_time),v.status])}};
   if(module==='cleaning')return {name:'Deep Cleaning',headers:['Store Code','Store','State','Scheduled','Cleaning Date','Status','Source','FO Code'],rows:(report?.rows||[]).map(r=>[r.store_code||'',r.store_name||'',r.state||'',r.scheduled_date||'',r.deep_cleaning_date||'',r.status||'',r.source_kind||'',r.submitted_by_employee_code||''])};
   if(module==='training-hk')return {name:'HK Training',headers:['Store Code','Store','State','Date','Trainer','Topics','Status'],rows:trainingRows(report).map(r=>[r.store_code||'',r.store_name||'',r.state||'',r.training_date||'',r.trainer_name_snapshot||'',(r.topic_names||[]).join(', '),r.status||''])};
@@ -346,8 +354,8 @@ async function exportPowerPoint(module,report,state,from,to) {
   }
   await pptx.writeFile({fileName:'Retail_HK_MIS_'+state+'_'+module+'.pptx'});
 }
-export default function RetailHkMisWorkspace() {
-  const {module}=useParams();
+export default function RetailHkMisWorkspace({moduleOverride,standard=false}={}) {
+  const params=useParams(),module=moduleOverride||params.module;
   const [access,setAccess]=useState(null),[state,setState]=useState('');
   const [from,setFrom]=useState(indiaToday().slice(0,7)+'-01'),[to,setTo]=useState(indiaToday());
   const [data,setData]=useState(null),[loading,setLoading]=useState(false),[exporting,setExporting]=useState(false);
@@ -368,7 +376,7 @@ export default function RetailHkMisWorkspace() {
       ]);
       return {attendance,cleaning,training};
     }
-    if(module==='operations')return api('/hk-operations');
+    if(module==='operations')return api('/hk-operations',{state});
     return api('/report/'+module,{from:module==='attendance-hk'?to.slice(0,7)+'-01':from,to,state});
   },[module,from,to,state]);
   useEffect(()=>{
@@ -386,8 +394,8 @@ export default function RetailHkMisWorkspace() {
     }catch(e){setError(e.message);}finally{setExporting(false);}
   }
   if(!Object.hasOwn(MODULE_LABELS,module))return <p role="alert">This page is not available for HK MIS.</p>;
-  return <section className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
-    <header className={CARD+' flex flex-wrap items-start justify-between gap-3'}>
+  return <section className={standard?"retail-executive retail-compact":"space-y-5 p-4 text-slate-900 dark:text-slate-100"}>
+    <header className={standard?'er-header':CARD+' flex flex-wrap items-start justify-between gap-3'}>
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">Reliance Retail / HK MIS</p>
         <h1 className="mt-1 text-2xl font-bold">{MODULE_LABELS[module]}</h1>
         <p className="mt-1 flex items-center gap-1 text-sm text-slate-500"><ShieldCheck size={15}/>State-restricted · View and download only · No edits</p>
@@ -405,7 +413,7 @@ export default function RetailHkMisWorkspace() {
             aria-label="Cutoff date" type="date" value={to} min={from} max={indiaToday()} onChange={e=>e.target.value&&setTo(e.target.value)}/></label>
         </>}
         <button className={BUTTON} disabled={loading||!authorized} onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/>Refresh</button>
-        {module!=='dashboard'&&<button className={BUTTON} disabled={loading||!data||exporting} onClick={()=>void download('xlsx')}><Download size={15}/>Excel</button>}
+        {module!=='dashboard'&&!(module==='operations'&&data?.presence_only)&&<button className={BUTTON} disabled={loading||!data||exporting} onClick={()=>void download('xlsx')}><Download size={15}/>Excel</button>}
         {['cleaning','training-hk'].includes(module) && <button className={BUTTON}
           disabled={loading||!data||exporting} onClick={()=>void download('pptx')}><Download size={15}/>PowerPoint</button>}
       </div>

@@ -1,3 +1,4 @@
+import {hkMisStandardRoutes,isHkStandardView} from '../utils/retailHkMisStandardRoutes.js';
 import {retailMisRole,RETAIL_MIS_MODULES,RETAIL_MIS_ROLES} from '../../backend/shared/retailMisAccess.js';
 import {isOos12Specialist} from '../../backend/shared/retailOos12Workflow.js';
 import {
@@ -322,7 +323,7 @@ export default function Sidebar({ isOpen, onClose }) {
     title: misRole === 'MIS_HK' ? 'Reliance Retail' : RETAIL_MIS_ROLES[misRole],
     items: RETAIL_MIS_MODULES[misRole].map(module => ({
       label: misRole === 'MIS_HK' ? hkMisNavigation[module]?.label || module : module.replaceAll('-', ' '),
-      to: '/reliance-retail/mis/' + module,
+      to: (isHkStandardView(user) && hkMisStandardRoutes[module]) || '/reliance-retail/mis/' + module,
       icon: misRole === 'MIS_HK' ? hkMisNavigation[module]?.icon || ClipboardList : ClipboardList,
     })),
   }] : isOos12Specialist({role:user?.rawRole||user?.role,business:user?.business}) ? [{title:'OOS workflow',items:[{label:'OOS Tracker',to:'/reliance-retail/mis/oos',icon:ClipboardList}]},...roleNavGroups] : retailWorkspace ? [

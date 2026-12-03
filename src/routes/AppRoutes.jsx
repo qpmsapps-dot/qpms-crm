@@ -1,3 +1,6 @@
+import { useAuth } from '../context/auth-context.js';
+import RetailHkMisWorkspace from '../pages/reliance-retail/RetailHkMisWorkspace.jsx';
+import {isHkStandardView} from '../utils/retailHkMisStandardRoutes.js';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 import App from '../App.jsx';
@@ -134,6 +137,7 @@ const productionRoutes = [
           { path: 'reliance-retail/deep-cleaning', element: <RetailScopedDeepCleaning /> },
           { path: 'reliance-retail/fault-tracker', element: <Navigate to="/fault-tracker" replace /> },
           { path: 'reliance-retail/training', element: <RetailTraining /> },
+          { path: 'reliance-retail/operations', element: <RetailSharedOperationsRoute /> },
           { path: 'reliance-retail/attendance', element: <RetailAttendance /> },
           { path: 'reliance-retail/m-here-attendance', element: <Navigate to="/reliance-retail/attendance" replace /> },
           { path: 'reliance-retail/oos', element: <RetailOperationalTrackers kind="OOS" /> },
@@ -168,3 +172,8 @@ const productionRoutes = [
 ];
 
 export const router = createBrowserRouter(isTenderDemoModeEnabled() ? tenderDemoRoutes : productionRoutes);
+
+function RetailSharedOperationsRoute(){
+ const {user}=useAuth();
+ return isHkStandardView(user)?<RetailHkMisWorkspace moduleOverride="operations" standard/>:<Navigate to="/fo-activities" replace/>;
+}

@@ -4,6 +4,7 @@ export const attendanceColumns = [
   ['hk_target', 'HK target'], ['mepc_target', 'MEPC target'], ['total_target', 'Total target'],
   ['hk_pct', 'HK %'], ['mepc_pct', 'MEPC %'], ['overall_pct', 'Overall %'],
 ];
+export const attendanceColumnsFor = report=>report?.scope==='hk-mis'?attendanceColumns.filter(([key])=>key==='state'||key.startsWith('hk_')):attendanceColumns;
 export function attendanceAopCoverage(report, state) {
   if (report?.state_aop_source === 'nov_2026_central_mis_temporary') {
     const states = (report.states || []).filter(row => !state || row.state === state);
@@ -33,7 +34,8 @@ export function attendanceAopValue(report, row, key) {
 }
 export function attendanceExportRows(report, scope = 'states') {
   const store = scope === 'stores';
-  const columns = store ? [['store_code', 'Store Code'], ['store_name', 'Store Name'], ['source_state', 'Original Geographic State'], ...attendanceColumns] : attendanceColumns;
+  const permitted=attendanceColumnsFor(report);
+  const columns = store ? [['store_code', 'Store Code'], ['store_name', 'Store Name'], ['source_state', 'Original Geographic State'], ...permitted] : permitted;
   const rows = scope === 'consolidated' ? [report.total] : scope === 'stores' ? report.stores : [...report.states, report.total];
   return [columns.map(([, label]) => label), ...rows.map(row => columns.map(([key]) =>
     key.includes('aop') ? attendanceAopValue(report, row, key) ?? 'N/A' :
@@ -56,7 +58,7 @@ export async function exportRetailAttendance(report, scope) {
     : report.state_aop_source === 'nov_2026_central_mis_carry_forward'
     ? 'State totals may use carried-forward November AOP; store rows use approved store AOP only.'
     : `${coverage.configured} of ${coverage.stores} stores; ${coverage.missing} missing. Aggregate AOP is the configured subtotal; incomplete targets and percentages remain N/A.`]);
-  sheet.addRow(['MEPC target policy', report.mepc_target_policy || 'Aggregate 7-day planning cycle; not employee weekly-off allocation']);
+  if(report.scope!=='hk-mis')sheet.addRow(['MEPC target policy', report.mepc_target_policy || 'Aggregate 7-day planning cycle; not employee weekly-off allocation']);
   sheet.addRow(['Unique employees with positive attendance', report.employee_counts?.unique_employees ?? 'N/A']);
   sheet.addRow(['Attended employee-days', report.employee_counts?.employee_days ?? 'N/A']);
   sheet.addRow(['HK replacement attendance', report.replacement_mapping_status || 'Unavailable / pending source mapping']);
