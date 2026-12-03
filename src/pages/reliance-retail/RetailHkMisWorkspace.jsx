@@ -1,3 +1,5 @@
+import './retailExecutive.css';
+import './retailCompact.css';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -346,8 +348,8 @@ async function exportPowerPoint(module,report,state,from,to) {
   }
   await pptx.writeFile({fileName:'Retail_HK_MIS_'+state+'_'+module+'.pptx'});
 }
-export default function RetailHkMisWorkspace() {
-  const {module}=useParams();
+export default function RetailHkMisWorkspace({moduleOverride,standard=false}={}) {
+  const params=useParams(),module=moduleOverride||params.module;
   const [access,setAccess]=useState(null),[state,setState]=useState('');
   const [from,setFrom]=useState(indiaToday().slice(0,7)+'-01'),[to,setTo]=useState(indiaToday());
   const [data,setData]=useState(null),[loading,setLoading]=useState(false),[exporting,setExporting]=useState(false);
@@ -368,7 +370,7 @@ export default function RetailHkMisWorkspace() {
       ]);
       return {attendance,cleaning,training};
     }
-    if(module==='operations')return api('/hk-operations');
+    if(module==='operations')return api('/hk-operations',{state});
     return api('/report/'+module,{from:module==='attendance-hk'?to.slice(0,7)+'-01':from,to,state});
   },[module,from,to,state]);
   useEffect(()=>{
@@ -386,8 +388,8 @@ export default function RetailHkMisWorkspace() {
     }catch(e){setError(e.message);}finally{setExporting(false);}
   }
   if(!Object.hasOwn(MODULE_LABELS,module))return <p role="alert">This page is not available for HK MIS.</p>;
-  return <section className="space-y-5 p-4 text-slate-900 dark:text-slate-100">
-    <header className={CARD+' flex flex-wrap items-start justify-between gap-3'}>
+  return <section className={standard?"retail-executive retail-compact":"space-y-5 p-4 text-slate-900 dark:text-slate-100"}>
+    <header className={standard?'er-header':CARD+' flex flex-wrap items-start justify-between gap-3'}>
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">Reliance Retail / HK MIS</p>
         <h1 className="mt-1 text-2xl font-bold">{MODULE_LABELS[module]}</h1>
         <p className="mt-1 flex items-center gap-1 text-sm text-slate-500"><ShieldCheck size={15}/>State-restricted · View and download only · No edits</p>

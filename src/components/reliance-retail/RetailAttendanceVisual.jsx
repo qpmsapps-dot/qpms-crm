@@ -12,8 +12,9 @@ const asPercent=n=>n==null?'N/A':`${format(n)}%`;
 const num=(n)=>n==null?'N/A':format(n);
 
 export function RetailAttendanceTrend({report}){
- const [metric,setMetric]=useState('overall');
- const options=[['overall','Overall'],['hk','HK'],['mepc','MEPC']];
+ const hkOnly=report?.scope==='hk-mis';
+ const [selected,setMetric]=useState('overall'),metric=hkOnly?'hk':selected;
+ const options=hkOnly?[['hk','HK']]:[['overall','Overall'],['hk','HK'],['mepc','MEPC']];
  const data=Array.isArray(report?.trend)?report.trend:[];
  const percentageKey=`${metric}_pct`,actualKey=`${metric==='overall'?'total':metric}_actual`;
  const latest=data.findLast(item=>item[percentageKey]!=null);
@@ -67,17 +68,18 @@ export function RetailAttendanceTrend({report}){
 export function RetailAttendanceKpis({report}){
  const total=report.total||{},aop=attendanceAopCoverage(report);
  const aopValue=aop.configured?format(aop.total_aop):'N/A';
+ const hkOnly=report.scope==='hk-mis';
  const cards=[
-  {title:'Configured AOP',value:aopValue,icon:Users,hint:`HK ${format(aop.hk_aop)} · MEPC ${format(aop.mepc_aop)}`,kind:'aop'},
+  {title:'Configured AOP',value:aopValue,icon:Users,hint:hkOnly?`HK ${format(aop.hk_aop)}`:`HK ${format(aop.hk_aop)} · MEPC ${format(aop.mepc_aop)}`,kind:'aop'},
   {title:'Actual Man-days',value:format(total.total_actual),icon:ClipboardCheck,
-   hint:`HK ${format(total.hk_actual)} · MEPC ${format(total.mepc_actual)}`,kind:'actual'},
+   hint:hkOnly?`HK ${format(total.hk_actual)}`:`HK ${format(total.hk_actual)} · MEPC ${format(total.mepc_actual)}`,kind:'actual'},
   {title:'Overall Attendance',value:asPercent(total.overall_pct),icon:Target,
    hint:total.overall_pct==null?'Coverage incomplete':'Against approved target',kind:'rate'},
   {title:'HK Attendance',value:asPercent(total.hk_pct),icon:Users,
    hint:`${format(total.hk_actual)} / ${total.hk_pct==null?'N/A':format(total.hk_target)}`,kind:'hk'},
   {title:'MEPC Attendance',value:asPercent(total.mepc_pct),icon:Wrench,
    hint:`${format(total.mepc_actual)} / ${total.mepc_pct==null?'N/A':format(total.mepc_target)}`,kind:'mepc'}
- ];
+ ].filter(card=>!hkOnly||!['mepc','rate'].includes(card.kind));
  return <section className="rr-attendance-kpi-grid" aria-label="Attendance KPIs">
   {cards.map(({title,value,icon:Icon,hint,kind})=>{
    const rate=kind==='rate'?total.overall_pct:kind==='hk'?total.hk_pct:kind==='mepc'?total.mepc_pct:null;
@@ -94,7 +96,8 @@ export function RetailAttendanceSummary({report,onState,onExport}){
  const [detailed,setDetailed]=useState(false);
  const rows=[...(report.states||[])].sort((a,b)=>STATE_OPTIONS.indexOf(a.state)-STATE_OPTIONS.indexOf(b.state));
  const total=report.total||{};
- const col=detailed?[
+ const hkOnly=report.scope==='hk-mis';
+ const col=hkOnly?(detailed?[['state','State'],['hk_aop','HK AOP'],['hk_actual','HK actual'],['hk_target','HK target'],['hk_pct','HK %']]:[['state','State'],['hk_actual','Digital attendance'],['hk_target','AOP man-days'],['hk_pct','Attendance %']]):detailed?[
   ['state','State'],['hk_aop','HK AOP'],['mepc_aop','MEPC AOP'],['total_aop','Total AOP'],
   ['hk_actual','HK actual'],['mepc_actual','MEPC actual'],['total_actual','Total actual'],
   ['hk_pct','HK %'],['mepc_pct','MEPC %'],['overall_pct','Overall %']

@@ -1,0 +1,48 @@
+import {test,expect} from '@playwright/test';
+import {indiaToday} from '../../backend/shared/retailAttendance.js';
+
+const allowed=['AP-1','AP-2'];
+const today=indiaToday();
+const stores=allowed.map((state,i)=>({id:'00000000-0000-4000-8000-00000000000'+(i+1),state,store_code:'AP00'+(i+1),store_name:'Fixture '+state,status:'Active'}));
+test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs',async({page})=>{
+ const calls=[], faults=[];
+ page.on('pageerror', e=>faults.push(e.message));
+ await page.addInitScript(()=>{
+  localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-hk',profileId:'synthetic-hk',name:'Synthetic HK MIS',role:'MIS_HK',rawRole:'MIS_HK',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
+  sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
+ });
+ await page.route('**/api/**',route=>{
+  const req=route.request(), url=new URL(req.url()), path=url.pathname, state=url.searchParams.get('state');
+  const from=url.searchParams.get('from'),to=url.searchParams.get('to');
+  calls.push({method:req.method(),path,state});
+  const send=(body)=>route.fulfill({json:{ok:true,...body}});
+  if(!path.includes('/mis/'))return send({});
+  if(path.endsWith('/access'))return send({result:{active:true,role:'MIS_HK',states:allowed,hk_schedule_import:true,hk_store_maker:false,modules:['dashboard','attendance-hk','training-hk','operations','cleaning']}});
+  if(path.endsWith('/hk-standard/dashboard'))return send({result:{from,to,stores,authorized_states:allowed,scope:'hk-mis',modules:{}}});
+  if(path.endsWith('/hk-standard/attendance'))return send({result:{available_states:allowed,scope:'hk-mis',cutoff:today,can_upload:false,total:{complete:true},states:[],stores:[],trend:[]}});
+  if(path.endsWith('/hk-standard/cleaning'))return send({report:{from,to,stores,submissions:[],schedules:null}});
+  if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
+  if(path.endsWith('/hk-operations'))return send({result:{date:today,states:allowed,officers:[],read_only:true}});
+  if(path.endsWith('/stores'))return send({result:stores.filter(s=>s.state===state)});
+  return send({result:{}});
+ });
+ await page.goto('/reliance-retail/mis/attendance-hk');
+ await expect(page).toHaveURL(/\/reliance-retail\/attendance$/);
+ await expect(page.getByRole('heading',{name:'Reliance Retail Attendance',exact:true,level:1})).toBeVisible();
+ const filter=page.getByLabel('State filter');
+ await expect(filter.locator('option')).toHaveText(['All authorized states',...allowed]);
+ await filter.selectOption('AP-2');
+ await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/attendance')&&x.state==='AP-2')).toBe(true);
+ await expect(page.getByRole('button',{name:'Upload Day Attendance'})).toHaveCount(0);
+ await page.locator('aside nav').getByRole('link',{name:'Operations',exact:true}).click();
+ await expect(page).toHaveURL(/\/reliance-retail\/operations$/);
+ await expect(page.getByRole('heading',{name:'Operations',exact:true,level:1})).toBeVisible();
+ await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-operations'))).toBe(true);
+ const nav=page.locator('aside nav');
+ for(const [label,path] of [['Dashboard','dashboard'],['Training','training-hk'],['Deep Cleaning','cleaning']]){
+   await expect(nav.getByRole('link',{name:label,exact:true})).toHaveAttribute('href','/reliance-retail/mis/'+path);
+ }
+ await expect(nav.getByRole('link',{name:'Store Master',exact:true})).toHaveCount(0);
+ expect(calls.filter(x=>x.path.includes('reliance-retail')).every(x=>x.path.includes('/mis/')&&x.method==='GET')).toBe(true);
+ expect(faults).toEqual([]);
+});

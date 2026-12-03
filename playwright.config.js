@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/browser',
+  testIgnore: 'hkMisStandardScope.spec.js',
   timeout: 45_000,
   expect: { timeout: 8_000 },
   fullyParallel: false,

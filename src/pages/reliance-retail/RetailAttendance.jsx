@@ -1,3 +1,4 @@
+import {isHkStandardView} from '../../utils/retailHkMisStandardRoutes.js';
 import { useLocation } from 'react-router-dom';
 import RetailAttendanceExceptions from '../../components/reliance-retail/RetailAttendanceExceptions.jsx';
 import { readRetailNavigation } from '../../utils/retailNavigation.js';
@@ -9,7 +10,7 @@ import { CalendarDays, Upload, AlertTriangle, X } from 'lucide-react';
 import { useModalFocus } from '../../hooks/useModalFocus.js';
 import { usePageTitle } from '../../hooks/usePageTitle.js';
 import { retailAttendanceApi } from '../../services/retailAttendanceApi.js';
-import { attendanceColumns, attendanceAopCoverage, attendanceAopValue, exportRetailAttendance, exportRetailAttendanceSource } from '../../utils/retailAttendanceExport.js';
+import { attendanceColumnsFor, attendanceAopCoverage, attendanceAopValue, exportRetailAttendance, exportRetailAttendanceSource } from '../../utils/retailAttendanceExport.js';
 import { ATTENDANCE_MAX_FILE_BYTES, indiaToday, STATE_OPTIONS } from '../../../backend/shared/retailAttendance.js';
 import {useAuth} from '../../context/auth-context.js';
 import {isPlatformAdmin} from '../../utils/authRoles.js';
@@ -22,6 +23,7 @@ const button = 'inline-flex items-center justify-center gap-2 rounded-lg border 
 const errorText = error => error.response?.data?.message || error.message;
 
 function SummaryTable({ rows, total, onState, report }) {
+  const attendanceColumns=attendanceColumnsFor(report);
   return <div role="region" aria-label="Store attendance summary, scroll horizontally for all columns" tabIndex={0} className="overflow-x-auto"><table className="retail-attendance-summary w-full text-right text-sm" style={{minWidth:1580,fontSize:14}}><caption className="sr-only">Store attendance: all manpower, actual, target and percentage columns</caption><thead className="bg-blue-50 text-blue-950"><tr>{attendanceColumns.map(([key, label]) => <th key={key} scope="col" className={`px-3 py-3 ${key === 'state' ? 'text-left' : ''}`}>{label}</th>)}</tr></thead>
     <tbody>{[...rows, total].map((row, index) => <tr key={row.state} className={`border-t border-slate-100 ${index === rows.length ? 'bg-blue-50 font-bold' : ''}`}>
       {attendanceColumns.map(([key]) => <td key={key} style={key === 'state' ? {backgroundColor:index === rows.length ? '#eaf2ff' : '#fff'} : undefined} className={`whitespace-nowrap px-3 py-3 ${key.endsWith('_pct') ? color(row[key]) : ''} ${key === 'state' ? 'text-left font-semibold' : ''}`}>
@@ -89,7 +91,7 @@ export default function RetailAttendance() {
     // Refresh can remove the launcher just after the dialog restores focus to it.
     if (!node && previous === document.activeElement) headingRef.current?.focus();
   }, []);
-  const {user}=useAuth();
+  const {user}=useAuth(), hkMis=isHkStandardView(user);
   const today = indiaToday();
   const location = useLocation();
   const [entryScope] = useState(() => readRetailNavigation(location.state, 'attendance', today));
@@ -100,16 +102,17 @@ export default function RetailAttendance() {
     // Reset server-request state on filter changes; cleanup prevents stale responses.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setBusy(true); setError(''); setReport(null); setDrill(null); setEmployeeStore(null);
-    retailAttendanceApi.summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.requested_cutoff || r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
+    const summary=hkMis?retailAttendanceApi.hkStandardSummary:retailAttendanceApi.summary;
+    summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.requested_cutoff || r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [cutoff, view, state, refresh]);
+  }, [cutoff, view, state, refresh,hkMis]);
   useEffect(() => {
-    if (!employeeStore) return;
+    if (!employeeStore||hkMis) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setEmployeeBusy(true); setEmployeeError(''); setEmployees([]);
     retailAttendanceApi.employees({ store_id: employeeStore.id, date: employeeDate, page: employeePage }).then(r => { if (live) setEmployees(r.rows); }).catch(e => { if (live) setEmployeeError(errorText(e)); }).finally(() => { if (live) setEmployeeBusy(false); });
     return () => { live = false; };
-  }, [employeeStore, employeeDate, employeePage]);
+  }, [employeeStore, employeeDate, employeePage,hkMis]);
   function selectMonth(month) {
     if (!/^\d{4}-\d{2}$/.test(month)) return;
     const last = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0)).getUTCDate();
@@ -125,7 +128,7 @@ export default function RetailAttendance() {
   return <div className="retail-report retail-attendance-workspace rr-attendance-page text-slate-800">{entryScope?.store&&<p role="status">Dashboard period and state applied. This Attendance endpoint does not support a store filter; use the store summary for drill-down.</p>}
     <header className="rr-attendance-page-header">
       <div className="rr-attendance-page-title"><h1 ref={headingRef} tabIndex={-1}>Reliance Retail Attendance</h1>
-        <p>HK &amp; MEPC · Digital attendance and AOP performance</p></div>
+        <p>{hkMis?'HK':'HK & MEPC'} · Digital attendance and AOP performance</p></div>
       <div className="rr-attendance-page-controls">
         <label className="rr-attendance-control"><CalendarDays size={15}/><input aria-label="Month and year"
          type="month" max={today.slice(0,7)} value={cutoff.slice(0,7)} onChange={e=>selectMonth(e.target.value)}/></label>
@@ -161,7 +164,7 @@ export default function RetailAttendance() {
       {report.state_aop_source==='nov_2026_central_mis_carry_forward'&&<p className="text-xs text-slate-500">{report.aop_scope_note}</p>}
       <RetailAttendanceTrend report={report}/>
       <RetailAttendanceKpis report={report}/>
-      <RetailAttendanceExceptions cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>
+      {!hkMis&&<RetailAttendanceExceptions cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>}
       <RetailAttendanceSummary report={report} onState={setDrill} onExport={exportReport}/>
       {!total.complete&&<details className="rr-attendance-caution" role="status">
         <summary><AlertTriangle size={14} className="inline mr-1"/>Incomplete attendance or AOP coverage — verified percentages are N/A</summary>
@@ -172,16 +175,16 @@ export default function RetailAttendance() {
       <details className="rr-attendance-technical">
         <summary>Source coverage and calculation details</summary>
         <p>Period: {period} · Latest imported: {report.latest_imported_date||'None'} · {temporaryStateAop ? 'Temporary Central MIS November state AOP' : 'Approved store AOP coverage'}: {number(aop.total_aop)} across {aop.configured}/{aop.stores} {temporaryStateAop ? 'states (not store allocations)' : 'stores'}.
-         HK: {number(aop.hk_aop)} · MEPC: {number(aop.mepc_aop)}.</p>
-        <p>{report.mepc_target_policy} Decimal AOPs are preserved. Percentages require complete {temporaryStateAop ? 'uploaded attendance dates' : 'approved coverage'}.</p>
+         HK: {number(aop.hk_aop)}{!hkMis&&<> · MEPC: {number(aop.mepc_aop)}</>}.</p>
+        <p>{!hkMis&&report.mepc_target_policy} Decimal AOPs are preserved. Percentages require complete {temporaryStateAop ? 'uploaded attendance dates' : 'approved coverage'}.</p>
         <p>Unique attended employees: {number(report.employee_counts?.unique_employees)} · Attended employee-days: {number(report.employee_counts?.employee_days)}.
          HK replacement mapping: {report.replacement_mapping_status||'Unavailable'}.</p>
       </details>
       {isPlatformAdmin(user)&&<details className="rr-attendance-technical">
        <summary>Admin · AOP and source reconciliation</summary><RetailResponsibilityPanel/>
       </details>}
-      {drill && <section className="rounded-xl border p-4"><div className="flex justify-between"><h3 className="font-semibold">{drill} — Stores</h3><button className={button} onClick={()=>{setDrill(null);setEmployeeStore(null);}}>Close</button></div><div className="my-3 flex flex-wrap gap-2">{report.stores.filter(s=>s.state===drill).map(store=><button className={button} key={store.id} onClick={()=>{setEmployeeStore(store);setEmployeeDate(cutoff);setEmployeePage(0);}}>{store.store_code} · {store.store_name}</button>)}</div><SummaryTable report={report} rows={report.stores.filter(s=>s.state===drill).map(s=>({...s,state:s.store_code}))} total={{...report.states.find(s=>s.state===drill),state:`${drill} Total`}}/>
-        {employeeStore && <div className="mt-4 space-y-3 border-t pt-4"><h4 className="font-semibold">{employeeStore.store_code} — {employeeStore.store_name}: employee attendance</h4><input aria-label="Employee attendance date" type="date" value={employeeDate} max={today} onChange={e=>{setEmployeeDate(e.target.value);setEmployeePage(0);}} className="rounded border p-2 text-xs"/>
+      {drill && <section className="rounded-xl border p-4"><div className="flex justify-between"><h3 className="font-semibold">{drill} — Stores</h3><button className={button} onClick={()=>{setDrill(null);setEmployeeStore(null);}}>Close</button></div><div className="my-3 flex flex-wrap gap-2">{report.stores.filter(s=>s.state===drill).map(store=><button disabled={hkMis} className={button} key={store.id} onClick={()=>{setEmployeeStore(store);setEmployeeDate(cutoff);setEmployeePage(0);}}>{store.store_code} · {store.store_name}</button>)}</div><SummaryTable report={report} rows={report.stores.filter(s=>s.state===drill).map(s=>({...s,state:s.store_code}))} total={{...report.states.find(s=>s.state===drill),state:`${drill} Total`}}/>
+        {!hkMis&&employeeStore && <div className="mt-4 space-y-3 border-t pt-4"><h4 className="font-semibold">{employeeStore.store_code} — {employeeStore.store_name}: employee attendance</h4><input aria-label="Employee attendance date" type="date" value={employeeDate} max={today} onChange={e=>{setEmployeeDate(e.target.value);setEmployeePage(0);}} className="rounded border p-2 text-xs"/>
           {employeeBusy ? <p role="status">Loading employee attendance…</p> : employeeError ? <p role="alert">{employeeError}</p> : <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{['Employee Code','Employee Name','Store Code','Class','Attendance Date','Original Status','Credit'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{employees.slice(0,100).map(row=><tr key={row.employee_code} className="border-t">{[row.employee_code,row.employee_name,row.store_code_snapshot,row.class,row.attendance_date,row.original_status,row.credit].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table>{!employees.length && <p>No uploaded records for this store/date. This does not establish absence.</p>}</div>}
           <button className={button} disabled={!employeePage || employeeBusy} onClick={()=>setEmployeePage(n=>n-1)}>Previous</button><button className={`${button} ml-2`} disabled={employees.length<=100 || employeeBusy} onClick={()=>setEmployeePage(n=>n+1)}>Next</button>
         </div>}

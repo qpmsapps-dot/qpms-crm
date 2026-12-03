@@ -1,9 +1,10 @@
+import {hkMisStandardRoutes,isHkStandardView} from '../../utils/retailHkMisStandardRoutes.js';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
 import RetailHkMisWorkspace from './RetailHkMisWorkspace.jsx';
 import RetailMisAttendanceUpload from '../../components/reliance-retail/RetailMisAttendanceUpload.jsx';
 import {useEffect,useState} from 'react';
-import {useParams,Link} from 'react-router-dom';
+import {useParams,Link,Navigate} from 'react-router-dom';
 import {useAuth} from '../../context/auth-context.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import {RETAIL_MIS_MODULES,RETAIL_MIS_ROLES} from '../../../backend/shared/retailMisAccess.js';
@@ -17,6 +18,7 @@ const displayCell=(column,value)=>column==='topic_names'&&Array.isArray(value)?v
 export default function RetailMisWorkspace() {
  const {module}=useParams();
  const {user}=useAuth();
+ if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} replace/>;
  return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace/>;
 }
 function RetailMisLegacyWorkspace(){
