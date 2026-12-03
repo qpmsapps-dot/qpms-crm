@@ -25,7 +25,11 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
   if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
   if(path.endsWith('/hk-standard/operations/route'))return send({result:{
    employee_code:url.searchParams.get('employee_code'),state:combined?null:state,map_scope:combined?'ap-combined':null,date:today,
-   route_segments:url.searchParams.get('employee_code')==='live-ap'?[[[13.083,80.271],[13.085,80.283]]]:[]
+   route_segments:url.searchParams.get('employee_code')==='live-ap'?[[[13.083,80.271],[13.085,80.283]]]:[],
+   site_pins:url.searchParams.get('employee_code')==='live-ap'?[
+    {stop:1,site_name:'First verified check-in',site_code:'TN-201',coordinates:[13.0833,80.2723],check_in_time:today+'T03:30:00.000Z',status:'Checked Out'},
+    {stop:2,site_name:'Second verified check-in',site_code:'TN-202',coordinates:[13.0863,80.2813],check_in_time:today+'T05:30:00.000Z',status:'Checked In'}
+   ]:[]
   }});
   if(path.endsWith('/hk-standard/operations/history'))return send({result:{
    employee_code:url.searchParams.get('employee_code'),state:combined?null:state,map_scope:combined?'ap-combined':null,from,to,
@@ -76,6 +80,13 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(details.getByText('11.25 km',{exact:true})).toBeVisible();
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations/route')&&x.combined)).toBe(true);
  await expect(page.locator('.leaflet-overlay-pane path').first()).toBeVisible();
+ const firstStop=page.getByTitle('Stop 1: First verified check-in', {exact:true});
+ const secondStop=page.getByTitle('Stop 2: Second verified check-in', {exact:true});
+ await expect(firstStop).toBeVisible();
+ await expect(secondStop).toBeVisible();
+ await firstStop.click();
+ await expect(page.locator('.leaflet-popup').getByText('Store Code: TN-201')).toBeVisible();
+
  await details.getByRole('button',{name:'Detailed View',exact:true}).click();
  const fullView=page.getByRole('region',{name:'Field officer detailed view'});
  await expect(fullView.getByRole('heading',{name:'AP Live Officer',exact:true,level:1})).toBeVisible();
@@ -93,6 +104,8 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(history.getByRole('button',{name:/Approve|Edit|Save|Export|Review/})).toHaveCount(0);
  await fullView.getByRole('button',{name:'Back to Operations'}).click();
  await expect(fullView).toHaveCount(0);
+ await expect(firstStop).toHaveCount(0);
+ await expect(secondStop).toHaveCount(0);
  await expect.poll(()=>page.locator('.leaflet-tile-pane img[src*="/15/"]').count()).toBe(0);
  await expect(page.locator('.leaflet-overlay-pane path')).toHaveCount(0);
  await page.getByRole('button',{name:'Detailed View: AP Offline Officer',exact:true}).click();

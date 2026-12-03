@@ -12,9 +12,9 @@ function point(hhmm, lon, extra={}) {
 }
 const access = (states=['KA']) => ({role:'MIS_HK', active:true, states});
 const input = {state:'KA', employee_code:'FO1'};
-function fixture({profiles=[profile], sessions=[attendance], gps=[], bypassFilters=false}={}) {
+function fixture({profiles=[profile], sessions=[attendance], gps=[], visits=[], stores=[], bypassFilters=false}={}) {
   const touched = [];
-  const tables = {profiles, fo_attendance:sessions, fo_location_logs:gps};
+  const tables = {profiles, fo_attendance:sessions, fo_location_logs:gps,fo_site_visits:visits,reliance_retail_store_master:stores};
   return { touched, from(table) {
     touched.push(table);
     let data = tables[table];
@@ -22,6 +22,7 @@ function fixture({profiles=[profile], sessions=[attendance], gps=[], bypassFilte
       select(){return this;},
       order(){return this;},
       limit(n){data=data.slice(0,n);return this;},
+      in(key,values){if (!bypassFilters) data=data.filter(r=>values.includes(r[key]));return this;},
       eq(key,value){if (!bypassFilters) data=data.filter(r=>r[key]===value);return this;},
       gte(key,value){if (!bypassFilters) data=data.filter(r=>r[key]>=value);return this;},
       lte(key,value){if (!bypassFilters) data=data.filter(r=>r[key]<=value);return this;},
@@ -73,7 +74,7 @@ test('returns only scoped coordinates, without long gap, unbound, off-duty or su
     point('03:22',81.03),point('03:23',81.031),point('07:01',80.039),point('07:02',80.05),
   ];
   const result = await route(fixture({gps,bypassFilters:true}),access(),input,now);
-  assert.deepEqual(result,{employee_code:'FO1',state:'KA',map_scope:null,date,
+  assert.deepEqual(result,{employee_code:'FO1',state:'KA',map_scope:null,date,site_pins:[],
     route_segments:[[[21.1111,81],[21.1111,81.001]],[[21.1111,81.03],[21.1111,81.031]]]});
 });
 
@@ -100,4 +101,37 @@ test('reopened attendance separates duty windows; ambiguous earlier windows are 
     const client = fixture({sessions:[{...attendance,metadata:{...metadata,reopen_count:count}}],gps});
     assert.deepEqual((await route(client,access(),input,now)).route_segments,expected);
   }
+});
+
+test('projects only owned, verified store check-ins in chronological order without requiring route points or live GPS',async()=>{
+  const at=(id,t,store,extra={})=>({id,attendance_id:'day1',employee_code:'FO1',fo_user_id:'FO1',
+    state:'KN',business:'Retail',store_code:store,status:'Checked In',visit_status:'Checked In',
+    check_in_time:time(t),check_in_latitude:21.1111234,check_in_longitude:81.123456,
+    checkin_accuracy:null,...extra});
+  const visits=[
+    at('second','06:00','KA02',{check_in_longitude:81.143456}),
+    at('first','03:15','KA01',{status:'Checked Out',check_out_time:time('03:25')}),
+    at('invalid','04:05','KA02',{check_in_latitude:null}),
+    at('other-owner','04:06','KA02',{fo_user_id:'FO2'}),
+    at('other-session','04:07','KA02',{attendance_id:'wrong'}),
+    at('unverified','04:08','KA02',{retail_store_id:'wrong'}),
+    at('outside-hours','07:01','KA02'),
+    at('wrong-region','04:09','KA02',{state:'KL'}),
+    at('cancelled','04:10','KA02',{status:'Cancelled'}),
+    at('ambiguous','04:12','DUP'),
+  ];
+  const stores=[
+    {id:'a',store_code:'KA01',store_name:'First store',state:'KA'},
+    {id:'b',store_code:'KA02',store_name:'Second store',state:'KA'},
+    {id:'c',store_code:'DUP',store_name:'Duplicate',state:'KA'},
+    {id:'d',store_code:'DUP',store_name:'Duplicate',state:'KA'},
+  ];
+  const result=await route(fixture({visits,stores,bypassFilters:true}),access(),input,now);
+  const expected=(stop,name,store,t,lon,status,out=null)=>({stop,site_name:name,site_code:store,coordinates:[21.1111,lon],
+    check_in_time:new Date(time(t)).toISOString(),check_out_time:out?new Date(time(out)).toISOString():null,status});
+  assert.deepEqual(result.route_segments,[]);
+  assert.deepEqual(result.site_pins,[
+    expected(1,'First store','KA01','03:15',81.1235,'Checked Out','03:25'),
+    expected(2,'Second store','KA02','06:00',81.1435,'Checked In'),
+  ]);
 });
