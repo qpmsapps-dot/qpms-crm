@@ -52,6 +52,62 @@ function appendRoute(raw, attendance, now, result, budget) {
   }
 }
 
+const MAX_CHECK_INS = 200;
+const CLOSED_VISIT = ['CHECKED OUT','COMPLETED','CLOSED'];
+const storeCode = visit => norm(visit.store_code) || norm(visit.site_code);
+
+async function verifiedCheckInPins(client, code, sameOwner, workWindows, dayStart, end) {
+  if (!workWindows.size) return [];
+  const visits = rows(await client.from('fo_site_visits')
+    .select('id,attendance_id,fo_user_id,employee_code,state,business,store_code,site_code,retail_store_id,check_in_time,check_out_time,checkout_time,check_in_latitude,check_in_longitude,checkin_accuracy,status,visit_status')
+    .eq('employee_code',code).in('attendance_id',[...workWindows.keys()])
+    .in('business',['Retail','Reliance Retail']).gte('check_in_time',iso(dayStart)).lte('check_in_time',iso(end))
+    .order('check_in_time').order('id').limit(MAX_CHECK_INS+1));
+  if (visits.length>MAX_CHECK_INS) throw unavailable();
+  const candidates = [], seen = new Set();
+  for (const visit of visits) {
+    const checked = Date.parse(visit.check_in_time);
+    const flags = [norm(visit.status), norm(visit.visit_status)];
+    const lat = Number(visit.check_in_latitude), lng = Number(visit.check_in_longitude);
+    const accuracy = visit.checkin_accuracy;
+    if (!visit.id || seen.has(visit.id) || norm(visit.employee_code)!==code || !sameOwner.has(norm(visit.fo_user_id)) ||
+        !['RETAIL','RELIANCE RETAIL'].includes(norm(visit.business)) || !storeCode(visit) ||
+        !(checked>=dayStart && checked<=end) || !workWindows.get(visit.attendance_id)?.windows.some(([from,to])=>checked>=from && checked<=to) ||
+        flags.some(flag=>/CANCELL?ED|REJECT|VOID|DELET/.test(flag)) ||
+        !flags.some(flag=>flag==='CHECKED IN'||CLOSED_VISIT.includes(flag)) ||
+        !String(visit.check_in_latitude??'').trim() || !String(visit.check_in_longitude??'').trim() ||
+        !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180 || (lat===0&&lng===0) ||
+        (accuracy!=null && !(Number(accuracy)>0 && Number(accuracy)<=1000))) continue;
+    seen.add(visit.id);
+    candidates.push({visit,checked,flags,lat,lng});
+  }
+  if (!candidates.length) return [];
+  const storesByCode = new Map();
+  const codes = [...new Set(candidates.map(({visit})=>storeCode(visit)))];
+  for(let offset=0;offset<codes.length;offset+=50) {
+    const stores=rows(await client.from('reliance_retail_store_master').select('id,store_code,store_name,state')
+      .in('store_code',codes.slice(offset,offset+50)));
+    for(const store of stores) {
+      const key=norm(store.store_code);
+      const matches=storesByCode.get(key)||[];
+      matches.push(store);storesByCode.set(key,matches);
+    }
+  }
+  const pins = [];
+  for(const {visit,checked,flags,lat,lng} of candidates.sort((a,b)=>a.checked-b.checked||String(a.visit.id).localeCompare(String(b.visit.id)))) {
+    const matches=storesByCode.get(storeCode(visit))||[], store=matches[0];
+    if(matches.length!==1 || visit.retail_store_id && visit.retail_store_id!==store.id) continue;
+    const state=retailMisState(store.state);
+    if(!state || (norm(visit.state)==='AP' ? !AP.includes(state) : retailMisState(visit.state)!==state)) continue;
+    const out=Date.parse(visit.check_out_time || visit.checkout_time);
+    const checkedOut=out>=checked && out<=end;
+    pins.push({stop:pins.length+1,site_name:store.store_name?.trim()||store.store_code,site_code:store.store_code,
+      coordinates:position({latitude:lat,longitude:lng}), check_in_time:iso(checked),check_out_time:checkedOut?iso(out):null,
+      status:checkedOut||flags.some(flag=>CLOSED_VISIT.includes(flag))?'Checked Out':'Checked In'});
+  }
+  return pins;
+}
+
 export async function retailHkMisOperationsRoute(client, access, input = {}, now = new Date()) {
   if (access?.role !== 'MIS_HK') throw fail(403, 'HK MIS Operations access required.');
   assertRetailMis(access, 'operations');
@@ -89,13 +145,14 @@ export async function retailHkMisOperationsRoute(client, access, input = {}, now
   const dayStart = Date.parse(date + 'T00:00:00+05:30');
   const dayEnd = dayStart + DAY;
   const route_segments = [];
-  const result = { employee_code, state:selectedState, map_scope:combined ? 'ap-combined' : null, date, route_segments };
+  const result = { employee_code, state:selectedState, map_scope:combined ? 'ap-combined' : null, date, route_segments, site_pins:[] };
   const sessions = rows(await client.from('fo_attendance')
     .select('id,employee_code,fo_user_id,attendance_date,login_time,logout_time,status,metadata')
     .eq('employee_code', employee_code).eq('attendance_date', date)
     .order('login_time').order('id').limit(MAX_SESSIONS + 1));
   if (sessions.length > MAX_SESSIONS) throw unavailable();
   const budget = { points: MAX_POINTS, logs: MAX_LOGS };
+  const workWindows = new Map();
 
   for (const session of sessions) {
     if (!session.id || norm(session.employee_code) !== employee_code || session.attendance_date !== date ||
@@ -119,6 +176,11 @@ export async function retailHkMisOperationsRoute(client, access, input = {}, now
       // restarts the earlier on-duty intervals cannot safely be reconstructed.
       windows.splice(0, 1, ...(Number(reopen.reopen_count) === 1 && priorEnd > login ? [[login, priorEnd]] : []), [latestStart, end]);
     }
+    workWindows.set(session.id,{session,windows});
+  }
+  result.site_pins=await verifiedCheckInPins(client,employee_code,sameOwner,workWindows,dayStart,Math.min(+now,dayEnd-1));
+
+  for(const {session,windows} of workWindows.values()) {
     for (const [start, finish] of windows) {
       const evidence = [];
       for (let offset = 0; ; offset += PAGE) {

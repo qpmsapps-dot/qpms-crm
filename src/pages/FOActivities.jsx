@@ -451,12 +451,14 @@ function clusterMarkerIcon(count, color) {
   });
 }
 
-function siteMarkerIcon() {
+function siteMarkerIcon(stopNumber) {
+  const label=Number.isSafeInteger(stopNumber) && stopNumber>0 ? String(stopNumber) : "";
+  const dot=label ? `<span style="left:3px;top:4px;width:20px;height:20px;display:grid;place-items:center;color:#1d4ed8;font-size:10px;font-weight:900;line-height:1">${label}</span>` : "<span></span>";
   return L.divIcon({
     className: "",
     html: `
       <div class="fo-site-marker">
-        <span></span>
+        ${dot}
       </div>
     `,
     iconSize: [26, 34],
@@ -2950,7 +2952,7 @@ function MapViewport({ pins, sitePins, routeLines, expanded, command, presenceOn
       const routePoints = flattenRouteLinePoints(routeLines);
       const points = [...routePoints, ...validSitePoints];
       if (points.length === 1) {
-        safelyUseMap((activeMap) => activeMap.flyTo(points[0], 14, { duration: 0.45 }));
+        applyCommand(activeMap=>presenceOnly ? activeMap.setView(points[0],14,{animate:false}) : activeMap.flyTo(points[0],14,{duration:0.45}));
       } else if (points.length > 1) {
         applyCommand((activeMap) => activeMap.fitBounds(points, {padding:[56,56],maxZoom:15,...(presenceOnly?{animate:false}:{})}));
       } else {
@@ -3073,6 +3075,7 @@ function OperationsMap({
   onCloseSelection,
   presenceOnly = false,
   allowPresenceRoute = false,
+  allowPresenceSites = false,
 }) {
   // TODO: optional Google Maps provider switch using Google Maps JS API key
   const tileUrl =
@@ -3182,17 +3185,19 @@ function OperationsMap({
           {routeTrailMessage}
         </div>
       ) : null}
-      {!presenceOnly && showSites
+      {(!presenceOnly || allowPresenceSites) && showSites
         ? safeSitePins.map((site) => (
             <Marker
               key={site.id}
               position={site.coordinates}
-              icon={siteMarkerIcon()}
+              icon={siteMarkerIcon(site.stopNumber)}
+              title={site.stopNumber ? `Stop ${site.stopNumber}: ${site.siteName}` : undefined}
+              zIndexOffset={site.stopNumber ? 1000 : 0}
             >
               <Popup>
                 <div className="min-w-[240px] space-y-1 text-xs text-slate-700">
                   <p className="text-sm font-bold text-slate-950">
-                    Site: {site.siteName}
+                    {site.stopNumber ? `Stop ${site.stopNumber}` : "Site"}: {site.siteName}
                   </p>
                   <p>Client: {site.clientName}</p>
                   <p>Store Code: {site.storeCode}</p>
@@ -11757,12 +11762,28 @@ export function HkMisOperationsPresence() {
         const path=points.map(normalizeCoordinates);
         return path.length>=2 && path.every(Boolean)?[{id:`verified-route-${index}`,positions:path,color:"#16a34a"}]:[];
       });
-      setVerifiedRoute({state,code:selected,lines});
-      if(lines.length)setMapCommand({type:"fit-route"});
+      const sites=Array.isArray(result.site_pins)?result.site_pins.flatMap(site=>{
+        if(!Number.isInteger(site?.stop)||site.stop<1||!Array.isArray(site.coordinates) ||
+            !site.coordinates.every(value=>typeof value==="number")||typeof site.site_name!=="string"||
+            typeof site.site_code!=="string"||!Number.isFinite(Date.parse(site.check_in_time)))return [];
+        const coordinates=normalizeCoordinates(site.coordinates);
+        if(!coordinates)return [];
+        const checkout=site.check_out_time ? Date.parse(site.check_out_time) : NaN;
+        const officer=visibleOnMap.find(row=>row.id===selected);
+        return [{id:`verified-store-${site.stop}`,stopNumber:site.stop,coordinates,siteName:site.site_name,
+          storeCode:site.site_code,clientName:"Reliance Retail",foName:officer?.name||selected,foId:selected,
+          checkIn:formatTime(site.check_in_time),checkOut:formatTime(site.check_out_time),
+          duration:formatDurationSeconds((checkout-Date.parse(site.check_in_time))/1000),
+          status:site.status==="Checked Out"?"Checked Out":"Checked In"}];
+      }):[];
+      setVerifiedRoute({state,code:selected,lines,sites});
+      if(lines.length||sites.length)setMapCommand({type:"fit-route"});
     }).catch(()=>{if(!abort.signal.aborted)setVerifiedRoute(null);});
     return ()=>abort.abort();
   },[apCombined,canReadSelectedRoute,selected,state]);
-  const currentRoute=verifiedRoute?.state===state && verifiedRoute.code===selected?verifiedRoute.lines:HK_PRESENCE_EMPTY;
+  const selectedMapData=verifiedRoute?.state===state && verifiedRoute.code===selected?verifiedRoute:null;
+  const currentRoute=selectedMapData?.lines||HK_PRESENCE_EMPTY;
+  const selectedSites=selectedMapData?.sites||HK_PRESENCE_EMPTY;
   const filtered=visibleOnMap.filter(officer=>`${officer.name} ${officer.employeeCode}`.toLowerCase().includes(search.trim().toLowerCase()));
   const pins=visibleOnMap.flatMap(officer=>officer.point?[{
     id:officer.id,state:{state:apCombined?"AP Combined":state},officers:[{...officer,isSelected:officer.id===selected}],coordinates:officer.point,
@@ -11781,9 +11802,9 @@ export function HkMisOperationsPresence() {
     setVerifiedRoute(null);
     setMapCommand({type:"fit-all"});
   }
-  const map = (full)=><OperationsMap key={state} pins={pins} sitePins={HK_PRESENCE_EMPTY} routeLines={currentRoute}
-    expanded={full} showSites={false} showRoutes={currentRoute.length>0} mapTheme="light" command={mapCommand}
-    onSelectOfficer={chooseOfficer} onCloseSelection={selected?closeOfficer:undefined} presenceOnly allowPresenceRoute />;
+  const map = (full)=><OperationsMap key={state} pins={pins} sitePins={selectedSites} routeLines={currentRoute}
+    expanded={full} showSites={selectedSites.length>0} showRoutes={currentRoute.length>0} mapTheme="light" command={mapCommand}
+    onSelectOfficer={chooseOfficer} onCloseSelection={selected?closeOfficer:undefined} presenceOnly allowPresenceRoute allowPresenceSites />;
   const selectedVisible=officers.find(officer=>officer.id===selected);
   const showTeamKm=apCombined||officers.some(o=>o.showTravelSummary);
   const measuredKm=officers.filter(officer=>officer.actualKm!==null);
