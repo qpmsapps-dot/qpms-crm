@@ -6,7 +6,7 @@ import {isWithinAndhraPradeshInterior} from '../shared/andhraPradeshGps.js';
 
 const scope={role:'MIS_HK',active:true,states:['AP-1','AP-2','TN']};
 const combine={mapScope:'ap-combined',presenceOnly:true};
-const code=['AP1','AP2','STALE','FUTURE','CHENNAI','HYDERABAD','UNTRACKED','IMPRECISE','TN','OFFDUTY','INVALID'];
+const code=['AP1','AP2','STALE','FUTURE','CHENNAI','HYDERABAD','UNTRACKED','IMPRECISE','TN','OFFDUTY','INVALID','ZEROS','WRONGSESSION','PRELOGIN','NONRETAIL','NEGATIVE','NOTFINITE'];
 const testData=()=>{
  const fresh=new Date(Date.now()-1000).toISOString(), date=indiaToday();
  const raw=Object.fromEntries(code.map((employee_code,i)=>[employee_code,{
@@ -20,10 +20,14 @@ const testData=()=>{
  Object.assign(raw.UNTRACKED,{is_tracking:false});
  Object.assign(raw.IMPRECISE,{accuracy:1001});
  Object.assign(raw.INVALID,{longitude:null});
+ Object.assign(raw.ZEROS,{latitude:0,longitude:0});
+ Object.assign(raw.WRONGSESSION,{attendance_id:'other-session'});
+ Object.assign(raw.PRELOGIN,{last_seen_at:new Date(Date.now()-20000).toISOString()});
  return {
   profiles:code.map((employee_code,i)=>({id:i,employee_code,full_name:'Synthetic '+employee_code,role:'FO',business:'Reliance Retail',
-    state:employee_code==='TN'?'TN':employee_code==='AP2'?'AP-2':'AP',is_active:true,status:'Active'})),
-  fo_attendance:code.filter(c=>c!=='OFFDUTY').map(employee_code=>({employee_code,attendance_date:date,login_time:fresh,status:'Started'})),
+    state:employee_code==='TN'?'TN':employee_code==='AP2'?'AP-2':'AP',...(employee_code==='NONRETAIL'?{business:'Standalone'}:{}),is_active:true,status:'Active'})),
+  fo_attendance:code.filter(c=>c!=='OFFDUTY').map(employee_code=>({id:'day-'+employee_code,employee_code,attendance_date:date,login_time:fresh,status:'Started',
+   actual_travel_km:({AP1:'3.46',AP2:0,NEGATIVE:-8,NOTFINITE:'Infinity'})[employee_code], eligible_km:911, petrol_amount:900})),
   fo_live_status:Object.values(raw),fo_site_visits:[]
  };
 };
@@ -51,14 +55,110 @@ test('AP Combined requires both grants, cannot override single-region selection 
  const answer=await retailHkMisOperations(mock(testData(),calls),scope,combine);
  assert.deepEqual(answer.states,['AP-1','AP-2']);
  assert.equal(answer.map_scope,'ap-combined');
- assert.equal(answer.officers.some(x=>x.employee_code==='TN'),false);
- assert.deepEqual(answer.officers.filter(x=>x.latitude!==null).map(x=>x.employee_code).sort(),['AP1','AP2']);
+ assert.equal(answer.officers.some(x=>['TN','NONRETAIL'].includes(x.employee_code)),false);
+ assert.deepEqual(answer.officers.filter(x=>x.latitude!==null).map(x=>x.employee_code).sort(),['AP1','AP2','CHENNAI','HYDERABAD','NEGATIVE','NOTFINITE']);
  assert.ok(answer.officers.filter(x=>x.latitude!==null).every(x=>x.current_site===null&&x.pin_kind==='live_gps'));
  assert.ok(answer.officers.every(x=>!('visits' in x)&&!('start_time' in x)));
- assert.ok(calls.every(x=>!/route_km|claim|petrol|amount/i.test(x.columns)));
+ assert.ok(calls.every(x=>!/route_km|claim|petrol|amount|eligible_km|payable/i.test(x.columns)));
+ const by=Object.fromEntries(answer.officers.map(x=>[x.employee_code,x]));
+ assert.equal(by.AP1.actual_travel_km,3.46);
+ assert.equal(by.AP2.actual_travel_km,0);
+ assert.equal(by.NEGATIVE.actual_travel_km,null);
+ assert.equal(by.NOTFINITE.actual_travel_km,null);
+ assert.equal(by.OFFDUTY.latitude,null);
+ assert.ok(!Object.hasOwn(by.AP1,'eligible_km'));
+ assert.ok(!Object.hasOwn(by.AP1,'petrol_amount'));
 });
 test('existing single-state view still does not release GPS without a canonical site check-in',async()=>{
  const result=await retailHkMisOperations(mock(testData()),scope,{state:'AP-1',presenceOnly:true});
  assert.ok(result.officers.length>0);
  assert.equal(result.officers.some(x=>x.latitude!==null||x.pin_kind!==null),false);
+ assert.ok(result.officers.every(x=>!Object.hasOwn(x,'actual_travel_km')&&!Object.hasOwn(x,'verified_visits_today')&&!Object.hasOwn(x,'verified_sites_today')));
+});
+
+test('AP Combined verifies cross-state current sites and verified visit counts without guessing or returning history',async()=>{
+ const rows=testData(),now=Date.now(),iso=age=>new Date(now-age).toISOString();
+ Object.assign(rows.fo_attendance.find(x=>x.employee_code==='CHENNAI'),{login_time:iso(90000)});
+ Object.assign(rows.fo_live_status.find(x=>x.fo_user_id==='CHENNAI'),{attendance_id:'day-CHENNAI',active_site_visit_id:'cross-state-open',last_seen_at:iso(1500)});
+ rows.reliance_retail_store_master=[
+  {id:'tn-store',store_code:'TN0001',store_name:'Canonical Chennai Site',state:'TN'},
+  {id:'ka-store',store_code:'KA0001',store_name:'Canonical Karnataka Site',state:'KA'},
+ ];
+ const visit=(id,{state='TN',code='TN0001',store='tn-store',time=iso(30000),...x}={})=>({
+  id,employee_code:'CHENNAI',attendance_id:'day-CHENNAI',state,business:'Reliance Retail',
+  store_code:code,retail_store_id:store,check_in_time:time,status:'Checked In',site_name:'Ignore this visit label',...x
+ });
+ rows.fo_site_visits=[
+  visit('cross-state-open'),
+  visit('cross-state-past',{state:'KA',code:'KA0001',store:'ka-store',status:'Checked Out',checkout_time:iso(40000),time:iso(60000)}),
+  visit('cross-state-past',{state:'KA',code:'KA0001',store:'ka-store',status:'Checked Out',checkout_time:iso(40000),time:iso(60000)}),
+  visit('wrong-identity',{attendance_id:'day-TN'}),
+  visit('wrong-store-id',{store:'ka-store'}),
+  visit('wrong-region',{state:'KA'}),
+  visit('wrong-business',{business:'Hospital'}),
+  visit('unmapped-store',{code:'UNKNOWN'}),
+  visit('cancelled',{status:'Cancelled'}),
+  visit('future',{time:new Date(now+20000).toISOString()}),
+  visit('prior-date',{time:new Date(now-86400000).toISOString()}),
+ ];
+ const chosen=result=>result.officers.find(row=>row.employee_code==='CHENNAI');
+ const r=chosen(await retailHkMisOperations(mock(rows),scope,combine));
+ assert.equal(r.current_site,'Canonical Chennai Site');
+ assert.equal(r.current_site_code,'TN0001');
+ assert.equal(r.pin_kind,'verified_site');
+ assert.equal(r.verified_visits_today,2);
+ assert.deepEqual(r.verified_sites_today,[
+  {site_name:'Canonical Karnataka Site',site_code:'KA0001',status:'Checked Out'},
+  {site_name:'Canonical Chennai Site',site_code:'TN0001',status:'Checked In'},
+ ]);
+ assert.ok(!JSON.stringify(r).includes('Ignore this visit label'));
+ assert.ok(!Object.hasOwn(r,'visits'));
+ const limited=chosen(await retailHkMisOperations(mock(rows),scope,{state:'AP-1',presenceOnly:true}));
+ assert.equal(limited.current_site,null);
+ assert.equal(limited.latitude,null);
+ assert.ok(!Object.hasOwn(limited,'verified_visits_today'));
+ rows.fo_live_status.find(x=>x.fo_user_id==='CHENNAI').active_site_visit_id='unmapped-store';
+ const unresolved=chosen(await retailHkMisOperations(mock(rows),scope,combine));
+ assert.equal(unresolved.current_site,null);
+ assert.equal(unresolved.pin_kind,'live_gps');
+});
+
+test('AP Combined site list is capped at the latest twenty, chronologically ordered with uncapped visit count',async()=>{
+ const rows=testData(),now=Date.now(),iso=age=>new Date(now-age).toISOString();
+ const date=indiaToday(),start=Date.parse(date+'T00:00:00+05:30');
+ // Keep all fixture events in today's attendance window, even just after midnight.
+ const period=now-start, stamp=index=>new Date(start+Math.floor(period*(index+1)/25)).toISOString();
+ Object.assign(rows.fo_attendance.find(x=>x.employee_code==='AP1'),{login_time:stamp(0)});
+ rows.reliance_retail_store_master=Array.from({length:22},(_,i)=>({
+  id:'master-'+i,store_code:'APSTORE'+i,store_name:'Canonical '+i,state:'AP-1',
+ }));
+ rows.fo_site_visits=rows.reliance_retail_store_master.map((store,i)=>({
+  id:'visit-'+i,attendance_id:'day-AP1',employee_code:'AP1',business:'Retail',state:'AP',
+  retail_store_id:store.id,store_code:store.store_code,check_in_time:stamp(i+1),
+  checkout_time:iso(10),status:'Checked Out', latitude:16, longitude:80, petrol_amount:333,
+ })).reverse();
+ const row=(await retailHkMisOperations(mock(rows),scope,combine)).officers.find(x=>x.employee_code==='AP1');
+ assert.equal(row.verified_visits_today,22);
+ assert.equal(row.verified_sites_today.length,20);
+ assert.deepEqual(row.verified_sites_today.map(x=>x.site_code),Array.from({length:20},(_,i)=>'APSTORE'+(i+2)));
+ assert.ok(row.verified_sites_today.every(x=>Object.keys(x).sort().join(',')==='site_code,site_name,status'));
+});
+
+test('single non-AP state viewer follows only its exact assigned retail FO roster across states',async()=>{
+ const rows=testData();
+ const today=indiaToday();
+ const now=Date.now();
+ const l=rows.fo_live_status.find(row=>row.fo_user_id==='TN');
+ const a=rows.fo_attendance.find(row=>row.employee_code==='TN');
+ Object.assign(a,{id:'tn-attendance',login_time:new Date(now-120000).toISOString(),actual_travel_km:9.5});
+ Object.assign(l,{attendance_id:a.id,last_seen_at:new Date(now-1000).toISOString(),latitude:16.506,longitude:80.648,active_site_visit_id:'tn-cross'});
+ rows.fo_site_visits=[{id:'tn-cross',attendance_id:a.id,employee_code:'TN',date:today,state:'AP-1',business:'Retail',store_code:'AP-100',status:'Checked In',check_in_time:new Date(now-60000).toISOString()}];
+ rows.reliance_retail_store_master=[{id:'ap-store',store_code:'AP-100',store_name:'Verified cross-state visit',state:'AP-1'}];
+ const r=await retailHkMisOperations(mock(rows),{...scope,states:['TN']},{state:'TN',presenceOnly:true});
+ assert.deepEqual(r.officers.map(x=>x.employee_code),['TN']);
+ assert.equal(r.officers[0].latitude,16.506);
+ assert.equal(r.officers[0].actual_travel_km,9.5);
+ assert.equal(r.officers[0].viewer_details_allowed,true);
+ assert.deepEqual(r.officers[0].verified_sites_today,[{site_name:'Verified cross-state visit',site_code:'AP-100',status:'Checked In'}]);
+ await assert.rejects(retailHkMisOperations(mock(rows),{...scope,states:['TN']},{state:'AP-1',presenceOnly:true}),{statusCode:403});
 });

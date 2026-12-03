@@ -23,8 +23,14 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
   if(path.endsWith('/hk-standard/attendance'))return send({result:{available_states:allowed,scope:'hk-mis',cutoff:today,can_upload:false,total:{complete:true},states:[],stores:[],trend:[]}});
   if(path.endsWith('/hk-standard/cleaning'))return send({report:{from,to,stores,submissions:[],schedules:null}});
   if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
+  if(path.endsWith('/hk-standard/operations/history'))return send({result:{
+   employee_code:url.searchParams.get('employee_code'),state:combined?null:state,map_scope:combined?'ap-combined':null,from,to,
+   days:[{date:from,actual_travel_km:16.5,visits:[{site_name:'Verified history store',site_code:'TN-HIST',status:'Checked Out',check_in_time:from+'T03:30:00.000Z',check_out_time:from+'T05:15:00.000Z'}]}]
+  }});
   if(path.endsWith('/hk-standard/operations'))return send({result:{date:today,states:combined?allowed:[state],...(combined?{map_scope:'ap-combined'}:{}),officers:[
-   ...(combined?[{employee_code:'live-ap',name:'AP Live Officer',state:'AP-1 / AP-2',day_status:'Active Today',active_today:true,online:true,current_site:null,pin_kind:'live_gps',latitude:16.506,longitude:80.648}]:[]),
+   ...(combined?[{employee_code:'live-ap',name:'AP Live Officer',state:'AP-1 / AP-2',day_status:'Active Today',active_today:true,online:true,current_site:null,pin_kind:'live_gps',latitude:13.083,longitude:80.271,actual_travel_km:12.5,verified_visits_today:2,verified_sites_today:[{site_name:'Verified store outside AP',site_code:'TN-200',status:'Checked Out'}]},
+    {employee_code:'verified-ap',name:'AP Checked In Officer',state:'AP-2',day_status:'Active Today',active_today:true,online:true,current_site:'Verified Visakhapatnam Store',current_site_code:'VSK-100',pin_kind:'verified_site',latitude:17.687,longitude:83.219,actual_travel_km:7.25,verified_visits_today:1},
+    {employee_code:'no-gps-ap',name:'AP Offline Officer',state:'AP-1',day_status:'Active Today',active_today:true,online:false,current_site:null,pin_kind:null,latitude:null,longitude:null,actual_travel_km:null,verified_visits_today:0}]:[]),
    {employee_code:'fixture-'+state,name:state+' Field Officer',state,day_status:'Active Today',active_today:true,online:true,current_site:'Fixture '+state+' Site',current_site_code:'STORE-'+state,latitude:15.1,longitude:80.2},
    {employee_code:'wrong',name:'Outside scope officer',state:'TN',current_site:'Outside scope site',online:true,latitude:13.1,longitude:80.1}
   ],read_only:true,presence_only:true}});
@@ -49,7 +55,36 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(stateFilter).toHaveValue('ap-combined');
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations')&&x.combined)).toBe(true);
  await expect(page.getByText('AP Live Officer',{exact:true})).toBeVisible();
- await expect(page.locator('.leaflet-marker-pane .leaflet-marker-icon')).toHaveCount(1);
+ await expect(page.locator('.leaflet-marker-pane .leaflet-marker-icon')).toHaveCount(2);
+ await expect(page.getByText('AP Actual Travel Today',{exact:true})).toBeVisible();
+ await expect(page.getByText('19.75 km',{exact:true})).toBeVisible();
+ await expect(page.getByText('2 of 3 officers measured',{exact:true})).toBeVisible();
+ const live=page.getByRole('button',{name:/AP Live Officer/});
+ await live.click();
+ const details=page.getByRole('region',{name:'Selected field officer'});
+ await expect(details.getByText('12.5 km',{exact:true})).toBeVisible();
+ await expect(details.getByText('Shown on map')).toBeVisible();
+ await expect(details.getByRole('region',{name:'Sites visited today'}).getByText('Verified store outside AP')).toBeVisible();
+ await details.getByRole('button',{name:'Open history and report'}).click();
+ const history=page.getByRole('region',{name:'Field officer history'});
+ await expect(history.getByText('Verified history store')).toBeVisible();
+ const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+ await history.getByLabel('From').fill(yesterday);
+ await history.getByRole('button',{name:'Apply dates'}).click();
+ await expect(history.getByText(yesterday,{exact:true})).toBeVisible();
+ await history.getByRole('button',{name:'Travel Report'}).click();
+ await expect(history.getByText('Recorded actual travel: 16.5 km')).toBeVisible();
+ await expect(history.getByText(/Payable KM|Petrol Amount|Claims|GPS Evidence/)).toHaveCount(0);
+ await history.getByRole('button',{name:'Close history'}).click();
+ await expect(history).toHaveCount(0);
+ await expect.poll(()=>page.locator('.leaflet-tile-pane img[src*="/15/"]').count()).toBeGreaterThan(0);
+ await details.getByRole('button',{name:'Close selected employee'}).click();
+ await expect(details).toHaveCount(0);
+ await expect.poll(()=>page.locator('.leaflet-tile-pane img[src*="/15/"]').count()).toBe(0);
+ await page.getByRole('button',{name:/AP Offline Officer/}).click();
+ await expect(details.getByText('No current GPS location')).toBeVisible();
+ await expect(details.getByText('Actual travel today',{exact:true}).locator('..').getByText('Not available',{exact:true})).toBeVisible();
+ await details.getByRole('button',{name:'Close selected employee'}).click();
  await stateFilter.selectOption('AP-1');
  await expect(page.getByText('AP Live Officer',{exact:true})).toHaveCount(0);
  await expect(page.getByText('Fixture AP-1 Site',{exact:true})).toBeVisible();

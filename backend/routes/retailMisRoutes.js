@@ -6,6 +6,7 @@ import {retailMisAccess,retailMisReport,retailMisPermissions,retailMisQuotation,
 import {isInitialRetailAdmin} from '../services/retailInitialAdminAccess.js';
 import {retailHkStandardAttendance} from '../services/retailHkMisStandardService.js';
 import {retailHkMisOperations} from '../services/retailHkMisOperationsService.js';
+import {retailHkMisOperationsHistory} from '../services/retailHkMisOperationsHistoryService.js';
 import {previewRetailAttendance} from '../services/retailAttendanceService.js';
 import {commitMisAttendance,misAttendanceStatus} from '../services/retailAttendanceCommitService.js';
 import {parseCleaningPlan,cleaningPlanCommand,cleaningScheduleWriterAccess,cleaningScheduleAdminAccess} from '../services/retailCleaningPlanService.js';
@@ -46,6 +47,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  });
  router.get('/hk-standard/attendance',run((r,c)=>retailHkStandardAttendance(c,r.profile,r.retailMis,r.query)));
  router.get('/hk-standard/operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state,mapScope:r.query.map_scope,presenceOnly:true})));
+ router.get('/hk-standard/operations/history',run((r,c)=>retailHkMisOperationsHistory(c,r.retailMis,r.query)));
  router.get('/hk-operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state})));
  // Existing HK read-only middleware above remains authoritative. The SQL RPC
  // independently verifies actor/auth, state scope, mutation fence and conflicts.

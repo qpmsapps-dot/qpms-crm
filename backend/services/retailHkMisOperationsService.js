@@ -1,15 +1,20 @@
 import { assertRetailMis, retailMisState } from '../shared/retailMisAccess.js';
-import { isWithinAndhraPradeshInterior } from '../shared/andhraPradeshGps.js';
 import { indiaToday } from '../shared/retailAttendance.js';
 
-// Purposefully return operational fields only. Never select or serialize
-// route distance, GPS history, conveyance, rates, financial or KM columns.
+// Return current operational fields only. Verified HK officer viewers can read today's
+// recorded actual travel; never select payable KM, rates, claims or GPS history.
 function requireRows(result, source) {
   if (result.error) throw Object.assign(Error(source + ' unavailable.'), { statusCode: 503 });
   return result.data || [];
 }
 const key = value => String(value || '').trim().toUpperCase();
 const distinctSites = visits => new Set(visits.map(v => key(v.site_name || v.site_code)).filter(Boolean)).size;
+const numericReading=value=>(typeof value==='number'||typeof value==='string'&&value.trim())
+  ? Number(value) : null;
+const matchesCurrentAttendance=(a,live)=>!a?.id||!live.attendance_id||live.attendance_id===a.id;
+const VERIFIED_SITE_LIST_LIMIT=20;
+const checkinNotCancelled=visit=>![visit.status,visit.visit_status]
+  .some(value=>/CANCELLED|CANCELED|VOIDED|DELETED|REJECTED/i.test(String(value||'')));
 
 export async function retailHkMisOperations(client, access, input = {}) {
   if (access?.role !== 'MIS_HK') {
@@ -28,6 +33,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
     throw Object.assign(Error('Outside assigned Operations state.'), {statusCode:403});
   }
   const states = combined ? apStates : requestedState ? [requestedState] : grantedStates;
+  const rosterView=combined || input.presenceOnly===true && Boolean(requestedState);
   // AP HK MIS is a presence-only view, including on the legacy URL.
   const presenceOnly = input.presenceOnly===true || grantedStates.some(state=>['AP-1','AP-2'].includes(state));
   if (!states.length) throw Object.assign(Error('No authorized state.'), { statusCode: 403 });
@@ -36,12 +42,13 @@ export async function retailHkMisOperations(client, access, input = {}) {
   // Standalone/Hospital/IFMS or an unverified client-name match.
   const columns='id,employee_code,full_name,display_name,state,business,role,is_active,status';
   const direct = requireRows(await client.from('profiles').select(columns)
-    .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).in('state',states), 'Reliance Retail officers');
+    .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).in('state',states.includes('KA')?[...states,'KN']:states), 'Reliance Retail officers');
   const regionalStates=states.filter(state=>['AP-1','AP-2'].includes(state));
   // Business-owner approval effective 2026-12-02: AP-1/AP-2 share AP FO operations.
   // MIS report/state grants and all existing module permissions remain separate.
   // AP-coded Retail FOs are visible in either authorized AP region; their
-  // visits still require the selected region's canonical Store Master match.
+  // presence in a single region still requires that region's Store Master
+  // match. Dual-grant Combined follows only these same assigned FO profiles.
   const apProfiles=regionalStates.length?requireRows(await client.from('profiles').select(columns)
     .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).eq('state','AP'),
     'Andhra Pradesh Retail officers'):[];
@@ -59,21 +66,23 @@ export async function retailHkMisOperations(client, access, input = {}) {
   const codes = [...new Set(profiles.map(p => key(p.employee_code)))];
   const start = new Date(date + 'T00:00:00+05:30');
   const end = new Date(start.getTime() + 86400000);
+  const visitQuery=client.from('fo_site_visits')
+    .select('id,attendance_id,employee_code,state,business,site_name,site_code,store_code,retail_store_id,check_in_time,check_out_time,checkout_time,status,visit_status')
+    .in('employee_code',codes).in('business',['Retail','Reliance Retail'])
+    .gte('check_in_time',start.toISOString()).lt('check_in_time',end.toISOString());
+  if(!rosterView)visitQuery.in('state',regionalStates.length?[...states,'AP']:states);
+  const attendanceColumns='id,employee_code,attendance_date,login_time,logout_time,status,updated_at'
+    +(rosterView?',actual_travel_km':'');
   const [attendances, statuses, visits] = await Promise.all([
     client.from('fo_attendance')
-      .select('id,employee_code,attendance_date,login_time,logout_time,status,updated_at')
+      .select(attendanceColumns)
       .in('employee_code', codes).eq('attendance_date', date)
       .order('updated_at', { ascending: false }),
     client.from('fo_live_status')
       .select('fo_user_id,attendance_id,active_site_visit_id,latitude,longitude,last_seen_at,is_online,is_tracking,accuracy')
       .in('fo_user_id', codes)
       .order('last_seen_at', { ascending: false }),
-    client.from('fo_site_visits')
-      .select('id,attendance_id,employee_code,state,business,site_name,site_code,store_code,retail_store_id,check_in_time,check_out_time,checkout_time,status,visit_status')
-      .in('employee_code', codes).in('state', regionalStates.length?[...states,'AP']:states)
-      .in('business', ['Retail', 'Reliance Retail'])
-      .gte('check_in_time', start.toISOString()).lt('check_in_time', end.toISOString())
-      .order('check_in_time', { ascending: false }),
+    visitQuery.order('check_in_time',{ascending:false}),
   ]);
   const attendanceRows = requireRows(attendances, 'FO attendance');
   const liveRows = requireRows(statuses, 'FO status');
@@ -99,12 +108,17 @@ export async function retailHkMisOperations(client, access, input = {}) {
     ?retailMisState(canonicalVisitStore(row)?.state)
     :retailMisState(row.state);
   const attendanceByCode = new Map();
+  const ownTodayAttendanceByCode = new Map();
   const liveByCode = new Map();
   const visitByCode = new Map();
   for (const row of attendanceRows) {
     const code = key(row.employee_code);
     if(row.attendance_date!==date)continue;
     if (!attendanceByCode.has(code)) attendanceByCode.set(code, row);
+    if(rosterView && row.id){
+      const own=ownTodayAttendanceByCode.get(code)||new Map();
+      own.set(row.id,row);ownTodayAttendanceByCode.set(code,own);
+    }
   }
   for (const row of liveRows) {
     const code = key(row.fo_user_id);
@@ -120,32 +134,39 @@ export async function retailHkMisOperations(client, access, input = {}) {
     const code = key(profile.employee_code);
     const a = attendanceByCode.get(code);
     const live = liveByCode.get(code);
-    const ownVisits = (visitByCode.get(code) || []).filter(v =>
-      ['RETAIL','RELIANCE RETAIL'].includes(key(v.business)) &&
-      officerStates(profile).includes(visitState(v)));
+    // Generic AP profiles can be followed away from a site only in dual-grant
+    // Combined. A single AP subgroup hasn't verified their home assignment.
+    const officerViewer=combined || rosterView && retailMisState(profile.state)===requestedState;
+    const ownVisits = (visitByCode.get(code) || []).filter(v=>{
+      const region=visitState(v);
+      return ['RETAIL','RELIANCE RETAIL'].includes(key(v.business)) && Boolean(region) &&
+        (officerViewer || officerStates(profile).includes(region));
+    });
     const ended = Boolean(a?.logout_time) || /END|CLOS|STOP/i.test(a?.status || '');
     const started = Boolean(a?.login_time);
     const active_today = started && !ended;
     const lastSeen = live?.last_seen_at || null;
     const signalAge=lastSeen?Date.now()-new Date(lastSeen).getTime():Infinity;
     const recentlySeen = signalAge>=0 && signalAge<10*60000;
-    const online = Boolean(active_today && live?.is_online && recentlySeen);
-    const latitude = live?.latitude == null ? null : Number(live.latitude);
-    const longitude = live?.longitude == null ? null : Number(live.longitude);
-    // Single-region views require the existing exact, current site match.
-    // Only dual-grant Combined can display in-state GPS between site visits.
+    const now=Date.now();
+    const currentSessionSignal=!officerViewer || (live && matchesCurrentAttendance(a,live) &&
+      Date.parse(lastSeen)>=Date.parse(a?.login_time));
+    const online = Boolean(active_today && live?.is_online && recentlySeen && currentSessionSignal);
+    const latitude=numericReading(live?.latitude),longitude=numericReading(live?.longitude);
+    // Single-region views still require the existing exact, current site match.
+    // The verified roster viewer follows its officers on duty across regions.
     const currentVisit = online && live?.active_site_visit_id
       ? ownVisits.find(visit=>visit.id===live.active_site_visit_id &&
-        (!a?.id || (!live.attendance_id || live.attendance_id===a.id) && (!visit.attendance_id || visit.attendance_id===a.id)) &&
+        matchesCurrentAttendance(a,live) && (!a?.id || !visit.attendance_id || visit.attendance_id===a.id) &&
         (key(visit.status)==='CHECKED IN'||key(visit.visit_status)==='CHECKED IN') &&
         !visit.check_out_time && !visit.checkout_time &&
         ![visit.status,visit.visit_status].some(value=>/CHECKED[ _-]*OUT|COMPLETED|CLOSED|CANCELLED|ENDED/i.test(String(value||''))) &&
-        Date.parse(visit.check_in_time)>=Date.parse(a.login_time) && Date.parse(visit.check_in_time)<=Date.now()) : null;
+        Date.parse(visit.check_in_time)>=Date.parse(a.login_time) && Date.parse(visit.check_in_time)<=now) : null;
     const currentStore=currentVisit?canonicalVisitStore(currentVisit):null;
-    const accuracy=live?.accuracy==null?null:Number(live.accuracy);
-    const withinCombined=combined && online && live?.is_tracking===true && Number.isFinite(accuracy) &&
-      accuracy>0 && accuracy<=1000 && isWithinAndhraPradeshInterior(latitude,longitude);
-    const locationInScope = combined ? withinCombined : !presenceOnly || Boolean(currentVisit);
+    const accuracy=numericReading(live?.accuracy);
+    const viewerPin=online && live?.is_tracking===true && Number.isFinite(accuracy) &&
+      accuracy>0 && accuracy<=1000 && !(latitude===0 && longitude===0);
+    const locationInScope = officerViewer ? viewerPin : !presenceOnly || Boolean(currentVisit);
     const validCoordinates = locationInScope && Number.isFinite(latitude) && Number.isFinite(longitude)
       && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
     const summary = {
@@ -159,9 +180,30 @@ export async function retailHkMisOperations(client, access, input = {}) {
       latitude: validCoordinates ? latitude : null,
       longitude: validCoordinates ? longitude : null,
     };
+    const actual=numericReading(a?.actual_travel_km);
+    const verifiedToday=officerViewer?ownVisits.filter(visit=>{
+      const checked=Date.parse(visit.check_in_time);
+      if(!visit.id||!checkinNotCancelled(visit)||!(checked>=+start && checked<+end && checked<=now))return false;
+      const session=visit.attendance_id ? ownTodayAttendanceByCode.get(code)?.get(visit.attendance_id) : a;
+      if(!session || !(checked>=Date.parse(session.login_time)) ||
+        (session.logout_time&&!(checked<=Date.parse(session.logout_time))))return false;
+      return [visit.status,visit.visit_status]
+        .some(value=>['CHECKED IN','CHECKED OUT','COMPLETED','CLOSED'].includes(key(value)));
+    }).sort((first,second)=>Date.parse(first.check_in_time)-Date.parse(second.check_in_time) ||
+      String(first.id).localeCompare(String(second.id))):[];
+    const uniqueVerifiedToday=[...new Map(verifiedToday.map(visit=>[visit.id,visit])).values()];
+    const verifiedSites=uniqueVerifiedToday.slice(-VERIFIED_SITE_LIST_LIMIT).map(visit=>{
+      const store=canonicalVisitStore(visit);
+      const closed=Boolean(visit.check_out_time||visit.checkout_time)||[visit.status,visit.visit_status]
+        .some(value=>['CHECKED OUT','COMPLETED','CLOSED'].includes(key(value)));
+      return {site_name:store.store_name?.trim()||store.store_code,site_code:store.store_code,
+        status:closed?'Checked Out':'Checked In'};
+    });
     if (presenceOnly) return {...summary,current_site:currentStore?.store_name?.trim()||currentStore?.store_code||null,
       current_site_code:currentStore?.store_code||null,
-      pin_kind:validCoordinates?(currentStore?'verified_site':combined?'live_gps':null):null};
+      pin_kind:validCoordinates?(currentStore?'verified_site':officerViewer?'live_gps':null):null,
+      ...(officerViewer?{viewer_details_allowed:true,actual_travel_km:Number.isFinite(actual)&&actual>=0?actual:null,
+        verified_visits_today:uniqueVerifiedToday.length,verified_sites_today:verifiedSites}:{})};
     return {...summary,
       start_time: a?.login_time || null,
       end_time: a?.logout_time || null,
