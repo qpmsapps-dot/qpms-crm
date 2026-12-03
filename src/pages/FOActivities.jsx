@@ -2409,7 +2409,10 @@ function OfficerDirectoryRow({ officer, selected, onSelect, presenceOnly = false
             {officer.state || "--"}
           </p>
           {presenceOnly ? (
-            <p className="mt-2 truncate text-xs font-semibold text-slate-600 dark:text-slate-300">{officer.currentSite || "No verified current site"}</p>
+            <div className="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <p className="break-words">{officer.currentSite || "No verified current site"}</p>
+              {officer.currentSiteCode && officer.currentSiteCode !== officer.currentSite ? <p className="mt-0.5">Store code: {officer.currentSiteCode}</p> : null}
+            </div>
           ) : <>
           <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
             <div>
@@ -3202,7 +3205,8 @@ function OperationsMap({
               </p>
               {pin.officers.map((officer) => (
                 presenceOnly ? (
-                  <div key={officer.id}><strong>{officer.name}</strong><p>{officer.presenceLabel}</p><p>{officer.currentSite}</p></div>
+                  <div key={officer.id}><strong>{officer.name}</strong><p>{officer.presenceLabel}</p><p>{officer.currentSite}</p>
+                    {officer.currentSiteCode && officer.currentSiteCode !== officer.currentSite ? <p>Store code: {officer.currentSiteCode}</p> : null}</div>
                 ) : <MapEmployeePopupCard key={officer.id} officer={officer} />
               ))}
             </div>
@@ -11605,7 +11609,8 @@ export function HkMisOperationsPresence() {
       designation:"Field Officer",
       presenceLabel:cur?"On Site Visit":gpsOnly&&point?"GPS active":row.online===true?"Online":row.day_status||"Not started",
       operationalStatus:cur?"ON_SITE":row.active_today===true?"ACTIVE_STATIONARY":row.day_status==="Ended Day"?"ENDED":"NOT_STARTED",
-      active:row.active_today===true,online:row.online===true,currentSite:cur,point,
+      active:row.active_today===true,online:row.online===true,currentSite:cur,
+      currentSiteCode:typeof row.current_site_code==="string" ? row.current_site_code : "",point,
       lastSeen:row.last_seen_at ? formatTime(row.last_seen_at):null,
     }];
   }),[rows,state,apCombined]);

@@ -25,7 +25,7 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
   if(path.endsWith('/report/training-hk'))return send({result:{from,to,stores,category:'hk',read_only:true,counts:{completed_sessions:0},rows:[],evidence:[]}});
   if(path.endsWith('/hk-standard/operations'))return send({result:{date:today,states:combined?allowed:[state],...(combined?{map_scope:'ap-combined'}:{}),officers:[
    ...(combined?[{employee_code:'live-ap',name:'AP Live Officer',state:'AP-1 / AP-2',day_status:'Active Today',active_today:true,online:true,current_site:null,pin_kind:'live_gps',latitude:16.506,longitude:80.648}]:[]),
-   {employee_code:'fixture-'+state,name:state+' Field Officer',state,day_status:'Active Today',active_today:true,online:true,current_site:'Fixture '+state+' Site',latitude:15.1,longitude:80.2},
+   {employee_code:'fixture-'+state,name:state+' Field Officer',state,day_status:'Active Today',active_today:true,online:true,current_site:'Fixture '+state+' Site',current_site_code:'STORE-'+state,latitude:15.1,longitude:80.2},
    {employee_code:'wrong',name:'Outside scope officer',state:'TN',current_site:'Outside scope site',online:true,latitude:13.1,longitude:80.1}
   ],read_only:true,presence_only:true}});
   if(path.endsWith('/stores'))return send({result:stores.filter(s=>s.state===state)});
@@ -53,10 +53,13 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await stateFilter.selectOption('AP-1');
  await expect(page.getByText('AP Live Officer',{exact:true})).toHaveCount(0);
  await expect(page.getByText('Fixture AP-1 Site',{exact:true})).toBeVisible();
+ await expect(page.getByText('Store code: STORE-AP-1',{exact:true})).toBeVisible();
  await stateFilter.selectOption('AP-2');
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations')&&x.state==='AP-2')).toBe(true);
  await expect(page.getByText('Fixture AP-2 Site',{exact:true})).toBeVisible();
  await expect(page.getByText('Fixture AP-1 Site',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Store code: STORE-AP-1',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Store code: STORE-AP-2',{exact:true})).toBeVisible();
  await expect(page.getByText('Outside scope officer')).toHaveCount(0);
  await expect(page.getByText(/Today.s site visits|Payable KM|Petrol Amount|Travel Mode/)).toHaveCount(0);
  await expect(page.getByRole('button',{name:/Excel|Detailed View|Support Actions|Route Trail|Travel Claim/})).toHaveCount(0);
