@@ -8,7 +8,7 @@ function mockClient(rows, queries) {
     const q = {
       select(columns) { queries.push({table,columns}); return this; },
       eq() { return this; }, in() { return this; }, gte() { return this; },
-      lt() { return this; }, order() { return this; },
+      lt() { return this; }, not() { return this; }, lte() { return this; }, gt() { return this; }, limit() { return this; }, order() { return this; },
       then(resolve,reject) { return Promise.resolve({data:rows[table]||[],error:null}).then(resolve,reject); },
     };
     return q;

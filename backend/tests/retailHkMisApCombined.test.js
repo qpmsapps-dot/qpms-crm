@@ -36,7 +36,7 @@ function mock(rows,calls=[]){
  return {from(table){
   let accepted=rows[table]||[], call;
   const q={select(columns){call={table,columns};calls.push(call);return q;},eq(k,v){accepted=accepted.filter(x=>x[k]===v);return q;},
-   in(k,v){if(call && k==='employee_code')call.codes=v;accepted=accepted.filter(x=>v.includes(x[k]));return q;},gte(){return q;},lt(){return q;},order(){return q;},
+   in(k,v){if(call && k==='employee_code')call.codes=v;accepted=accepted.filter(x=>v.includes(x[k]));return q;},gte(){return q;},lt(){return q;},gt(k,v){accepted=accepted.filter(x=>x[k]>v);return q;},lte(k,v){accepted=accepted.filter(x=>x[k]<=v);return q;},not(k,_op,v){accepted=accepted.filter(x=>x[k]!=v);return q;},limit(n){accepted=accepted.slice(0,n);return q;},order(){return q;},
    then(yes,no){return Promise.resolve({data:accepted}).then(yes,no);}};
   return q;
  }};
@@ -179,4 +179,41 @@ test('single non-AP state viewer follows only its exact assigned retail FO roste
  assert.equal(r.officers[0].viewer_details_allowed,true);
  assert.deepEqual(r.officers[0].verified_sites_today,[{site_name:'Verified cross-state visit',site_code:'AP-100',status:'Checked In'}]);
  await assert.rejects(retailHkMisOperations(mock(rows),{...scope,states:['TN']},{state:'AP-1',presenceOnly:true}),{statusCode:403});
+});
+
+test('last recorded work point persists after End Day or before the next Start Day',async()=>{
+ const rows=testData(),calls=[],now=Date.now(),ago=ms=>new Date(now-ms).toISOString();
+ const prior=new Date(now-2*86400000).toISOString().slice(0,10);
+ for(const code of ['OFFDUTY','STALE']){
+  rows.fo_attendance.push({id:'old-'+code,employee_code:code,fo_user_id:code,
+   attendance_date:prior,login_time:ago(172800000),logout_time:ago(170000000),status:'Ended'});
+ }
+ rows.fo_attendance.find(x=>x.employee_code==='STALE'&&x.attendance_date!==prior).logout_time=ago(500);
+ const log=(employee_code,time,overrides={})=>({id:employee_code+time,employee_code,fo_user_id:employee_code,
+  attendance_id:'old-'+employee_code,source:'mobile',is_mocked:false,latitude:13.1,longitude:80.3,
+  accuracy:12,captured_at:ago(time),...overrides});
+ rows.fo_location_logs=[
+  log('OFFDUTY',169000000),
+  log('OFFDUTY',170500000,{fo_user_id:'SOMEONE_ELSE'}),
+  log('OFFDUTY',170600000,{is_mocked:true}),
+  log('OFFDUTY',171000000),
+  log('STALE',171500000),
+  log('TN',171500000),
+ ];
+ const result=await retailHkMisOperations(mock(rows,calls),scope,combine);
+ const by=Object.fromEntries(result.officers.map(o=>[o.employee_code,o]));
+ assert.equal(by.OFFDUTY.day_status,'Not Started');
+ assert.equal(by.STALE.day_status,'Ended Day');
+ for(const code of ['OFFDUTY','STALE']){
+  assert.equal(by[code].pin_kind,'last_known_gps');
+  assert.equal(by[code].online,false);
+  assert.equal(by[code].current_site,null);
+  assert.equal(by[code].latitude,13.1);
+ }
+ assert.equal(by.OFFDUTY.pin_observed_at,ago(171000000));
+ assert.equal(by.AP1.pin_kind,'live_gps');
+ assert.equal(by.INVALID.pin_kind,null);
+ assert.equal(by.TN,undefined);
+ const single=await retailHkMisOperations(mock(rows),scope,{state:'AP-1',presenceOnly:true});
+ assert.equal(single.officers.find(o=>o.employee_code==='OFFDUTY').pin_kind,null);
 });
