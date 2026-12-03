@@ -1,0 +1,50 @@
+name: MIS reporting Issue 139
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
+      - 'backend/**'
+      - 'src/pages/reliance-retail/Retail*MisWorkspace.jsx'
+      - 'src/utils/retailMisPeriod.js'
+      - 'tests/browser/*Issue139*'
+      - 'tests/browser/issue139.config.js'
+      - 'tests/retailMisIssue139Integrity.test.js'
+      - '.github/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reporting-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Exact reviewed payload and negative authorization probes
+        run: node --test tests/sharedIntegrity.test.js tests/sharedDashboardIntegrity.test.js tests/retailMisIssue139Integrity.test.js tests/retailAttendanceCorrectionGuard.test.js tests/retailAttendanceExceptionsGuard.test.js tests/thermographyFullstackGuard.test.js tests/thermographyReports.test.js tests/trainingExportGuard.test.js tests/deepCleaningExportGuard.test.js
+      - name: MIS geography, attendance, AOP, Operations and existing reporting regressions
+        run: >-
+          node --test backend/tests/retailMisIssue139.test.js
+          backend/tests/retailHkMisOperationsService.test.js backend/tests/retailMisAccess.test.js
+          backend/tests/retailMisOperationalAdminOnboarding.test.js backend/tests/retailAttendancePhase4.test.js
+          backend/tests/retailAttendanceReportScope.test.js backend/tests/retailAttendanceTrend.test.js
+          backend/tests/retailAttendanceNov2026.test.js backend/tests/retailModuleReportService.test.js
+          backend/tests/retailLeadershipRoleScope.test.js backend/tests/retailLeadershipTrainingScope.test.js
+          backend/tests/retailMisMountedAuth.test.js backend/tests/clientDeepCleaningService.test.js
+          backend/tests/retailOperations.test.js backend/tests/retailReportPerformance.test.js
+          tests/retailAttendanceExport.test.js tests/retailAttendanceVisualModel.test.js
+      - name: Scoped lint
+        run: npx eslint backend/services/retailHkMisOperationsService.js backend/services/retailMisService.js backend/routes/retailMisRoutes.js backend/tests/retailMisIssue139.test.js src/pages/reliance-retail/RetailHkMisWorkspace.jsx src/pages/reliance-retail/RetailMisWorkspace.jsx src/utils/retailMisPeriod.js tests/browser/retailMisIssue139.spec.js tests/browser/issue139.config.js tests/retailMisIssue139Integrity.test.js
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Real MIS React routes and parsed Excel acceptance with synthetic transport
+        run: npx playwright test --config tests/browser/issue139.config.js

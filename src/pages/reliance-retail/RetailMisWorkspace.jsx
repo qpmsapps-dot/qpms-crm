@@ -1,3 +1,4 @@
+import {retailMisAttendanceMonth} from '../../utils/retailMisPeriod.js';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
 import RetailHkMisWorkspace from './RetailHkMisWorkspace.jsx';
@@ -24,11 +25,22 @@ function RetailMisLegacyWorkspace(){
  const [access,setAccess]=useState(null),[report,setReport]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const [from,setFrom]=useState(indiaToday().slice(0,7)+'-01'),[to,setTo]=useState(indiaToday()),[state,setState]=useState(''),[refresh,setRefresh]=useState(0),[page,setPage]=useState(0),[search,setSearch]=useState('');
  const [history,setHistory]=useState([]);
+ const attendanceModule=module==='attendance-hk'||module==='attendance-mepc';
+ function changeFrom(value){
+  if(!attendanceModule){setFrom(value);return;}
+  const period=retailMisAttendanceMonth(value.slice(0,7),indiaToday());
+  if(period){setFrom(period.from);setTo(period.to);}
+ }
+ function changeTo(value){
+  setTo(value);
+  if(attendanceModule&&value)setFrom(value.slice(0,7)+'-01');
+ }
+
 
  const [selected,setSelected]=useState(null),[action,setAction]=useState(''),[fields,setFields]=useState({}),[confirm,setConfirm]=useState(false),[preview,setPreview]=useState(null),[file,setFile]=useState(null);
  useEffect(()=>{let live=true;queueMicrotask(()=>{if(live)setHistory([]);});if(module==='oos'&&selected?.id)api('/oos/history/'+selected.id).then(v=>{if(live)setHistory(v);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[module,selected?.id]);
  useEffect(()=>{let live=true;api('/access').then(v=>{if(live)setAccess(v);}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);});return()=>{live=false;};},[]);
- useEffect(()=>{let live=true;queueMicrotask(()=>{if(live){setBusy(true);setReport(null);setSelected(null);setPage(0);setPreview(null);setError('');setNotice('');setConfirm(false);setAction('');setFields({});setFile(null);}});api('/report/'+module,{params:{from,to,state}}).then(v=>{if(live)setReport(v);}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;};},[module,from,to,state,refresh]);
+ useEffect(()=>{let live=true;queueMicrotask(()=>{if(live){setBusy(true);setReport(null);setSelected(null);setPage(0);setPreview(null);setError('');setNotice('');setConfirm(false);setAction('');setFields({});setFile(null);}});api('/report/'+module,{params:{from:module.startsWith('attendance-')?to.slice(0,7)+'-01':from,to,state}}).then(v=>{if(live)setReport(v);}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;};},[module,from,to,state,refresh]);
  const rows=(report?.rows||[]).filter(r=>Object.values(r).some(v=>flatValue(v).toLowerCase().includes(search.toLowerCase())));
  const columns=[...new Set(rows.flatMap(r=>Object.keys(r)))].filter(k=>!['metadata','raw_row','details','store_ids','store_codes_by_id','created_by','submitted_by_user_id','auth_user_id'].includes(k));
  const set=(key,value)=>setFields(v=>({...v,[key]:value}));
@@ -43,7 +55,7 @@ function RetailMisLegacyWorkspace(){
  const options=report?.read_only||module?.startsWith('training-')?[]:activity?['CREATE',...(selected?.status==='draft'&&!selected.source_kind?['UPDATE','SUBMIT']:[]),...(module==='cleaning'&&selected?.source_kind==='existing_schedule'&&['Planned','Scheduled'].includes(selected.status)?['LINK_FO']:[])]:module==='stores'?['PROPOSE']:module==='maintenance'?['COMPLETE']:module==='thermography'?['Scheduled',...(selected?.status==='Scheduled'?['Completed']:selected?.status==='Completed'?['Client Approved']:[])]:module==='fault'&&selected?['UPDATE']:module==='oos'&&selected&&!selected.retired?[OOS_STAGES[OOS_STAGES.indexOf(selected.status)+1],...(selected.status==='QUOTED'?['RETIRE']:[])].filter(Boolean):[];
  return <section className="retail-report p-4"><header><h1 className="text-2xl font-bold">{titles[module]||'Retail MIS'}</h1><p>{RETAIL_MIS_ROLES[role]} · {access?.states?.join(', ')||'Verifying assigned states…'}</p></header>
   <nav className="my-4 flex flex-wrap gap-3">{(RETAIL_MIS_MODULES[role]||[]).map(m=><Link key={m} to={'/reliance-retail/mis/'+m} aria-current={module===m?'page':undefined}>{titles[m]}</Link>)}</nav>
-  <div className="flex flex-wrap gap-3"><label>From<input aria-label="Report from" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input aria-label="Report to" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><label>Geographic state<select aria-label="Geographic state" value={state} onChange={e=>setState(e.target.value)}><option value="">All assigned states</option>{(access?.states||[]).map(s=><option key={s}>{s}</option>)}</select></label><label>Search<input aria-label="Search report" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label><button disabled={busy||!report} onClick={()=>void exportReport()}>Export Excel</button></div>
+  <div className="flex flex-wrap gap-3"><label>From<input aria-label="Report from" type="date" value={attendanceModule?to.slice(0,7)+'-01':from} onChange={e=>changeFrom(e.target.value)}/></label><label>To<input aria-label="Report to" type="date" value={to} onChange={e=>changeTo(e.target.value)}/></label><label>Geographic state<select aria-label="Geographic state" value={state} onChange={e=>setState(e.target.value)}><option value="">All assigned states</option>{(access?.states||[]).map(s=><option key={s}>{s}</option>)}</select></label><label>Search<input aria-label="Search report" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label><button disabled={busy||!report} onClick={()=>void exportReport()}>Export Excel</button></div>
   <p>TN and PY remain separate geographic permissions; attendance reporting consolidates PY under TN. AP-1 and AP-2 remain separate.</p>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Loading…</p>}
   {report?.summary&&<p>Selected reporting date: {report.requested_cutoff || to} | Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p>}

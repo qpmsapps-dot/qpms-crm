@@ -43,7 +43,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
    return res.status(403).json({ok:false,message:'HK MIS is view and download only.'});
   next();
  });
- router.get('/hk-operations',run((r,c)=>retailHkMisOperations(c,r.retailMis)));
+ router.get('/hk-operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state})));
  // Existing HK read-only middleware above remains authoritative. The SQL RPC
  // independently verifies actor/auth, state scope, mutation fence and conflicts.
  router.get('/cleaning/plans',run((r,c)=>{planAccess(r);return cleaningPlanCommand(c,r.profile,'list',{month:r.query.month});}));

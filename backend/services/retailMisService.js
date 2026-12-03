@@ -31,9 +31,22 @@ export async function retailMisReport(client,profile,access,module,input={}){
  if(['training-hk','training-mepc'].includes(module))return misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_from:from,p_to:to,p_state:input.state||null});
  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
  if(module==='dashboard'){
-  const reports=await Promise.all(['hk','technical_mep'].map(category=>misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:category,p_from:from,p_to:to,p_state:input.state||null})));
-  const hk=reports[0].counts.completed_sessions,mepc=reports[1].counts.completed_sessions;
+  const reports=await Promise.all((access.role==='MIS_HK'?['hk']:['hk','technical_mep']).map(category=>misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:category,p_from:from,p_to:to,p_state:input.state||null})));
+  const hk=reports[0].counts.completed_sessions,mepc=reports[1]?.counts.completed_sessions||0;
   result.rows=(result.rows||[{}]).map(row=>({...row,existing_training_sessions:hk+mepc,hk_training_completed:hk,mepc_training_completed:mepc}));
+  // The legacy dashboard RPC combines attendance classes. MIS dashboards must
+  // use the same server-authorized class source as their Attendance module.
+  if(access.role==='MIS_HK'){
+   const kind='HK';
+   const attendance=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:kind==='HK'?'attendance-hk':'attendance-mepc',p_from:from,p_to:to,p_state:input.state||null});
+   const ids=new Set(attendance.stores.map(store=>store.id));
+   const credits=attendance.rows.filter(row=>ids.has(row.retail_store_id)&&row.class===kind&&liveAttendance(row)&&row.attendance_date>=from&&row.attendance_date<=to)
+    .reduce((total,row)=>total+Number(row.credit),0);
+   // The shared RPC also supplies MEPC/OOS counters. Only expose HK fields;
+   // unknown future columns must not silently widen this role's response.
+   result.rows=result.rows.map(row=>({active_stores:row.active_stores,existing_cleaning_submissions:row.existing_cleaning_submissions,
+    existing_training_sessions:hk,hk_training_completed:hk,attendance_credits:credits}));
+  }
  }
  if(module.startsWith('attendance-')){
   const kind=module==='attendance-hk'?'HK':'MEPC',catalogStores=result.stores;
