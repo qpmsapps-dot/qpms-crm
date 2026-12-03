@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import {loadCleaningExport,collectCleaningExport,cleaningExportFilename,webpDimensions,indiaMonth} from '../src/utils/deepCleaningExport.js';
+import {loadCleaningExport,collectCleaningExport,cleaningExportFilename,cleaningExportMonth,webpDimensions,indiaMonth} from '../src/utils/deepCleaningExport.js';
 import {buildCleaningWorkbook,buildCleaningPresentation} from '../src/utils/deepCleaningExportFiles.js';
 
 const store={id:'store-1',store_code:'0012',store_name:'SYNTHETIC TEST STORE',state:'Tamil Nadu'};
@@ -109,4 +109,19 @@ test('PPT is photo-only with one comparison per slide and Garamond, including mi
  const empty=await buildCleaningPresentation({records:[],warnings:['No records']});
  const emptyZip=await JSZip.loadAsync(await empty.write({outputType:'nodebuffer'}));
  assert.equal(Object.keys(emptyZip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).length,1);
+});
+
+test('export name uses month only when the visible KPI window covers that full month',()=>{
+ assert.equal(cleaningExportMonth(range),'2026-11');
+ assert.equal(cleaningExportMonth({from:'2026-11-01',to:'2026-11-23'}),null);
+ assert.equal(cleaningExportMonth({from:'2026-11-01',to:'2026-12-03'}),null);
+ assert.equal(cleaningExportFilename({format:'pptx',range:{from:'2026-11-01',to:'2026-11-23'}}),'myQPMS_Deep_Cleaning_2026-11-01_2026-11-23.pptx');
+});
+
+test('a single submission can still export when the monthly list exceeds its batch limit',async()=>{
+ const rows=Array.from({length:501},(_,i)=>row('large-selection-'+i));
+ const f=fixture(rows);
+ await assert.rejects(loadCleaningExport({request:f.request,...range}),/500/);
+ const selected=await loadCleaningExport({request:f.request,...range,row:rows[500]});
+ assert.deepEqual(selected.rows.map(record=>record.id),['large-selection-500']);
 });
