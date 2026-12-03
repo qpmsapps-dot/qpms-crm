@@ -143,3 +143,22 @@ test('AP Combined site list is capped at the latest twenty, chronologically orde
  assert.deepEqual(row.verified_sites_today.map(x=>x.site_code),Array.from({length:20},(_,i)=>'APSTORE'+(i+2)));
  assert.ok(row.verified_sites_today.every(x=>Object.keys(x).sort().join(',')==='site_code,site_name,status'));
 });
+
+test('single non-AP state viewer follows only its exact assigned retail FO roster across states',async()=>{
+ const rows=testData();
+ const today=indiaToday();
+ const now=Date.now();
+ const l=rows.fo_live_status.find(row=>row.fo_user_id==='TN');
+ const a=rows.fo_attendance.find(row=>row.employee_code==='TN');
+ Object.assign(a,{id:'tn-attendance',login_time:new Date(now-120000).toISOString(),actual_travel_km:9.5});
+ Object.assign(l,{attendance_id:a.id,last_seen_at:new Date(now-1000).toISOString(),latitude:16.506,longitude:80.648,active_site_visit_id:'tn-cross'});
+ rows.fo_site_visits=[{id:'tn-cross',attendance_id:a.id,employee_code:'TN',date:today,state:'AP-1',business:'Retail',store_code:'AP-100',status:'Checked In',check_in_time:new Date(now-60000).toISOString()}];
+ rows.reliance_retail_store_master=[{id:'ap-store',store_code:'AP-100',store_name:'Verified cross-state visit',state:'AP-1'}];
+ const r=await retailHkMisOperations(mock(rows),{...scope,states:['TN']},{state:'TN',presenceOnly:true});
+ assert.deepEqual(r.officers.map(x=>x.employee_code),['TN']);
+ assert.equal(r.officers[0].latitude,16.506);
+ assert.equal(r.officers[0].actual_travel_km,9.5);
+ assert.equal(r.officers[0].viewer_details_allowed,true);
+ assert.deepEqual(r.officers[0].verified_sites_today,[{site_name:'Verified cross-state visit',site_code:'AP-100',status:'Checked In'}]);
+ await assert.rejects(retailHkMisOperations(mock(rows),{...scope,states:['TN']},{state:'AP-1',presenceOnly:true}),{statusCode:403});
+});

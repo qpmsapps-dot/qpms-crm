@@ -11644,12 +11644,12 @@ export function HkMisOperationsPresence() {
     }
     void fetchPresence();
     const refreshVisible=()=>{if(document.visibilityState==="visible")void fetchPresence();};
-    const timer=apCombined ? window.setInterval(refreshVisible,15000) : null;
-    if(apCombined)document.addEventListener("visibilitychange",refreshVisible);
+    const timer=window.setInterval(refreshVisible,15000);
+    document.addEventListener("visibilitychange",refreshVisible);
     return ()=>{
       abort.abort();
       if(timer!==null)window.clearInterval(timer);
-      if(apCombined)document.removeEventListener("visibilitychange",refreshVisible);
+      document.removeEventListener("visibilitychange",refreshVisible);
     };
   },[access,state,refresh,apCombined,hasBothAp]);
   const rows=report?.state===state?report.officers:HK_PRESENCE_EMPTY;
@@ -11657,7 +11657,8 @@ export function HkMisOperationsPresence() {
     const allowed=apCombined?["AP-1","AP-2","AP-1 / AP-2"].includes(row?.state):row?.state===state;
     if(!allowed || typeof row.employee_code!=="string" || !row.employee_code)return [];
     const cur=typeof row.current_site==="string" ? row.current_site : "";
-    const gpsOnly=apCombined && row.pin_kind==="live_gps";
+    const viewer=apCombined || row.viewer_details_allowed===true;
+    const gpsOnly=viewer && row.pin_kind==="live_gps";
     const point=(cur||gpsOnly) && row.online===true && typeof row.latitude==="number" && typeof row.longitude==="number"
       ? normalizeCoordinates([row.latitude,row.longitude]) : null;
     return [{
@@ -11666,10 +11667,10 @@ export function HkMisOperationsPresence() {
       presenceLabel:cur?"On Site Visit":gpsOnly&&point?"GPS active":row.online===true?"Online":row.day_status||"Not started",
       operationalStatus:cur?"ON_SITE":row.active_today===true?"ACTIVE_STATIONARY":row.day_status==="Ended Day"?"ENDED":"NOT_STARTED",
       active:row.active_today===true,online:row.online===true,currentSite:cur,
-      showTravelSummary:apCombined,
-      actualKm:apCombined && typeof row.actual_travel_km==="number" && Number.isFinite(row.actual_travel_km) && row.actual_travel_km>=0 ? row.actual_travel_km : null,
-      verifiedVisits:apCombined && Number.isInteger(row.verified_visits_today) && row.verified_visits_today>=0 ? row.verified_visits_today : null,
-      verifiedSites:apCombined && Array.isArray(row.verified_sites_today) ? row.verified_sites_today.slice(0,20).flatMap(site=>
+      showTravelSummary:viewer,
+      actualKm:viewer && typeof row.actual_travel_km==="number" && Number.isFinite(row.actual_travel_km) && row.actual_travel_km>=0 ? row.actual_travel_km : null,
+      verifiedVisits:viewer && Number.isInteger(row.verified_visits_today) && row.verified_visits_today>=0 ? row.verified_visits_today : null,
+      verifiedSites:viewer && Array.isArray(row.verified_sites_today) ? row.verified_sites_today.slice(0,20).flatMap(site=>
         typeof site?.site_name==="string" && typeof site.site_code==="string" && site.site_code
           ? [{name:site.site_name,code:site.site_code,status:["Checked In","Checked Out"].includes(site.status)?site.status:""}] : []) : [],
       currentSiteCode:typeof row.current_site_code==="string" ? row.current_site_code : "",point,
@@ -11677,7 +11678,7 @@ export function HkMisOperationsPresence() {
     }];
   }),[rows,state,apCombined]);
   const filtered=officers.filter(officer=>`${officer.name} ${officer.employeeCode}`.toLowerCase().includes(search.trim().toLowerCase()));
-  const visibleOnMap=apCombined?officers:filtered;
+  const visibleOnMap=officers;
   const pins=visibleOnMap.flatMap(officer=>officer.point?[{
     id:officer.id,state:{state:apCombined?"AP Combined":state},officers:[{...officer,isSelected:officer.id===selected}],coordinates:officer.point,
     color:foMarkerColor(officer),
@@ -11695,6 +11696,7 @@ export function HkMisOperationsPresence() {
     expanded={full} showSites={false} showRoutes={false} mapTheme="light" command={mapCommand}
     onSelectOfficer={chooseOfficer} onCloseSelection={selected?closeOfficer:undefined} presenceOnly />;
   const selectedVisible=officers.find(officer=>officer.id===selected);
+  const showTeamKm=apCombined||officers.some(o=>o.showTravelSummary);
   const measuredKm=officers.filter(officer=>officer.actualKm!==null);
   const teamToday=measuredKm.length?measuredKm.reduce((total,officer)=>total+officer.actualKm,0):null;
   return <div className="space-y-3">
@@ -11716,12 +11718,12 @@ export function HkMisOperationsPresence() {
     </section>
     {loadError ? <p role="alert" className="text-sm font-semibold text-rose-700">{loadError}</p>:null}
     {!loadError && report?.state!==state ? <p role="status">Loading authorized Operations data…</p>:null}
-    <div className={`grid gap-3 sm:grid-cols-2 ${apCombined?"xl:grid-cols-5":"xl:grid-cols-4"}`}>
+    <div className={`grid gap-3 sm:grid-cols-2 ${showTeamKm?"xl:grid-cols-5":"xl:grid-cols-4"}`}>
       <FleetKpi label="Total Field Users" value={officers.length} icon={UserRoundCheck} tone="blue" />
       <FleetKpi label="Active Today" value={officers.filter(o=>o.active).length} icon={RadioTower} tone="green" />
       <FleetKpi label="Online" value={officers.filter(o=>o.online).length} icon={Bike} tone="blue" />
       <FleetKpi label="On Site" value={officers.filter(o=>o.currentSite).length} icon={MapPin} tone="purple" />
-      {apCombined?<FleetKpi label="AP Actual Travel Today" value={hkActualKmLabel(teamToday)} icon={Navigation2} tone="blue"
+      {showTeamKm?<FleetKpi label={apCombined?"AP Actual Travel Today":"Team Actual Travel Today"} value={hkActualKmLabel(teamToday)} icon={Navigation2} tone="blue"
         hint={`${measuredKm.length} of ${officers.length} officers measured`} />:null}
     </div>
     <section className={OPERATIONS_SECTION}>
@@ -11739,7 +11741,7 @@ export function HkMisOperationsPresence() {
               className="focus-ring absolute right-5 top-5 z-[520] inline-flex items-center gap-2 rounded-lg border border-white/70 bg-white/95 px-4 py-2.5 text-xs font-black text-slate-700 shadow-lg backdrop-blur">
               <Maximize2 className="h-4 w-4" /> Fit All
             </button>
-            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">{apCombined?"No fresh GPS locations for the AP roster.":"No verified current site locations to show."}</p>:null}
+            {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">{"No fresh GPS locations to show for these officers."}</p>:null}
           </div>
         </div>
         <aside className={OPERATIONS_DIRECTORY}>
