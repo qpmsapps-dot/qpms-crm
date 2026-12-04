@@ -1,5 +1,6 @@
 import {directApproveSavedIdentities,savedReviewSource,proposeSavedIdentities,decideSavedReviews,activateSavedIdentities,proposeSavedAop,applySavedAop} from '../services/retailSavedReviewService.js';
 import express from 'express';
+import {createHkHistoricalApprovalGuard,HK_HISTORICAL_APPROVAL_PATHS} from '../services/retailHkHistoricalApproval.js';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import {indiaToday} from '../shared/retailAttendance.js';
 import {previewZoneWorkbook,parseZoneMappingWorkbook,submitZoneRecords} from '../services/retailZoneMappingService.js';
@@ -16,6 +17,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   return proposal.kind==='DC_SCHEDULE';
  }});
  const run=handler=>async(req,res)=>{try{res.json({ok:true,result:await handler(getClient(),req.profile,req.body,req)});}catch(e){const status=e.statusCode||({'42501':403,'40001':409,'23505':409,P0001:409,'22P02':400,'22007':400,'22023':400,PGRST202:503,'42P01':503}[e.code])||500;res.status(status).json({ok:false,...(e.validation_code?{code:e.validation_code,details:e.validation_details||[]}:{}),message:status===503?(req.path.startsWith('/zone-mapping')?'Provisional Zone draft storage awaits separate authorized setup. Do not rerun installed Unified migrations.':'Unified Store Master setup is awaiting authorized database installation.'):status>=500?'Unified Store Master is unavailable.':e.message});}};
+ router.use(HK_HISTORICAL_APPROVAL_PATHS,createHkHistoricalApprovalGuard({getClient}));
  router.get('/saved-review',run((c,p,b,r)=>savedReviewSource(c,p,r.query,environment)));
  router.post('/saved-review/identity-propose',run(proposeSavedIdentities));
  router.post('/saved-review/super-admin-approve',run(directApproveSavedIdentities));

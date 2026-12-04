@@ -25,7 +25,17 @@ create table retail_provisional_rows(id uuid,revision integer,batch_id uuid);cre
 create table client_deep_cleaning_schedules(id uuid primary key default gen_random_uuid(),retail_store_id uuid,scheduled_date date,source_reference text,created_by_profile_id uuid,metadata jsonb);
 create table retail_employee_daily_attendance(id uuid primary key,retail_store_id uuid references reliance_retail_store_master(id),credit numeric);
 create function retail_store_import_admin(p_actor uuid) returns void language plpgsql as $$begin if not exists(select 1 from profiles where id=p_actor and role='Admin' and is_active) then raise exception using errcode='42501',message='Admin required';end if;end $$;
-create function retail_mis_super(p_actor uuid) returns boolean language sql as $$select exists(select 1 from profiles where id=p_actor and employee_code='QPMSADMIN' and role='Admin' and is_active)$$;
+-- Production-shaped authority (read-only verified 4 December 2026). These
+-- delegates ARE operational Super Admins; historical V2 must deny them without
+-- changing this shared capability. UUIDs are public identifiers, not credentials.
+create function retail_mis_super(p_actor uuid) returns boolean language sql stable security definer set search_path=pg_catalog,public as $$
+ select exists(select 1 from profiles p where p.id=p_actor and p.is_active is true and upper(coalesce(p.status,'Active'))='ACTIVE' and (
+ (p.id='d40c2b3f-87f1-4c34-8798-cf9b0d9ca784'::uuid and p.auth_user_id='79cd196c-c6f3-404a-b22a-d4683afefa3f'::uuid and p.employee_code='QPMSADMIN' and p.role in ('Admin','QPMS Admin'))
+ or p.role='Super Admin' or (p.role='Admin' and p.web_access_enabled is true and (p.id,p.auth_user_id,p.employee_code) in (
+ ('2a1d8895-ce8d-4bf0-9d70-dbc6af60414b'::uuid,'7e84cddf-821a-4513-b7ce-25895d660393'::uuid,'QPMSAP25191'),
+ ('e2457d7a-018b-477e-9ba6-bd1021ed16aa'::uuid,'377ca7a2-95cc-4891-8840-338f2cb20bb9'::uuid,'QPMSTNC17010'),
+ ('a2edb589-ff09-4df8-8cd3-543dae919f79'::uuid,'f9238141-8f44-4073-86aa-2749b8a3dccf'::uuid,'QPMSTN4887')))))
+$$;
 create function retail_unified_owner(uuid,timestamptz) returns jsonb language sql as $$select '{}'::jsonb$$;
 create function retail_oos_operator_allowed(uuid,text) returns boolean language sql as $$select false$$;
 create function retail_oos_state(text) returns text language sql as $$select case when $1='PY' then 'TN' else $1 end$$;

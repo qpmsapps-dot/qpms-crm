@@ -6,6 +6,19 @@ do $$begin
  if to_regprocedure('public.rpc_retail_unified_apply(uuid,uuid)') is null or to_regprocedure('public.rpc_retail_unified_decide(uuid,uuid,boolean,text)') is null or to_regprocedure('public.rpc_retail_mis_assign(uuid,uuid,uuid,text,text,text[],text,integer)') is null or to_regprocedure('public.retail_mis_allowed(uuid,text,text,boolean)') is null then raise exception 'Existing Unified and MIS prerequisites must be installed first';end if;
 end $$;
 
+-- Phase 3.1: scoped final authority; do not change retail_mis_super(), whose
+-- verified delegated operators retain all other existing module permissions.
+create function public.retail_hk_history_qpmsadmin_v2(p_actor uuid) returns boolean
+language sql stable security definer set search_path=pg_catalog,public as $$
+ select exists(select 1 from public.profiles p where p.id=p_actor
+ and p.id='d40c2b3f-87f1-4c34-8798-cf9b0d9ca784'::uuid
+ and p.auth_user_id='79cd196c-c6f3-404a-b22a-d4683afefa3f'::uuid
+ and p.employee_code='QPMSADMIN' and p.role in ('Admin','QPMS Admin')
+ and p.is_active is true and upper(coalesce(p.status,'Active'))='ACTIVE'
+ and p.web_access_enabled is true)
+$$;
+revoke all on function public.retail_hk_history_qpmsadmin_v2(uuid) from public,anon,authenticated,service_role;
+
 -- A class-specific NULL is an explicit, effective-dated clear. Old combined
 -- records retain their existing shape; do not rewrite the 842-row baseline.
 alter table public.retail_attendance_aop_versions drop constraint retail_aop_class_values;
@@ -158,7 +171,7 @@ begin
   insert into public.retail_provisional_proposals(revision,kind,target_store,state,changes,reason,proposed_by,baseline)
   values(0,p_data->>'kind',s.id,s.state,jsonb_build_object('total',p_data->'total','components','{}'::jsonb,'effective_from',d,'effective_to',(date_trunc('month',d)+interval '1 month - 1 day')::date,'approval_ref',p_data->>'reference','calculation_ref',p_data->>'calculation_ref','authorization_policy','HK_MIS_HISTORY_V2','request_id',request,'input_hash',fingerprint),p_data->>'reason',p_actor,jsonb_build_object('store',to_jsonb(s),'aop',(select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]') from public.retail_attendance_aop_versions a where a.retail_store_id=s.id and a.superseded_at is null))) returning id into proposal;
   insert into public.reliance_retail_management_audit(action,entity_type,entity_id,actor_profile_id,after_state) values('UNIFIED_PROPOSE','proposal',proposal,p_actor,jsonb_build_object('state',s.state,'kind',p_data->>'kind','reason',p_data->>'reason'));
-  return jsonb_build_object('proposal_id',proposal,'status','PENDING','message','Super Admin historical approval required');
+  return jsonb_build_object('proposal_id',proposal,'status','PENDING','message','QPMSADMIN historical approval required');
  end if;
  change_mode:=p_data->>'mode';
  if change_mode not in ('create','edit','deactivate','reactivate') then raise exception 'Invalid action';end if;
@@ -166,7 +179,7 @@ begin
  if p_data?'hk_aop' or p_data?'mepc_aop' then
   if change_mode not in ('create','edit') then raise exception 'Lifecycle actions cannot change AOP';end if;
   d:=coalesce(nullif(p_data->>'effective_from','')::date,today);
-  if d<month_start or d>=(month_start+interval '1 month')::date then raise exception using errcode='42501',message='HK-MIS direct AOP changes must be in the current Kolkata month; earlier corrections require Super Admin approval';end if;
+  if d<month_start or d>=(month_start+interval '1 month')::date then raise exception using errcode='42501',message='HK-MIS direct AOP changes must be in the current Kolkata month; earlier corrections require QPMSADMIN approval';end if;
   if d<today and coalesce((p_data->>'confirm_backdate')::boolean,false) is not true then raise exception 'Explicit confirmation required for an earlier current-month effective date';end if;
  end if;
  if change_mode='create' then
@@ -242,6 +255,7 @@ begin
  perform pg_advisory_xact_lock(hashtextextended('retail_uploaded_attendance',0));
  select * into p from public.retail_provisional_proposals where id=p_proposal for update;
  if not found or p.status<>'APPROVED' or p.decided_by=p.proposed_by or p.decided_by is null then raise exception 'Independent approved proposal required'; end if;
+ if p.changes->>'authorization_policy'='HK_MIS_HISTORY_V2' and (not public.retail_hk_history_qpmsadmin_v2(p_actor) or not public.retail_hk_history_qpmsadmin_v2(p.decided_by) or nullif(btrim(p.decision_reason),'') is null) then raise exception using errcode='42501',message='Historical HK-MIS correction requires recorded QPMSADMIN acceptance and application';end if;
  select e.after_state into receipt from public.reliance_retail_management_audit e where e.entity_id=p.id and e.action='UNIFIED_APPLY' limit 1;
  if found then return receipt; end if;
  c:=p.changes;
@@ -286,7 +300,6 @@ begin
   insert into public.client_deep_cleaning_schedules(retail_store_id,scheduled_date,source_reference,created_by_profile_id,metadata)
   values(s.id,(c->>'scheduled_date')::date,p.id::text,p_actor,jsonb_build_object('proposal_id',p.id,'approval_ref',p.decision_reason));
  elsif p.kind in ('HK','MEPC') then
-  if c->>'authorization_policy'='HK_MIS_HISTORY_V2' and (not public.retail_mis_super(p_actor) or not public.retail_mis_super(p.decided_by) or nullif(btrim(p.decision_reason),'') is null) then raise exception using errcode='42501',message='Historical HK-MIS correction requires recorded Super Admin acceptance';end if;
   if (select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]') from public.retail_attendance_aop_versions a where a.retail_store_id=s.id and a.superseded_at is null) is distinct from p.baseline->'aop' then raise exception using errcode='40001',message='Approved AOP changed; propose again'; end if;
   if nullif(btrim(c->>'approval_ref'),'') is null or nullif(btrim(c->>'calculation_ref'),'') is null or (not(c ? 'total') or jsonb_typeof(c->'total') not in ('number','null')) or jsonb_typeof(c->'components') is distinct from 'object' then raise exception 'Explicit total, components, calculation and approval evidence required'; end if;
   total:=(c->>'total')::numeric;if total<0 or total>9999999999.9999 or total::text in ('NaN','Infinity','-Infinity') or round(total,4)<>total then raise exception 'Nonnegative AOP up to four decimal places required'; end if;
@@ -297,6 +310,7 @@ begin
   perform public.retail_hk_store_aop_revision_v2(s.id,p_actor,p.kind,total,dfrom,dto,batch,c->>'approval_ref',c->'components',c->>'calculation_ref',p.id);
  end if;
  receipt:=jsonb_build_object('state',p.state,'proposal_id',p.id,'kind',p.kind,'store_id',p.target_store,'zone_id',coalesce(zid,p.target_zone),'applied_at',now(),'changes',c);
+ if c->>'authorization_policy'='HK_MIS_HISTORY_V2' then receipt:=receipt||jsonb_build_object('applied_by',p_actor,'applied_auth_user_id',(select auth_user_id from public.profiles where id=p_actor),'approved_by',p.decided_by,'approved_at',p.decided_at);end if;
  insert into public.reliance_retail_management_audit(action,entity_type,entity_id,actor_profile_id,before_state,after_state) values('UNIFIED_APPLY','proposal',p.id,p_actor,p.baseline,receipt);
  return receipt;
 end; $function$;
@@ -314,7 +328,7 @@ begin
  select * into p from public.retail_provisional_proposals where id=p_proposal for update;
  if not found or not public.retail_unified_access(p_actor,p.state,'review') then raise exception using errcode='42501',message='Authorized state reviewer required'; end if;
  if p.status<>'PENDING' or p_approve is null or coalesce(length(btrim(p_reason)),0) not between 3 and 2000 then raise exception 'Pending proposal and decision evidence required'; end if;
- if p.changes->>'authorization_policy'='HK_MIS_HISTORY_V2' and not public.retail_mis_super(p_actor) then raise exception using errcode='42501',message='Historical HK-MIS corrections require Super Admin review';end if;
+ if p.changes->>'authorization_policy'='HK_MIS_HISTORY_V2' and not public.retail_hk_history_qpmsadmin_v2(p_actor) then raise exception using errcode='42501',message='Historical HK-MIS corrections require QPMSADMIN review';end if;
  if p.proposed_by=p_actor then raise exception using errcode='42501',message='Self approval/rejection is prohibited'; end if;
  if p.kind='identity' and p.changes ? 'state' and not public.retail_unified_access(p_actor,p.changes->>'state','review') then raise exception using errcode='42501',message='Proposed geography is outside reviewer scope'; end if;
  if p.row_id is not null and exists(select 1 from public.retail_provisional_rows r join public.retail_provisional_files pf on pf.id=r.batch_id where r.id=p.row_id and (r.revision<>p.revision or pf.withdrawn_at is not null)) then raise exception using errcode='40001',message='Source changed or withdrawn'; end if;
@@ -323,7 +337,7 @@ begin
  update public.retail_provisional_rows set review=review||coalesce((select jsonb_object_agg(key,value) from jsonb_each(p.changes) where value not in ('null'::jsonb,'""'::jsonb)),'{}'),revision=revision+1,
  verification_status=case when nullif(p.changes->>'store_name','') is not null and p.changes->>'operating_status' in ('Active','Inactive') then 'VERIFIED' else 'PENDING_VERIFICATION' end where id=p.row_id;
  end if;
- insert into public.reliance_retail_management_audit(action,entity_type,entity_id,actor_profile_id,after_state) values('UNIFIED_REVIEW','proposal',p.id,p_actor,jsonb_build_object('state',p.state,'approved',p_approve,'evidence',p_reason));
+ insert into public.reliance_retail_management_audit(action,entity_type,entity_id,actor_profile_id,after_state) values('UNIFIED_REVIEW','proposal',p.id,p_actor,jsonb_build_object('state',p.state,'approved',p_approve,'evidence',p_reason)||case when p.changes->>'authorization_policy'='HK_MIS_HISTORY_V2' then jsonb_build_object('approver_auth_user_id',(select auth_user_id from public.profiles where id=p_actor),'approver_employee_code','QPMSADMIN') else '{}'::jsonb end);
  return p.id;
 end; $function$;
 
