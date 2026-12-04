@@ -2,6 +2,7 @@ import {hkMisStandardRoutes,isHkStandardView} from '../../utils/retailHkMisStand
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
 import RetailHkMisWorkspace from './RetailHkMisWorkspace.jsx';
+import RetailHkStoreMaster from './RetailHkStoreMaster.jsx';
 import RetailMisAttendanceUpload from '../../components/reliance-retail/RetailMisAttendanceUpload.jsx';
 import {useEffect,useState} from 'react';
 import {useParams,Link,Navigate} from 'react-router-dom';
@@ -18,6 +19,7 @@ const displayCell=(column,value)=>column==='topic_names'&&Array.isArray(value)?v
 export default function RetailMisWorkspace() {
  const {module}=useParams();
  const {user}=useAuth();
+ if((user?.rawRole||user?.role)==='MIS_HK'&&module==='stores')return <RetailHkStoreMaster/>;
  if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} replace/>;
  return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace/>;
 }

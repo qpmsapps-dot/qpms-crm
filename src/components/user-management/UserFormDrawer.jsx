@@ -1,4 +1,4 @@
-import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,RETAIL_OOS_STATES,retailOosState} from '../../../backend/shared/retailMisAccess.js';
+import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import { X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -266,8 +266,9 @@ export default function UserFormDrawer({
       : canonicalOptions.map(value=>({value,label:RETAIL_MIS_ROLES[value]||value}));
   }, [initialUser?.role]);
   const isMis=RETAIL_MIS_ASSIGNABLE_ROLES.includes(values.role);
+  const misStates=retailMisAssignableStates(values.role);
   const [misLoading,setMisLoading]=useState(false);
-  useEffect(()=>{if(!initialUser?.id)return;let live=true;queueMicrotask(()=>{if(live)setMisLoading(true);});authenticatedApiRequest({url:'/api/reliance-retail/mis/assignments'}).then(r=>{const a=r.data.result.assignments.find(a=>a.profile_id===initialUser.id);if(live&&a)setValues(v=>({...v,retail_mis_states:[...new Set(a.states.map(retailOosState))],retail_mis_revision:a.revision}));}).catch(()=>{if(live)setValues(v=>({...v,retail_mis_revision:null}));}).finally(()=>{if(live)setMisLoading(false);});return()=>{live=false;};},[initialUser?.id]);
+  useEffect(()=>{if(!initialUser?.id)return;let live=true;queueMicrotask(()=>{if(live)setMisLoading(true);});authenticatedApiRequest({url:'/api/reliance-retail/mis/assignments'}).then(r=>{const a=r.data.result.assignments.find(a=>a.profile_id===initialUser.id);if(live&&a)setValues(v=>({...v,retail_mis_states:[...new Set(a.states.map(a.role==='MIS_HK'?retailMisState:retailOosState))],retail_mis_revision:a.revision}));}).catch(()=>{if(live)setValues(v=>({...v,retail_mis_revision:null}));}).finally(()=>{if(live)setMisLoading(false);});return()=>{live=false;};},[initialUser?.id]);
   const [errors, setErrors] = useState({});
   const [hierarchyOptions, setHierarchyOptions] = useState({
     operationsManagers: [],
@@ -563,6 +564,7 @@ export default function UserFormDrawer({
     setValues((current) => ({
       ...current,
       [key]: value,
+      ...(key==='role'&&RETAIL_MIS_ASSIGNABLE_ROLES.includes(value)?{retail_mis_states:[...new Set(current.retail_mis_states.map(value==='MIS_HK'?retailMisState:retailOosState))]}:{}),
       ...(key === 'user_type'
         ? {
           role: value === 'nims_contact' ? '' : 'FO',
@@ -683,7 +685,7 @@ export default function UserFormDrawer({
   async function submit(event) {
     event.preventDefault();
     const nextErrors = {};
-    if(isMis&&(!values.retail_mis_states.length||values.retail_mis_states.some(s=>!RETAIL_OOS_STATES.includes(s))))nextErrors.retail_mis_states='Select one or more Retail states.';
+    if(isMis&&(!values.retail_mis_states.length||values.retail_mis_states.some(s=>!misStates.includes(s))))nextErrors.retail_mis_states='Select one or more Retail states.';
     if(isMis&&(misLoading||values.retail_mis_revision===null))nextErrors.retail_mis_states='Verified assignment revision unavailable; reopen after access is restored.';
     if(isMis&&values.retail_mis_reason.trim().length<3)nextErrors.retail_mis_reason='Audit reason is required.';
     const fullName = values.full_name.trim();
@@ -1137,7 +1139,7 @@ export default function UserFormDrawer({
             </section>
           )}
 
-          {isMis&&<fieldset aria-label="MIS state assignments" className="mt-3 space-y-3"><legend>Assigned Retail states - TN includes PY</legend>{RETAIL_OOS_STATES.map(state=><label key={state} className="mr-3"><input type="checkbox" checked={values.retail_mis_states.includes(state)} onChange={event=>update('retail_mis_states',event.target.checked?[...values.retail_mis_states,state]:values.retail_mis_states.filter(s=>s!==state))}/>{state}</label>)}{errors.retail_mis_states&&<p role="alert">{errors.retail_mis_states}</p>}<TextField name="retail_mis_reason" label="MIS assignment audit reason" required value={values.retail_mis_reason} error={errors.retail_mis_reason} onChange={update}/><p>Only the selected MIS modules are granted. OOS offline confirmations remain MIS-submitted/unverified.</p></fieldset>}
+          {isMis&&<fieldset aria-label="MIS state assignments" className="mt-3 space-y-3"><legend>{values.role==='MIS_HK'?'Assigned Retail regions - TN and PY are explicit grants':'Assigned Retail states - TN includes PY'}</legend>{misStates.map(state=><label key={state} className="mr-3"><input type="checkbox" checked={values.retail_mis_states.includes(state)} onChange={event=>update('retail_mis_states',event.target.checked?[...values.retail_mis_states,state]:values.retail_mis_states.filter(s=>s!==state))}/>{state}</label>)}{errors.retail_mis_states&&<p role="alert">{errors.retail_mis_states}</p>}<TextField name="retail_mis_reason" label="MIS assignment audit reason" required value={values.retail_mis_reason} error={errors.retail_mis_reason} onChange={update}/><p>Only the selected MIS modules are granted. OOS offline confirmations remain MIS-submitted/unverified.</p></fieldset>}
 
           {mode === 'edit' && !isMis ? (
             <section className="rounded-xl border border-slate-200 p-4">

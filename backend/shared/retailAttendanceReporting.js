@@ -66,7 +66,8 @@ export function monthlyAttendanceAop(aop,cutoff,classes=['HK','MEPC']){
   if(row.superseded_at||!row.effective_from||row.effective_from>end||row.source_version?.startsWith('Preserved suffix of '))continue;
   for(const kind of classes){
    const field=kind==='HK'?'hk_count':'mepc_count';
-   if(row.aop_class&&row.aop_class!==kind||row[field]==null)continue;
+   // A class-specific NULL is an explicit clear, not a missing old import field.
+   if(row.aop_class&&row.aop_class!==kind||row[field]==null&&row.aop_class!==kind)continue;
    const key=row.retail_store_id+':'+kind,previous=latest.get(key);
    if(!previous||previous.row.effective_from<row.effective_from)latest.set(key,{row,field,kind,ambiguous:false});
    else if(previous.row.effective_from===row.effective_from)previous.ambiguous=true;
@@ -106,7 +107,7 @@ function applyStateBaseline(summary,{stores,coverageStores,catalogStores,authori
    stores:regions(coverageStores,state),catalogStores,authorizedStates
   }))return stateRow;
   const local=regions(stores,state);
-  const fallback=classes.filter(kind=>local.some(s=>byStore.get(s.id)?.[prefixFor(kind)+'_count']==null));
+  const fallback=classes.filter(kind=>!local.some(s=>Object.hasOwn(byStore.get(s.id)||{},prefixFor(kind)+'_count')&&byStore.get(s.id)[prefixFor(kind)+'_count']===null)&&local.some(s=>byStore.get(s.id)?.[prefixFor(kind)+'_count']==null));
   if(!fallback.length)return stateRow;
   const ids=new Set(local.map(s=>s.id)),localRows=rows.filter(r=>ids.has(r.retail_store_id));
   const baseline=centralMisStateAttendanceBaseline({stores:local,attendance:localRows,cutoff,view}).states[0];
