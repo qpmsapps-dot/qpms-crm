@@ -91,7 +91,7 @@ test('native isolated PostgreSQL: combined revisions, audited lifecycle, ACLs an
  await t.test('previous-month request requires exact QPMSADMIN despite production-shaped delegated Super Admins',()=>{
   const from=pg.json(`select to_jsonb((date_trunc('month',date '${today}')-interval '1 month')::date)`),monthStart=today.slice(0,7)+'-01';
   const request={id,baseline:current(id).baseline,request_id:randomUUID(),kind:'HK',total:3.25,effective_from:from,reason:'Synthetic historical correction request',reference:'SYNTHETIC-HISTORICAL-REFERENCE',calculation_ref:'Synthetic actual fixture calculation'};
-  const proposed=call('history-proposal',request);assert.equal(call('history-proposal',request).proposal_id,proposed.proposal_id);assert.equal(current(id).hk_aop,0);
+  const proposed=call('history-proposal',request);assert.deepEqual(call('history-proposal',request),{proposal_id:proposed.proposal_id,status:'PENDING'});assert.equal(current(id).hk_aop,0);
   assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${admin}','${proposed.proposal_id}')`),/Independent approved/);
   assert.throws(()=>pg.sql(`select rpc_retail_unified_decide('${delegated}','${proposed.proposal_id}',true,'Synthetic delegated decision')`),/QPMSADMIN review/);
   for(const [actor]of approvedDelegates){
@@ -101,10 +101,13 @@ test('native isolated PostgreSQL: combined revisions, audited lifecycle, ACLs an
   }
   assert.equal(pg.json(`select to_jsonb(status) from retail_provisional_proposals where id='${proposed.proposal_id}'`),'PENDING');
   pg.sql(`select rpc_retail_unified_decide('${admin}','${proposed.proposal_id}',true,'Synthetic Super Admin approval REF-HISTORY-1')`);
+  assert.deepEqual(call('history-proposal',request),{proposal_id:proposed.proposal_id,status:'APPROVED'});
   for(const [actor]of approvedDelegates)assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${actor}','${proposed.proposal_id}')`),/QPMSADMIN acceptance/);
   assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${hk}','${proposed.proposal_id}')`),/Admin required/);
   pg.sql(`update profiles set auth_user_id='${randomUUID()}' where id='${admin}'`);assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${admin}','${proposed.proposal_id}')`),/QPMSADMIN acceptance/);pg.sql(`update profiles set auth_user_id='${adminAuth}' where id='${admin}'`);
   const receipt=pg.json(`select rpc_retail_unified_apply('${admin}','${proposed.proposal_id}')`);assert.equal(receipt.applied_auth_user_id,adminAuth);assert.equal(receipt.approved_by,admin);assert.ok(receipt.approved_at);
+  assert.deepEqual(call('history-proposal',request),{proposal_id:proposed.proposal_id,status:'APPROVED'},'An identical retry returns the stored status even after AOP changes');
+  assert.throws(()=>call('history-proposal',{...request,total:4}),/different request/);
   assert.deepEqual(pg.json(`select rpc_retail_unified_apply('${admin}','${proposed.proposal_id}')`),receipt,'Authorized replay returns the immutable receipt');
   for(const [actor]of approvedDelegates)assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${actor}','${proposed.proposal_id}')`),/QPMSADMIN acceptance/,'Unauthorized receipt replay must also be denied');
   const review=pg.json(`select after_state from reliance_retail_management_audit where entity_id='${proposed.proposal_id}' and action='UNIFIED_REVIEW'`);assert.equal(review.approver_auth_user_id,adminAuth);assert.equal(review.approver_employee_code,'QPMSADMIN');
@@ -112,6 +115,28 @@ test('native isolated PostgreSQL: combined revisions, audited lifecycle, ACLs an
   const versions=pg.json(`select jsonb_agg(to_jsonb(a)) from retail_attendance_aop_versions a where retail_store_id='${id}' and superseded_at is null`);
   assert.equal(monthlyAttendanceAop(versions,monthStart)[0].hk_count,0);
   assert.equal(pg.json(`select hk_count from retail_attendance_aop_versions where retail_store_id='${id}' and superseded_at is null and aop_class='HK' and effective_from<=date '${from}' and coalesce(effective_to,'infinity'::date)>=date '${from}'`),3.25);
+ });
+ await t.test('ordinary Unified proposals retain numeric totals; only the historical Store Master maker can clear AOP',()=>{
+  const store=call('save',{...saveBase,request_id:randomUUID(),store_code:'SYNTHETIC-NULL-SCOPE',store_name:'Synthetic AOP scope fixture',state:'TN'}).store_id;
+  const from=pg.json(`select to_jsonb((date_trunc('month',date '${today}')-interval '1 month')::date)`);
+  const baseline=pg.json(`select jsonb_build_object('store',(select to_jsonb(s) from reliance_retail_store_master s where id='${store}'),'aop','[]'::jsonb)`);
+  const ordinary=(total)=>{
+   const proposal=randomUUID(),changes={total,components:{},effective_from:from,approval_ref:'TEST-REF',calculation_ref:'TEST-CALC'};
+   pg.sql(`insert into retail_provisional_proposals(id,kind,target_store,state,changes,baseline,reason,proposed_by,status,decided_by,decided_at,decision_reason) values('${proposal}','HK','${store}','TN',${pg.q(JSON.stringify(changes))}::jsonb,${pg.q(JSON.stringify(baseline))}::jsonb,'Synthetic ordinary proposal','${hk}','APPROVED','${admin}',now(),'Synthetic review')`);
+   return proposal;
+  };
+  assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${admin}','${ordinary(null)}')`),/Explicit total/);
+  const numeric=ordinary(2.5);
+  assert.equal(pg.json(`select rpc_retail_unified_apply('${admin}','${numeric}')->'changes'->'total'`),2.5);
+  const request={id:store,baseline:current(store).baseline,request_id:randomUUID(),kind:'HK',total:null,effective_from:from,reason:'Synthetic historical clear',reference:'TEST-HISTORY',calculation_ref:'TEST-HISTORY-CALC'};
+  const rejected=call('history-proposal',{...request,request_id:randomUUID()});
+  pg.sql(`select rpc_retail_unified_decide('${admin}','${rejected.proposal_id}',false,'Synthetic rejected correction')`);
+  assert.equal(pg.json(`select to_jsonb(status) from retail_provisional_proposals where id='${rejected.proposal_id}'`),'REJECTED');
+  const historical=call('history-proposal',request);
+  pg.sql(`select rpc_retail_unified_decide('${admin}','${historical.proposal_id}',true,'Synthetic approval for historical clear')`);
+  const applied=pg.json(`select rpc_retail_unified_apply('${admin}','${historical.proposal_id}')`);
+  assert.equal(applied.changes.total,null);
+  assert.equal(pg.json(`select count(*)::int from retail_attendance_aop_versions where retail_store_id='${store}' and aop_class='HK' and hk_count is null and effective_from=date '${from}' and superseded_at is null`),1);
  });
  await t.test('recognized delegates retain ordinary review/apply; old delegated historical approvals cannot be applied',()=>{
   const store=call('save',{...saveBase,request_id:randomUUID(),store_code:'DELEGATE-REGRESSION',store_name:'Synthetic unrelated workflow',state:'TN'}).store_id;

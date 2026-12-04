@@ -93,7 +93,7 @@ $$;
 
 create function public.rpc_retail_hk_store_master_v2(p_actor uuid,p_auth uuid,p_action text,p_data jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=pg_catalog,public as $$
-declare scopes text[]; selected text[]; today date:=(now() at time zone 'Asia/Kolkata')::date; d date; month_start date; s public.reliance_retail_store_master%rowtype; before_store jsonb; baseline text; request uuid; result jsonb; prior jsonb; rows_json jsonb; stats jsonb; regions jsonb; row_data jsonb; total integer; page_no integer; size integer:=50; code text; k text; amount numeric; batch uuid; aop_changed boolean:=false; fingerprint text; change_mode text; history jsonb; aop_history jsonb; detail jsonb; proposal uuid;
+declare scopes text[]; selected text[]; today date:=(now() at time zone 'Asia/Kolkata')::date; d date; month_start date; s public.reliance_retail_store_master%rowtype; before_store jsonb; baseline text; request uuid; result jsonb; prior jsonb; rows_json jsonb; stats jsonb; regions jsonb; row_data jsonb; total integer; page_no integer; size integer:=50; code text; k text; amount numeric; batch uuid; aop_changed boolean:=false; fingerprint text; change_mode text; history jsonb; aop_history jsonb; detail jsonb; proposal uuid; proposal_status public.retail_provisional_proposals.status%type;
 begin
  scopes:=public.retail_hk_store_states_v2(p_actor,p_auth); selected:=scopes;month_start:=date_trunc('month',today)::date;
  if jsonb_typeof(p_data)<>'object' then raise exception 'Object request required';end if;
@@ -159,18 +159,22 @@ begin
  if p_action='history-proposal' then
   d:=(p_data->>'effective_from')::date;
   if d is null or d>=month_start or p_data->>'kind' not in ('HK','MEPC') then raise exception 'Select a previous-month category correction';end if;
-  if p_data->>'baseline' is distinct from baseline then raise exception using errcode='40001',message='Store or AOP changed. Refresh before retrying';end if;
+
   request:=(p_data->>'request_id')::uuid;
   if request is null or not(p_data?'total') or jsonb_typeof(p_data->'total') not in ('number','null') or nullif(btrim(p_data->>'reference'),'') is null or nullif(btrim(p_data->>'calculation_ref'),'') is null then raise exception 'Request, explicit allocation, correction reference and calculation reference required';end if;
   amount:=(p_data->>'total')::numeric;
   if amount is not null and (amount<0 or amount>9999999999.9999 or round(amount,4)<>amount) then raise exception 'Invalid AOP precision or range';end if;
   fingerprint:=md5(p_data::text);
-  select id,changes into proposal,prior from public.retail_provisional_proposals where proposed_by=p_actor and changes->>'request_id'=request::text;
-  if found then if prior->>'input_hash'<>fingerprint then raise exception using errcode='40001',message='Submission ID belongs to a different request';end if;return jsonb_build_object('proposal_id',proposal,'status','PENDING');end if;
+  select id,changes,status into proposal,prior,proposal_status from public.retail_provisional_proposals where proposed_by=p_actor and changes->>'request_id'=request::text and changes->>'authorization_policy'='HK_MIS_HISTORY_V2';
+  if found then
+   if prior->>'input_hash' is distinct from fingerprint then raise exception using errcode='40001',message='Submission ID belongs to a different request';end if;
+   return jsonb_build_object('proposal_id',proposal,'status',proposal_status);
+  end if;
+  if p_data->>'baseline' is distinct from baseline then raise exception using errcode='40001',message='Store or AOP changed. Refresh before retrying';end if;
   -- Use the existing independent review record; never invent a checker.
   insert into public.retail_provisional_proposals(revision,kind,target_store,state,changes,reason,proposed_by,baseline)
   values(0,p_data->>'kind',s.id,s.state,jsonb_build_object('total',p_data->'total','components','{}'::jsonb,'effective_from',d,'effective_to',(date_trunc('month',d)+interval '1 month - 1 day')::date,'approval_ref',p_data->>'reference','calculation_ref',p_data->>'calculation_ref','authorization_policy','HK_MIS_HISTORY_V2','request_id',request,'input_hash',fingerprint),p_data->>'reason',p_actor,jsonb_build_object('store',to_jsonb(s),'aop',(select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]') from public.retail_attendance_aop_versions a where a.retail_store_id=s.id and a.superseded_at is null))) returning id into proposal;
-  insert into public.reliance_retail_management_audit(action,entity_type,entity_id,actor_profile_id,after_state) values('UNIFIED_PROPOSE','proposal',proposal,p_actor,jsonb_build_object('state',s.state,'kind',p_data->>'kind','reason',p_data->>'reason'));
+  insert into public.reliance_retail_management_audit(action,entity_type,entity_id,actor_profile_id,after_state) values('UNIFIED_PROPOSE','proposal',proposal,p_actor,jsonb_build_object('state',s.state,'kind',p_data->>'kind','reason',p_data->>'reason','authorization_policy','HK_MIS_HISTORY_V2'));
   return jsonb_build_object('proposal_id',proposal,'status','PENDING','message','QPMSADMIN historical approval required');
  end if;
  change_mode:=p_data->>'mode';
@@ -301,7 +305,11 @@ begin
   values(s.id,(c->>'scheduled_date')::date,p.id::text,p_actor,jsonb_build_object('proposal_id',p.id,'approval_ref',p.decision_reason));
  elsif p.kind in ('HK','MEPC') then
   if (select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]') from public.retail_attendance_aop_versions a where a.retail_store_id=s.id and a.superseded_at is null) is distinct from p.baseline->'aop' then raise exception using errcode='40001',message='Approved AOP changed; propose again'; end if;
-  if nullif(btrim(c->>'approval_ref'),'') is null or nullif(btrim(c->>'calculation_ref'),'') is null or (not(c ? 'total') or jsonb_typeof(c->'total') not in ('number','null')) or jsonb_typeof(c->'components') is distinct from 'object' then raise exception 'Explicit total, components, calculation and approval evidence required'; end if;
+  if nullif(btrim(c->>'approval_ref'),'') is null or nullif(btrim(c->>'calculation_ref'),'') is null or (jsonb_typeof(c->'total') is distinct from 'number' and not coalesce(
+   jsonb_typeof(c->'total')='null' and c->>'authorization_policy'='HK_MIS_HISTORY_V2' and exists(
+    select 1 from public.reliance_retail_management_audit a
+    where a.action='UNIFIED_PROPOSE' and a.entity_type='proposal' and a.entity_id=p.id and a.actor_profile_id=p.proposed_by
+      and a.after_state->>'authorization_policy'='HK_MIS_HISTORY_V2'),false)) or jsonb_typeof(c->'components') is distinct from 'object' then raise exception 'Explicit total, components, calculation and approval evidence required'; end if;
   total:=(c->>'total')::numeric;if total<0 or total>9999999999.9999 or total::text in ('NaN','Infinity','-Infinity') or round(total,4)<>total then raise exception 'Nonnegative AOP up to four decimal places required'; end if;
   if exists(select 1 from jsonb_each(c->'components') v where jsonb_typeof(v.value) not in ('number','null') or (jsonb_typeof(v.value)='number' and (v.value::text::numeric<0 or round(v.value::text::numeric,4)<>v.value::text::numeric))) then raise exception 'Invalid components'; end if;
   if c->>'effective_from' is null or (nullif(c->>'effective_to','') is not null and (c->>'effective_to')::date<(c->>'effective_from')::date) then raise exception 'AOP effective dates required'; end if;

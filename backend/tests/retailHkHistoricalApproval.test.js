@@ -9,8 +9,8 @@ test('historical approval API binds authenticated QPMSADMIN on direct and saved-
  const historical='00000000-0000-4000-8000-000000000001',ordinary='00000000-0000-4000-8000-000000000002';
  const admin={id:INITIAL_RETAIL_ADMIN.profileId,auth_user_id:INITIAL_RETAIL_ADMIN.authUserId,employee_code:'QPMSADMIN',role:'Admin',is_active:true,status:'Active'};
  const delegates=[['2a1d8895-ce8d-4bf0-9d70-dbc6af60414b','7e84cddf-821a-4513-b7ce-25895d660393','QPMSAP25191'],['e2457d7a-018b-477e-9ba6-bd1021ed16aa','377ca7a2-95cc-4891-8840-338f2cb20bb9','QPMSTNC17010'],['a2edb589-ff09-4df8-8cd3-543dae919f79','f9238141-8f44-4073-86aa-2749b8a3dccf','QPMSTN4887']].map(([id,auth_user_id,employee_code])=>({id,auth_user_id,employee_code,role:'Admin',is_active:true,status:'Active'}));
- const calls=[];let lookupFails=false;
- const client={from:()=>({select:()=>({in:async(k,ids)=>lookupFails?{error:{message:'unavailable'}}:{data:ids.map(id=>({id,changes:id===historical?{authorization_policy:'HK_MIS_HISTORY_V2'}:{}}))}})}),rpc:async(name,args)=>{calls.push({name,args});return{data:{ok:true}};}};
+ const calls=[];let lookupFails=false, omitProposal=null;
+ const client={from:()=>({select:()=>({in:async(k,ids)=>lookupFails?{error:{message:'unavailable'}}:{data:ids.filter(id=>id!==omitProposal).map(id=>({id,changes:id===historical?{authorization_policy:'HK_MIS_HISTORY_V2'}:{}}))}})}),rpc:async(name,args)=>{calls.push({name,args});return{data:{ok:true}};}};
  // Synthetic authentication only; hosted Supabase JWT acceptance is separate.
  const app=express();app.use(express.json());app.use((req,res,next)=>{
   const token=req.get('authorization'),profile=token==='Bearer admin'?admin:token==='Bearer forged-admin'?admin:delegates.find(d=>token==='Bearer '+d.employee_code);
@@ -29,6 +29,13 @@ test('historical approval API binds authenticated QPMSADMIN on direct and saved-
   for(const path of ['/decide','/apply'])assert.equal((await post(path,{proposal_id:historical,approve:true,reason:'Synthetic approval'},'admin')).status,200);
   assert.ok(calls.every(c=>c.args.p_actor===admin.id));
   for(const path of ['/decide','/apply'])assert.equal((await post(path,{proposal_id:ordinary,approve:true,reason:'Synthetic existing permission'},delegates[0].employee_code)).status,200);
+  const before=calls.length;
+  omitProposal=historical;
+  for(const path of ['/saved-review/decide','/saved-review/aop-apply']){
+   assert.equal((await post(path,{proposal_ids:[ordinary,historical],approve:true,reason:'Synthetic approval'},'admin')).status,503);
+  }
+  assert.equal(calls.length,before,'An incomplete lookup must not reach a mutation');
+  omitProposal=null;
   lookupFails=true;assert.equal((await post('/decide',{proposal_id:historical},'admin')).status,503);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
