@@ -116,9 +116,9 @@ test('HK MIS sees only the five Reliance Retail pages, reports and nonfinancial 
   await expect(page.getByRole('heading', { name: 'Attendance', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Daily HK attendance %' })).toBeVisible();
   await page.goto('/reliance-retail/mis/training-hk');
-  await expect(page.getByRole('heading', { name: 'HK Training', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'HK Training', exact: true, level: 1 })).toBeVisible();
   await page.goto('/reliance-retail/mis/cleaning');
-  await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true, level: 1 })).toBeVisible();
   expect(requests.filter(x => x.path.includes('/mis/report/') && x.state!==null).every(x => x.state === 'TN')).toBe(true);
   expect(requests.every(x => x.method === 'GET')).toBe(true);
 });
@@ -136,7 +136,7 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
   expect(data).toContain('TN100');
   expect(data).not.toMatch(/payable|petrol|kilometre|kilometer|rate_per_km/i);
   await page.goto('/reliance-retail/mis/training-hk');
-  await expect(page.getByRole('heading', { name: 'HK Training', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'HK Training', exact: true, level: 1 })).toBeVisible();
   await page.getByRole('button',{name:'View Training evidence for TN100'}).click();
   await expect.poll(()=>requests.some(x=>x.path.endsWith('/mis/hk-training/sessions/training-tn-1'))).toBe(true);
   await page.getByRole('button',{name:'Close Training details'}).click();
@@ -145,7 +145,7 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
   await page.getByRole('button', { name: 'Export PowerPoint — Monthly' }).click();
   expect((await pptDownload).suggestedFilename()).toMatch(/\.pptx$/);
   await page.goto('/reliance-retail/mis/cleaning');
-  await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true, level: 1 })).toBeVisible();
   await page.getByLabel('Cleaning state').selectOption('TN');
   await page.getByRole('button',{name:'More Deep Cleaning export options'}).click();
   const cleaningPpt = page.waitForEvent('download');
