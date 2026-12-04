@@ -208,12 +208,17 @@ workbook skips**. The final native replay-authorization rerun passed all 14 test
 (overlapping coverage, not additional unique tests). The API guard test passed;
 Store Master browser tests passed 3/3 and the existing HK workspace browser test
 passed 1/1. Scoped lint, production frontend build and diff integrity passed.
+The existing dashboard/report/security CI regression set passed all 98 tests
+after its administrator-apply fixture was updated to use a real UUID shape and
+mock the persisted-policy read. Its stored-kind, actor-forgery and write-gate
+assertions are retained, with an additional exact policy-query assertion.
 Existing bundle-size/mixed-import warnings remain. Exact-head CI results and the
 inherited full-backend failure comparison must be checked after pushing.
 
 Phase 3.1 changes are limited to the migration, `retailUnifiedRoutes.js`, the new
 `retailHkHistoricalApproval.js` guard and its test, the native fixture/tests, the
-existing HK page's historical approval wording, this runbook and its CI workflow.
+existing HK page's historical approval wording, the administrator-apply regression
+fixture, this runbook and its CI workflow.
 No production migration, assignment, DNS/TLS or write activation was executed.
 
 ### Independent reviewer acceptance checklist

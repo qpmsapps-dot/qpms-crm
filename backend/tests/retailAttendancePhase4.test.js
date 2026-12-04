@@ -159,16 +159,18 @@ test('unauthorized, inactive and forged geographic requests fail before broad so
 });
 
 test('administrator apply still checks stored kind, server actor and write gate after retired wrapper removal',async()=>{
- let kind='DC_SCHEDULE';const calls=[],client={rpc:async(name,args)=>{calls.push({name,args});return {data:name==='rpc_retail_unified_snapshot'?{proposals:[{id:'proposal',kind}]}:{saved:true}}}};
+ const proposal='00000000-0000-4000-8000-000000000004';
+ let kind='DC_SCHEDULE';const calls=[],policyReads=[],client={from:table=>({select:()=>({in:async(key,ids)=>{policyReads.push({table,key,ids});return{data:[{id:proposal,changes:{}}]};}})}),rpc:async(name,args)=>{calls.push({name,args});return {data:name==='rpc_retail_unified_snapshot'?{proposals:[{id:proposal,kind}]}:{saved:true}}}};
  const app=express();app.use(express.json());app.use(createRelianceRetailManagementRouter({requireAuth(req,_res,next){req.profile=admin;req.authUser={id:admin.auth_user_id};next()},getClient:()=>client}));
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const prior=process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED;
  try{
-  const request=()=>fetch('http://127.0.0.1:'+server.address().port+'/unified-master/apply',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({proposal_id:'proposal',kind:'HK',p_actor:'forged'})});
+  const request=()=>fetch('http://127.0.0.1:'+server.address().port+'/unified-master/apply',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({proposal_id:proposal,kind:'HK',p_actor:'forged'})});
   assert.equal((await request()).status,403);assert.equal(calls.some(c=>c.name==='rpc_retail_unified_apply'),false);
   calls.length=0;kind=null;assert.equal((await request()).status,503);assert.equal(calls.some(c=>c.name==='rpc_retail_unified_apply'),false);
   calls.length=0;kind='HK';process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED='false';assert.equal((await request()).status,409);assert.equal(calls.some(c=>c.name==='rpc_retail_unified_apply'),false);
   calls.length=0;process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED='true';assert.equal((await request()).status,200);
   assert.equal(calls[0].name,'rpc_retail_unified_snapshot');assert.equal(calls.at(-1).name,'rpc_retail_unified_apply');assert.ok(calls.every(c=>c.args.p_actor===admin.id));
+  assert.ok(policyReads.length>0);assert.ok(policyReads.every(r=>r.table==='retail_provisional_proposals'&&r.key==='id'&&r.ids.length===1&&r.ids[0]===proposal));
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));if(prior===undefined)delete process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED;else process.env.RETAIL_STORE_IMPORT_WRITES_ENABLED=prior;}
 });
 
