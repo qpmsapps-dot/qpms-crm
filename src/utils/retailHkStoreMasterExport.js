@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import {downloadUnified} from './retailUnifiedExport.js';
+import {downloadUnified} from './retailWorkbookDownload.js';
 // ExcelJS stores these as string cells, not formula objects. Prefix spreadsheet
 // control characters as defense in depth for subsequent CSV conversions.
 export const safeStoreText=value=>/^[\s]*[=+@-]/.test(String(value??''))?"'"+String(value):String(value??'');

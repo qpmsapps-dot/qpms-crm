@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
 import { useLocation } from 'react-router-dom';
 import { readRetailNavigation } from '../../utils/retailNavigation.js';
@@ -9,7 +10,7 @@ import {indiaToday,reportingState} from '../../../backend/shared/retailAttendanc
 import {REPORTING_STATES} from './ifmsDashboardModel.js';
 import {ReportHeader,ReportFilters,ReportNotice,ReportPager} from '../../components/reliance-retail/RetailReportUi.jsx';
 import {matchesReportQuery,reportPage} from '../../utils/retailReportView.js';
-import {downloadUnified} from '../../utils/retailUnifiedExport.js';
+import {downloadUnified} from '../../utils/retailWorkbookDownload.js';
 import {usePageTitle} from '../../hooks/usePageTitle.js';
 import {useAuth} from '../../context/auth-context.js';
 import {isPlatformAdmin} from '../../utils/authRoles.js';
@@ -96,7 +97,7 @@ function RetailOperationsTracker({kind}) {
   </ReportFilters>
   {entryScope&&<ReportNotice>Dashboard period through {entryScope.to}. This report retains its existing full-month cohort and maintenance window rules.</ReportNotice>}
   {!maintenance&&<ReportNotice>Current recorded status for the selected schedule month. Historical point-in-time approval status is not reconstructed.</ReportNotice>}
-  {busy&&<ReportNotice>Loading authorized operational data…</ReportNotice>}{error&&<ReportNotice error>{error}</ReportNotice>}{notice&&<ReportNotice>{notice}</ReportNotice>}
+  {busy&&<RetailLoadingOverlay label="Loading operational data…" />}{error&&<ReportNotice error>{error}</ReportNotice>}{notice&&<ReportNotice>{notice}</ReportNotice>}
   {report&&<>
 
    {excel.loading&&<ReportNotice>Loading October Excel records into the store details table…</ReportNotice>}

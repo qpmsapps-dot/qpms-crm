@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import { useLocation } from 'react-router-dom';
 import { readRetailNavigation } from '../../utils/retailNavigation.js';
 import DeepCleaningOverview from '../../components/reliance-retail/DeepCleaningOverview.jsx';
@@ -261,7 +262,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
         <fieldset><legend>KPI Date Range</legend><div className="thv2-dates"><input aria-label="Cleaning from" type="date" value={from} max={to} onChange={e=>{if(e.target.value){resetView();setFrom(e.target.value);}}}/><span>-</span><input aria-label="Cleaning to" type="date" value={to} min={from} onChange={e=>{if(e.target.value){resetView();setTo(e.target.value);}}}/></div></fieldset>
       </section>
       <div className="dc-range-tools"><span>{from} / {to} / Asia/Kolkata / {activeFilters} active filters</span><div><button onClick={resetFilters}>Reset filters</button><button disabled={busy} onClick={()=>{resetView();setRefresh(value=>value+1);}}><RefreshCw size={14}/>Refresh</button></div></div>
-      {busy&&<ReportNotice>Loading cleaning tracker...</ReportNotice>}{error&&<ReportNotice error>{error}</ReportNotice>}
+      {busy&&<RetailLoadingOverlay label="Loading Deep Cleaning…" />}{error&&<ReportNotice error>{error}</ReportNotice>}
       <DeepCleaningOverview view={view} available={Boolean(report&&totals&&!busy)} from={from} to={to} today={today}/>
       <section className="dc-monthly-area" ref={monthlySection} aria-label="Monthly schedule import">
         <div className="thv2-upload-strip"><CalendarDays aria-hidden="true"/><div><h2>Upload Monthly Schedule</h2><p>Excel (.xlsx) / STATE, STORE_CODE, SCHEDULE_DATE / up to 500 rows / FO assignment optional</p></div>

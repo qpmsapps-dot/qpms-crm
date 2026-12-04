@@ -29,19 +29,7 @@ import Settings from '../pages/Settings.jsx';
 import StoreMaster from '../pages/StoreMaster.jsx';
 import HospitalTicketRouteGuard from '../components/hospital-ticketing/HospitalTicketRouteGuard.jsx';
 import NimsTicketingPage, { LegacyHospitalTicketsRedirect } from '../pages/hospital-ticketing/NimsTicketingPage.jsx';
-import RetailDashboard from '../pages/reliance-retail/RetailDashboard.jsx';
-import RetailMisWorkspace from '../pages/reliance-retail/RetailMisWorkspace.jsx';
-import RetailOosWorkspace from '../pages/reliance-retail/RetailOosWorkspace.jsx';
-import RetailMisAssignments from '../pages/settings/RetailMisAssignments.jsx';
-import RetailStoreMaster from '../pages/reliance-retail/RetailStoreMaster.jsx';
-import RetailOperationalTrackers from '../pages/reliance-retail/RetailOperationalTrackers.jsx';
-import RetailComingSoon from '../pages/reliance-retail/RetailComingSoon.jsx';
-import RetailScopedDeepCleaning from '../pages/reliance-retail/RetailScopedDeepCleaning.jsx';
-import RetailTraining from '../pages/reliance-retail/RetailTraining.jsx';
-import RetailAttendance from '../pages/reliance-retail/RetailAttendance.jsx';
-import RetailOperations from '../pages/reliance-retail/RetailOperations.jsx';
-import RetailManpowerHistory from '../pages/reliance-retail/RetailManpowerHistory.jsx';
-import FaultTracker from '../pages/FaultTracker.jsx';
+import RetailLoadingOverlay from '../components/reliance-retail/RetailLoadingOverlay.jsx';
 import DeepCleaning from '../pages/DeepCleaning.jsx';
 import UserManagement from '../pages/settings/UserManagement.jsx';
 import ClientTicketingManagement from '../pages/settings/ClientTicketingManagement.jsx';
@@ -60,6 +48,26 @@ import {
   ReportingCenterPage,
   SiteMonitoringPage,
 } from '../pages/OperationalModules.jsx';
+
+function retailPage(load) {
+  const Page = lazy(load);
+  return function RetailPage(props) {
+    return <Suspense fallback={<RetailLoadingOverlay />}><Page {...props} /></Suspense>;
+  };
+}
+
+const RetailDashboard = retailPage(() => import('../pages/reliance-retail/RetailDashboard.jsx'));
+const RetailMisWorkspace = retailPage(() => import('../pages/reliance-retail/RetailMisWorkspace.jsx'));
+const RetailOosWorkspace = retailPage(() => import('../pages/reliance-retail/RetailOosWorkspace.jsx'));
+const RetailMisAssignments = retailPage(() => import('../pages/settings/RetailMisAssignments.jsx'));
+const RetailStoreMaster = retailPage(() => import('../pages/reliance-retail/RetailStoreMaster.jsx'));
+const RetailOperationalTrackers = retailPage(() => import('../pages/reliance-retail/RetailOperationalTrackers.jsx'));
+const RetailScopedDeepCleaning = retailPage(() => import('../pages/reliance-retail/RetailScopedDeepCleaning.jsx'));
+const RetailTraining = retailPage(() => import('../pages/reliance-retail/RetailTraining.jsx'));
+const RetailAttendance = retailPage(() => import('../pages/reliance-retail/RetailAttendance.jsx'));
+const RetailOperations = retailPage(() => import('../pages/reliance-retail/RetailOperations.jsx'));
+const RetailManpowerHistory = retailPage(() => import('../pages/reliance-retail/RetailManpowerHistory.jsx'));
+const FaultTracker = retailPage(() => import('../pages/FaultTracker.jsx'));
 
 const FOActivities = lazy(() => import('../pages/FOActivities.jsx'));
 const HkMisOperationsPresence = lazy(() => import('../pages/FOActivities.jsx').then(module => ({default:module.HkMisOperationsPresence})));
@@ -149,7 +157,7 @@ const productionRoutes = [
           {
             path: 'fo-activities',
             element: (
-              <Suspense fallback={<div className="enterprise-card p-6 text-sm font-semibold text-slate-500">Loading field operations map...</div>}>
+              <Suspense fallback={<RetailLoadingOverlay label="Loading field operations map…" />}>
                 <FOActivities />
               </Suspense>
             ),
@@ -175,5 +183,5 @@ export const router = createBrowserRouter(isTenderDemoModeEnabled() ? tenderDemo
 
 function RetailSharedOperationsRoute(){
  const {user}=useAuth();
- return isHkStandardView(user) ? <Suspense fallback={<p role="status">Loading Operations…</p>}><HkMisOperationsPresence /></Suspense> : <Navigate to="/fo-activities" replace/>;
+ return isHkStandardView(user) ? <Suspense fallback={<RetailLoadingOverlay label="Loading Operations…" />}><HkMisOperationsPresence /></Suspense> : <Navigate to="/fo-activities" replace/>;
 }

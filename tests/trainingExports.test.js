@@ -121,5 +121,11 @@ test('dashboard modification is limited to export controls, with original review
   assert.match(source,/downloadUnified\(book, 'Retail_Training_Review.xlsx'\)/);assert.match(source,/TrainingExportControls rows=\{rows\}/);assert.match(source,/TrainingExportControls row=\{row\}/);
   const original=execFileSync('git',['-c',`safe.directory=${process.cwd()}`,'show','f15f390fcab107efd480f5889454fe8ca95c08ca:src/pages/reliance-retail/RetailTraining.jsx'],{encoding:'utf8'});
   const withoutExports=source.replaceAll('\r\n','\n').replace("import TrainingExportControls from '../../components/reliance-retail/TrainingExportControls.jsx';\n",'').replace(/<TrainingExportControls\b[^>]*>/g,'').replace(/<\/TrainingExportControls>/g,'');
-  assert.equal(withoutExports.replaceAll('\r\n','\n'),original.replaceAll('\r\n','\n'),'Every pre-existing V2 feature must remain byte-for-byte unchanged after removing export wrappers.');
+  // Strip only the separately tested loading presentation and downloader module path.
+  // The full remaining source comparison still protects pre-existing review behavior.
+  const withoutLoadingUi=withoutExports
+    .replace("import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';\n",'')
+    .replace('<RetailLoadingOverlay label="Loading Training records…" />','<ReportNotice>Loading Training records?</ReportNotice>')
+    .replace("from '../../utils/retailWorkbookDownload.js';","from '../../utils/retailUnifiedExport.js';");
+  assert.equal(withoutLoadingUi,original.replaceAll('\r\n','\n'),'Every pre-existing V2 feature must remain byte-for-byte unchanged after removing export wrappers and loading presentation.');
 });

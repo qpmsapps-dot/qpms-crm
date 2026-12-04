@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import { useLocation } from 'react-router-dom';
 import { readRetailNavigation } from '../../utils/retailNavigation.js';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
@@ -169,7 +170,7 @@ export default function RetailHkMisTraining() {
                 resetView();
                 setQuery(e.target.value);
               }} /></span></label></div></section>
- {busy && <ReportNotice>Loading Training records?</ReportNotice>}{error && <ReportNotice error>{error}<button disabled={busy} onClick={() => {
+ {busy && <RetailLoadingOverlay label="Loading Training records…" />}{error && <ReportNotice error>{error}<button disabled={busy} onClick={() => {
           resetView();
           setRefresh(v => v + 1);
         }}>Retry Training records</button></ReportNotice>}
