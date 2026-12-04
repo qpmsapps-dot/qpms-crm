@@ -312,7 +312,10 @@ export default function UserManagement() {
       } else if (payload.existing_profile_id) {
         showMessage('Module access added to existing user. Employee profile was not changed.');
       } else if (formMode === 'edit') {
-        showMessage('User profile updated.');
+        const signInSyncFailed=result.warnings?.some(warning=>warning.code==='AUTH_METADATA_SYNC_FAILED');
+        showMessage(signInSyncFailed
+          ? 'Profile saved, but the sign-in account could not be updated. Reopen Edit Profile and retry the sign-in email before sending an invitation.'
+          : 'User profile updated.');
       } else {
         showInviteMessage(result.invite, 'User account invited.');
       }

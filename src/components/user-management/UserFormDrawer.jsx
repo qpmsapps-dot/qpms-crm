@@ -268,7 +268,16 @@ export default function UserFormDrawer({
   const isMis=RETAIL_MIS_ASSIGNABLE_ROLES.includes(values.role);
   const misStates=retailMisAssignableStates(values.role);
   const [misLoading,setMisLoading]=useState(false);
-  useEffect(()=>{if(!initialUser?.id)return;let live=true;queueMicrotask(()=>{if(live)setMisLoading(true);});authenticatedApiRequest({url:'/api/reliance-retail/mis/assignments'}).then(r=>{const a=r.data.result.assignments.find(a=>a.profile_id===initialUser.id);if(live&&a)setValues(v=>({...v,retail_mis_states:[...new Set(a.states.map(a.role==='MIS_HK'?retailMisState:retailOosState))],retail_mis_revision:a.revision}));}).catch(()=>{if(live)setValues(v=>({...v,retail_mis_revision:null}));}).finally(()=>{if(live)setMisLoading(false);});return()=>{live=false;};},[initialUser?.id]);
+  const [verifiedMisAssignment,setVerifiedMisAssignment]=useState(null);
+  const [emailSaveError,setEmailSaveError]=useState('');
+  useEffect(()=>{if(!initialUser?.id)return;let live=true;queueMicrotask(()=>{if(live)setMisLoading(true);});authenticatedApiRequest({url:'/api/reliance-retail/mis/assignments'}).then(r=>{
+    const a=r.data.result.assignments.find(a=>a.profile_id===initialUser.id);
+    if(live&&a){
+      const states=[...new Set(a.states.map(a.role==='MIS_HK'?retailMisState:retailOosState))];
+      setVerifiedMisAssignment({profileId:a.profile_id,role:a.role,revision:a.revision,states});
+      setValues(v=>({...v,retail_mis_states:states,retail_mis_revision:a.revision}));
+    }
+  }).catch(()=>{if(live){setVerifiedMisAssignment(null);setValues(v=>({...v,retail_mis_revision:null}));}}).finally(()=>{if(live)setMisLoading(false);});return()=>{live=false;};},[initialUser?.id]);
   const [errors, setErrors] = useState({});
   const [hierarchyOptions, setHierarchyOptions] = useState({
     operationsManagers: [],
@@ -557,6 +566,7 @@ export default function UserFormDrawer({
     if (key === 'email') {
       setExistingLookup(null);
       setExistingLookupError('');
+      setEmailSaveError('');
     }
     const selectedAccessRole = key === 'access_role_id'
       ? foundation.roles.find((role) => role.id === value)
@@ -680,6 +690,30 @@ export default function UserFormDrawer({
     if (role === 'Business Head' || role === 'GM' || role === 'South Head') return 'COO';
     if (role === 'COO') return 'Reporting To';
     return 'Reporting To';
+  }
+
+  async function saveMisSignInEmail() {
+    if (busy) return;
+    setEmailSaveError('');
+    const assignment=verifiedMisAssignment;
+    const email=values.email.trim().toLowerCase();
+    const reason=values.retail_mis_reason.trim();
+    if (misLoading||!assignment||assignment.profileId!==initialUser?.id||
+        assignment.role!==(initialUser.raw?.role||initialUser.role)||
+        !Number.isInteger(assignment.revision)||!assignment.states.length) {
+      setEmailSaveError('The existing MIS assignment could not be verified. Close and reopen this editor before saving.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setEmailSaveError('Enter a valid sign-in email.');
+      return;
+    }
+    if (reason.length<3) {
+      setEmailSaveError('Enter the MIS assignment audit reason before saving.');
+      return;
+    }
+    // Never use the unsaved role, state checkbox selections, or hierarchy.
+    await onSave({email,retail_mis_states:assignment.states,retail_mis_revision:assignment.revision,retail_mis_reason:reason});
   }
 
   async function submit(event) {
@@ -882,6 +916,10 @@ export default function UserFormDrawer({
               {serverError}
             </div>
           ) : null}
+          {mode==='edit'&&Object.keys(errors).length>0&&
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">
+              Save blocked: {Object.values(errors)[0]}
+            </div>}
 
           {mode === 'add' ? (
             <>
@@ -1140,6 +1178,12 @@ export default function UserFormDrawer({
           )}
 
           {isMis&&<fieldset aria-label="MIS state assignments" className="mt-3 space-y-3"><legend>{values.role==='MIS_HK'?'Assigned Retail regions - TN and PY are explicit grants':'Assigned Retail states - TN includes PY'}</legend>{misStates.map(state=><label key={state} className="mr-3"><input type="checkbox" checked={values.retail_mis_states.includes(state)} onChange={event=>update('retail_mis_states',event.target.checked?[...values.retail_mis_states,state]:values.retail_mis_states.filter(s=>s!==state))}/>{state}</label>)}{errors.retail_mis_states&&<p role="alert">{errors.retail_mis_states}</p>}<TextField name="retail_mis_reason" label="MIS assignment audit reason" required value={values.retail_mis_reason} error={errors.retail_mis_reason} onChange={update}/><p>Only the selected MIS modules are granted. OOS offline confirmations remain MIS-submitted/unverified.</p></fieldset>}
+          {mode==='edit'&&isMis&&initialUser?.authUserId&&
+            <div className="rounded-xl border border-slate-200 p-4">
+              <p className="mb-2 text-sm text-slate-600">Save just the sign-in email and keep the existing role, assigned states and hierarchy.</p>
+              <button type="button" disabled={busy||misLoading} onClick={()=>void saveMisSignInEmail()} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-800 disabled:opacity-60">Save sign-in email only</button>
+              {emailSaveError&&<p role="alert" className="mt-2 text-sm font-semibold text-rose-700">{emailSaveError}</p>}
+            </div>}
 
           {mode === 'edit' && !isMis ? (
             <section className="rounded-xl border border-slate-200 p-4">
