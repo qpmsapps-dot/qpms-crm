@@ -46,3 +46,50 @@ test('HK MIS Deep Cleaning uses the full app entry and downloads scoped monthly 
   expect(calls).toContainEqual([routePath+'/cleaning-1/evidence','AP-1']);
   expect(calls.some(([path])=>path.includes('/module-reports/deep-cleaning'))).toBe(false);
 });
+
+test('HK MIS Dashboard uses the standard layout and assigned-region report downloads', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-hk',profileId:'synthetic-hk',name:'Synthetic HK MIS',role:'MIS_HK',rawRole:'MIS_HK',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
+    sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
+  });
+  const requests=[];
+  const inventory=[store,{id:'ap2',state:'AP-2',store_code:'0013',store_name:'AP-2 Store'}];
+  await page.route('**/api/**', async route => {
+    const url=new URL(route.request().url()), path=url.pathname;
+    requests.push([path,route.request().method()]);
+    const fill=json=>route.fulfill({json:{ok:true,...json}});
+    const range={from:url.searchParams.get('from'),to:url.searchParams.get('to')};
+    if(path.endsWith('/mis/access'))return fill({result:{active:true,role:'MIS_HK',states:['AP-1','AP-2'],modules:['dashboard','cleaning','training-hk','attendance-hk']}});
+    if(path.endsWith('/mis/hk-standard/attendance')){
+      const cutoff=url.searchParams.get('cutoff'), counters={hk_actual:8,hk_target:10,complete:true};
+      return fill({result:{scope:'hk-mis',requested_cutoff:cutoff,attendance_cutoff:cutoff,
+        stores:inventory.map(s=>({...s,source_state:s.state,...counters})),states:inventory.map(s=>({state:s.state,...counters})),
+        trend:[{date:cutoff,hk_pct:80,complete:true}]}});
+    }
+    if(path.endsWith('/mis/cleaning/report'))return fill({report:{...range,complete:true,stores:inventory,summary:{
+      rows:[{state:'AP-1',scheduled:2,completed:1,not_completed:0,pending:1}],stores:[],schedule_available:true
+    },schedules:[],submissions:[],totals:{scheduled:2,completed:1,pending:1},exceptions:[]}});
+    if(path.endsWith('/mis/report/training-hk'))return fill({result:{...range,category:'hk',read_only:true,stores:inventory,rows:[],evidence:[],counts:{completed_sessions:0}}});
+    return fill({result:{}});
+  });
+  await page.goto('/reliance-retail/mis/dashboard');
+  await expect(page.getByRole('heading',{name:'Reliance Retail Operations Dashboard',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Global reporting state').locator('option')).toHaveText(['All authorized states','AP-1','AP-2']);
+  await expect(page.getByRole('region',{name:'Monthly KPI summary'}).getByRole('heading')).toHaveText(['HK Attendance','Deep Cleaning','HK Training']);
+  await expect(page.getByRole('tab',{name:'Thermography'})).toHaveCount(0);
+  await page.getByLabel('Global reporting state').selectOption('AP-2');
+  await expect(page.getByLabel('Reporting store').locator('option')).toHaveText(['All authorized stores','0013 - AP-2 Store']);
+  await page.getByLabel('Reporting store').selectOption('ap2');
+  await expect(page.getByRole('row',{name:/AP-2 total/})).toContainText('80%');
+  const pending=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export report'}).click();
+  const download=await pending;
+  expect(download.suggestedFilename()).toBe('Retail_HK_MIS_Dashboard.xlsx');
+  const zip=await JSZip.loadAsync(await readFile(await download.path()));
+  const strings=await zip.file('xl/sharedStrings.xml').async('string');
+  expect(strings).toContain('AP-2');
+  expect(strings).not.toMatch(/AP-1|MEPC|Thermography/);
+  await page.getByRole('region',{name:'Monthly KPI summary'}).getByRole('article').filter({hasText:'Deep Cleaning'}).getByRole('link',{name:'View report'}).click();
+  await expect(page.getByLabel('Cleaning state')).toHaveValue('AP-2');
+  expect(requests.some(([path,method])=>path.includes('/module-reports/')||path.endsWith('/attendance/summary')||method!=='GET')).toBe(false);
+});

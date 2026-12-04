@@ -27,7 +27,7 @@ export default function RetailHkMisTraining() {
     [evidenceLinks, setEvidenceLinks] = useState({});
   const [from, setFrom] = useState(entryScope?.from || indiaToday().slice(0, 7) + '-01'),
     [to, setTo] = useState(entryScope?.to || indiaToday()),
-    [filter, setFilter] = useState(() => entryScope ? { state: entryScope.state, store: entryScope.store } : {}),
+    [filter, setFilter] = useState(() => entryScope ? { state: entryScope.hkGeographicState || entryScope.state, store: entryScope.store } : {}),
     [query, setQuery] = useState('');
   const [page, setPage] = useState(0),
     [size, setSize] = useState(25),

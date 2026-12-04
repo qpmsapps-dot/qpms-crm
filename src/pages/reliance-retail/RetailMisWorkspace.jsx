@@ -1,13 +1,14 @@
 import {hkMisStandardRoutes,isHkStandardView} from '../../utils/retailHkMisStandardRoutes.js';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
+import RetailDashboard from './RetailDashboard.jsx';
 import RetailHkMisWorkspace from './RetailHkMisWorkspace.jsx';
 import RetailHkStoreMaster from './RetailHkStoreMaster.jsx';
 import RetailHkMisTraining from './RetailHkMisTraining.jsx';
 import RetailScopedDeepCleaning from './RetailScopedDeepCleaning.jsx';
 import RetailMisAttendanceUpload from '../../components/reliance-retail/RetailMisAttendanceUpload.jsx';
 import {useEffect,useState} from 'react';
-import {useParams,Link,Navigate} from 'react-router-dom';
+import {useLocation, useParams,Link,Navigate} from 'react-router-dom';
 import {useAuth} from '../../context/auth-context.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import {RETAIL_MIS_MODULES,RETAIL_MIS_ROLES} from '../../../backend/shared/retailMisAccess.js';
@@ -19,12 +20,14 @@ const api=async(url,config={})=>(await authenticatedApiRequest({url:'/api/relian
 const flatValue=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v);
 const displayCell=(column,value)=>column==='topic_names'&&Array.isArray(value)?value.join(', '):flatValue(value);
 export default function RetailMisWorkspace() {
+ const location = useLocation();
  const {module}=useParams();
  const {user}=useAuth();
+ if((user?.rawRole||user?.role)==='MIS_HK'&&module==='dashboard')return <RetailDashboard key={user?.profileId||user?.id} hkMis/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='stores')return <RetailHkStoreMaster/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='cleaning')return <HkDeepCleaningEntry key={user?.profileId||user?.id}/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='training-hk')return <RetailHkMisTraining key={user?.profileId||user?.id}/>;
- if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} replace/>;
+ if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} state={location.state} replace/>;
  return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace/>;
 }
 function HkDeepCleaningEntry(){

@@ -1,3 +1,4 @@
+import { retailMisState } from '../../backend/shared/retailMisAccess.js';
 import { reportingState, validDate } from '../../backend/shared/retailAttendance.js';
 
 const states = new Set(['TN', 'KN', 'KL', 'AP-1', 'AP-2', 'TG']);
@@ -14,7 +15,7 @@ export function readRetailNavigation(locationState, module, today) {
     if (v.store && !id(v.store) || v.zone && !id(v.zone)) return null;
     if (module === 'maintenance' && !['CM', 'PM'].includes(v.kind)) return null;
     if (['maintenance', 'thermography', 'attendance'].includes(module) && v.from !== v.month + '-01') return null;
-    return { month: v.month, from: v.from, to: v.to, state: v.state ? reportingState(v.state) : '', store: v.store || '', zone: module === 'training' ? v.zone || '' : '', kind: v.kind };
+    return { month: v.month, from: v.from, to: v.to, state: v.state ? reportingState(v.state) : '', store: v.store || '', zone: module === 'training' ? v.zone || '' : '', ...(retailMisState(v.hkGeographicState) ? { hkGeographicState: retailMisState(v.hkGeographicState) } : {}), kind: v.kind };
   } catch { return null; }
 }
 export function retailNavigationState(module, scope) {

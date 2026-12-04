@@ -95,7 +95,7 @@ export default function RetailAttendance() {
   const today = indiaToday();
   const location = useLocation();
   const [entryScope] = useState(() => readRetailNavigation(location.state, 'attendance', today));
-  const [cutoff, setCutoff] = useState(entryScope?.to || ''); const [view, setView] = useState('mtd'); const [state, setState] = useState(entryScope?.state || '');
+  const [cutoff, setCutoff] = useState(entryScope?.to || ''); const [view, setView] = useState('mtd'); const [state, setState] = useState((hkMis && entryScope?.hkGeographicState) || entryScope?.state || '');
   const [report, setReport] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [refresh, setRefresh] = useState(0);
   const [upload, setUpload] = useState(false); const [drill, setDrill] = useState(null); const [employeeStore, setEmployeeStore] = useState(null); const [employees, setEmployees] = useState([]); const [employeeDate, setEmployeeDate] = useState(today); const [employeePage, setEmployeePage] = useState(0); const [employeeBusy, setEmployeeBusy] = useState(false); const [employeeError, setEmployeeError] = useState('');
   useEffect(() => {
