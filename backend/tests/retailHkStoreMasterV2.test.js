@@ -119,15 +119,20 @@ test('native isolated PostgreSQL: combined revisions, audited lifecycle, ACLs an
  await t.test('ordinary Unified proposals retain numeric totals; only the historical Store Master maker can clear AOP',()=>{
   const store=call('save',{...saveBase,request_id:randomUUID(),store_code:'SYNTHETIC-NULL-SCOPE',store_name:'Synthetic AOP scope fixture',state:'TN'}).store_id;
   const from=pg.json(`select to_jsonb((date_trunc('month',date '${today}')-interval '1 month')::date)`);
-  const baseline=pg.json(`select jsonb_build_object('store',(select to_jsonb(s) from reliance_retail_store_master s where id='${store}'),'aop','[]'::jsonb)`);
-  const ordinary=(total)=>{
-   const proposal=randomUUID(),changes={total,components:{},effective_from:from,approval_ref:'TEST-REF',calculation_ref:'TEST-CALC'};
+  const ordinary=(total,extra={})=>{
+   const baseline=pg.json(`select jsonb_build_object('store',(select to_jsonb(s) from reliance_retail_store_master s where id='${store}'),'aop',(select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]') from retail_attendance_aop_versions a where a.retail_store_id='${store}' and a.superseded_at is null))`);
+   const proposal=randomUUID(),changes={total,components:{},effective_from:from,approval_ref:'TEST-REF',calculation_ref:'TEST-CALC',...extra};
    pg.sql(`insert into retail_provisional_proposals(id,kind,target_store,state,changes,baseline,reason,proposed_by,status,decided_by,decided_at,decision_reason) values('${proposal}','HK','${store}','TN',${pg.q(JSON.stringify(changes))}::jsonb,${pg.q(JSON.stringify(baseline))}::jsonb,'Synthetic ordinary proposal','${hk}','APPROVED','${admin}',now(),'Synthetic review')`);
    return proposal;
   };
   assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${admin}','${ordinary(null)}')`),/Explicit total/);
   const numeric=ordinary(2.5);
   assert.equal(pg.json(`select rpc_retail_unified_apply('${admin}','${numeric}')->'changes'->'total'`),2.5);
+  const prior=pg.json(`select to_jsonb(id) from retail_attendance_aop_versions where retail_store_id='${store}' and proposal_id='${numeric}'`);
+  const noReplacement=ordinary(2.75);
+  assert.throws(()=>pg.sql(`select rpc_retail_unified_apply('${admin}','${noReplacement}')`),/Overlapping approved AOP periods/);
+  const replacement=ordinary(2.75,{supersede_version_id:prior});
+  assert.equal(pg.json(`select rpc_retail_unified_apply('${admin}','${replacement}')->'changes'->'total'`),2.75);
   const request={id:store,baseline:current(store).baseline,request_id:randomUUID(),kind:'HK',total:null,effective_from:from,reason:'Synthetic historical clear',reference:'TEST-HISTORY',calculation_ref:'TEST-HISTORY-CALC'};
   const rejected=call('history-proposal',{...request,request_id:randomUUID()});
   pg.sql(`select rpc_retail_unified_decide('${admin}','${rejected.proposal_id}',false,'Synthetic rejected correction')`);

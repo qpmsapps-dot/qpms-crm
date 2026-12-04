@@ -251,7 +251,7 @@ CREATE OR REPLACE FUNCTION public.rpc_retail_unified_apply(p_actor uuid, p_propo
  SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'public'
 AS $function$
-declare p public.retail_provisional_proposals%rowtype; c jsonb; s public.reliance_retail_store_master%rowtype; z public.reliance_retail_zones%rowtype; f public.profiles%rowtype; start_at timestamptz; end_at timestamptz; current_assignment public.reliance_retail_zone_fo_assignments%rowtype; previous_aop public.retail_attendance_aop_versions%rowtype; batch uuid; total numeric; receipt jsonb; zid uuid; dfrom date; dto date;
+declare p public.retail_provisional_proposals%rowtype; c jsonb; s public.reliance_retail_store_master%rowtype; z public.reliance_retail_zones%rowtype; f public.profiles%rowtype; start_at timestamptz; end_at timestamptz; current_assignment public.reliance_retail_zone_fo_assignments%rowtype; previous_aop public.retail_attendance_aop_versions%rowtype; batch uuid; total numeric; receipt jsonb; zid uuid; dfrom date; dto date; historical_maker boolean;
 begin
  -- This operational boundary retains the existing strict active Admin requirement.
  perform public.retail_store_import_admin(p_actor);
@@ -305,17 +305,33 @@ begin
   values(s.id,(c->>'scheduled_date')::date,p.id::text,p_actor,jsonb_build_object('proposal_id',p.id,'approval_ref',p.decision_reason));
  elsif p.kind in ('HK','MEPC') then
   if (select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]') from public.retail_attendance_aop_versions a where a.retail_store_id=s.id and a.superseded_at is null) is distinct from p.baseline->'aop' then raise exception using errcode='40001',message='Approved AOP changed; propose again'; end if;
+  historical_maker:=coalesce(c->>'authorization_policy'='HK_MIS_HISTORY_V2',false) and exists(
+   select 1 from public.reliance_retail_management_audit a
+   where a.action='UNIFIED_PROPOSE' and a.entity_type='proposal' and a.entity_id=p.id and a.actor_profile_id=p.proposed_by
+     and a.after_state->>'authorization_policy'='HK_MIS_HISTORY_V2');
   if nullif(btrim(c->>'approval_ref'),'') is null or nullif(btrim(c->>'calculation_ref'),'') is null or (jsonb_typeof(c->'total') is distinct from 'number' and not coalesce(
-   jsonb_typeof(c->'total')='null' and c->>'authorization_policy'='HK_MIS_HISTORY_V2' and exists(
-    select 1 from public.reliance_retail_management_audit a
-    where a.action='UNIFIED_PROPOSE' and a.entity_type='proposal' and a.entity_id=p.id and a.actor_profile_id=p.proposed_by
-      and a.after_state->>'authorization_policy'='HK_MIS_HISTORY_V2'),false)) or jsonb_typeof(c->'components') is distinct from 'object' then raise exception 'Explicit total, components, calculation and approval evidence required'; end if;
+   jsonb_typeof(c->'total')='null' and historical_maker,false)) or jsonb_typeof(c->'components') is distinct from 'object' then raise exception 'Explicit total, components, calculation and approval evidence required'; end if;
   total:=(c->>'total')::numeric;if total<0 or total>9999999999.9999 or total::text in ('NaN','Infinity','-Infinity') or round(total,4)<>total then raise exception 'Nonnegative AOP up to four decimal places required'; end if;
   if exists(select 1 from jsonb_each(c->'components') v where jsonb_typeof(v.value) not in ('number','null') or (jsonb_typeof(v.value)='number' and (v.value::text::numeric<0 or round(v.value::text::numeric,4)<>v.value::text::numeric))) then raise exception 'Invalid components'; end if;
   if c->>'effective_from' is null or (nullif(c->>'effective_to','') is not null and (c->>'effective_to')::date<(c->>'effective_from')::date) then raise exception 'AOP effective dates required'; end if;
   insert into public.retail_attendance_uploads(kind,filename,checksum,uploaded_by,committed_at,date_from,date_to,total_rows,valid_rows,rejected_rows,status,validation_summary,payload,raw_source) values('aop','Unified approved '||p.kind,p.id::text,p_actor,now(),(c->>'effective_from')::date,nullif(c->>'effective_to','')::date,1,1,0,'committed',jsonb_build_object('proposal',p.id,'reviewer',p.decided_by,'approval_ref',c->>'approval_ref'),jsonb_build_array(c),jsonb_build_object('proposal',to_jsonb(p))) returning id into batch;
   dfrom:=(c->>'effective_from')::date;dto:=nullif(c->>'effective_to','')::date;
-  perform public.retail_hk_store_aop_revision_v2(s.id,p_actor,p.kind,total,dfrom,dto,batch,c->>'approval_ref',c->'components',c->>'calculation_ref',p.id);
+  if historical_maker then
+   perform public.retail_hk_store_aop_revision_v2(s.id,p_actor,p.kind,total,dfrom,dto,batch,c->>'approval_ref',c->'components',c->>'calculation_ref',p.id);
+  else
+   -- Ordinary Unified approvals keep the installed exact-version replacement contract.
+   if nullif(c->>'supersede_version_id','') is not null then
+    select * into previous_aop from public.retail_attendance_aop_versions where id=(c->>'supersede_version_id')::uuid and retail_store_id=s.id and aop_class=p.kind and superseded_at is null for update;
+    if not found or not(daterange(previous_aop.effective_from,previous_aop.effective_to,'[]') && daterange(dfrom,dto,'[]')) then raise exception 'Explicit overlapping same-class version required for replacement'; end if;
+    update public.retail_attendance_aop_versions set superseded_at=now(),superseded_by_batch=batch where id=previous_aop.id;
+    if previous_aop.effective_from<dfrom then insert into public.retail_attendance_aop_versions(retail_store_id,hk_count,mepc_count,aop_class,components,approval_ref,calculation_ref,proposal_id,effective_from,effective_to,source_version,batch_id,created_by,mepc_cycle_anchor)
+    values(s.id,previous_aop.hk_count,previous_aop.mepc_count,previous_aop.aop_class,previous_aop.components,previous_aop.approval_ref,previous_aop.calculation_ref,previous_aop.proposal_id,previous_aop.effective_from,dfrom-1,'Preserved prefix of '||previous_aop.id,previous_aop.batch_id,p_actor,previous_aop.mepc_cycle_anchor);end if;
+    if dto is not null and (previous_aop.effective_to is null or dto<previous_aop.effective_to) then insert into public.retail_attendance_aop_versions(retail_store_id,hk_count,mepc_count,aop_class,components,approval_ref,calculation_ref,proposal_id,effective_from,effective_to,source_version,batch_id,created_by,mepc_cycle_anchor)
+    values(s.id,previous_aop.hk_count,previous_aop.mepc_count,previous_aop.aop_class,previous_aop.components,previous_aop.approval_ref,previous_aop.calculation_ref,previous_aop.proposal_id,dto+1,previous_aop.effective_to,'Preserved suffix of '||previous_aop.id,previous_aop.batch_id,p_actor,previous_aop.mepc_cycle_anchor);end if;
+   end if;
+   insert into public.retail_attendance_aop_versions(retail_store_id,hk_count,mepc_count,aop_class,components,approval_ref,calculation_ref,proposal_id,effective_from,effective_to,source_version,batch_id,created_by)
+   values(s.id,case when p.kind='HK' then total end,case when p.kind='MEPC' then total end,p.kind,c->'components',c->>'approval_ref',c->>'calculation_ref',p.id,(c->>'effective_from')::date,nullif(c->>'effective_to','')::date,'Unified independently approved '||p.kind,batch,p_actor);
+  end if;
  end if;
  receipt:=jsonb_build_object('state',p.state,'proposal_id',p.id,'kind',p.kind,'store_id',p.target_store,'zone_id',coalesce(zid,p.target_zone),'applied_at',now(),'changes',c);
  if c->>'authorization_policy'='HK_MIS_HISTORY_V2' then receipt:=receipt||jsonb_build_object('applied_by',p_actor,'applied_auth_user_id',(select auth_user_id from public.profiles where id=p_actor),'approved_by',p.decided_by,'approved_at',p.decided_at);end if;
