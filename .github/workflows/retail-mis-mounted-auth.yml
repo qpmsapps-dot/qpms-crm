@@ -58,3 +58,15 @@ jobs:
         run: |
           node --check backend/server.js
           node --test backend/tests/retailMisMountedAuth.test.js backend/tests/retailMisAccess.test.js backend/tests/retailOos12Routes.test.js backend/tests/retailMisUserManagement.test.js
+  account-email-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node --test tests/hkMisEmailEdit.browser.test.js

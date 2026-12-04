@@ -63,7 +63,7 @@ const cmd = async (s,action,rows,opts={}) => (await s.query('select public.rpc_r
   id(opts.actor ?? 1),id(opts.auth ?? 11),action,{month:'2026-12',request_id:id(opts.key ?? 100),rows},
 ])).rows[0].v;
 
-test('native PostgreSQL HK schedule lane is atomic, scoped, replay-safe, isolated and reversible', async () => {
+test('native PostgreSQL HK schedule lane is atomic, scoped, replay-safe, isolated and reversible', {skip:process.env.RUN_HK_SCHEDULE_POSTGRES!=='true'}, async () => {
   const pg = await nativeThermographyPostgres();
   try {
     await seed(pg);

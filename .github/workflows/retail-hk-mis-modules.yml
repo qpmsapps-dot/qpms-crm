@@ -24,16 +24,19 @@ jobs:
         run: node --test backend/tests/retailHkCleaningRead.test.js backend/tests/retailHkMisSchedule.test.js backend/tests/retailHkTrainingDetail.test.js backend/tests/retailMisMountedAuth.test.js tests/retailHkMisTraining.test.js
       - name: Provision disposable native PostgreSQL 17
         run: |
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl --fail --show-error --silent --location -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y postgresql-17
-          npm install --prefix "$RUNNER_TEMP/hk-mis-pg-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3
+          npm install --prefix "$RUNNER_TEMP/hk-mis-pg-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3 @embedded-postgres/linux-x64@17.12.0-beta.19
+          pkg="$RUNNER_TEMP/hk-mis-pg-tools/node_modules/@embedded-postgres/linux-x64"
+          (cd "$pkg" && node scripts/hydrate-symlinks.js)
+          mkdir -p "$RUNNER_TEMP/hk-mis-pg-bin"
+          for cmd in initdb postgres pg_ctl; do
+            printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s/native/lib"\nexec "%s/native/bin/%s" "$@"\n' "$pkg" "$pkg" "$cmd" > "$RUNNER_TEMP/hk-mis-pg-bin/$cmd"
+            chmod 755 "$RUNNER_TEMP/hk-mis-pg-bin/$cmd"
+          done
       - name: Native monthly import scope, audit and concurrency
         env:
           THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/hk-mis-pg-tools
-          THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+          THERMOGRAPHY_TEST_PG_BIN: ${{ runner.temp }}/hk-mis-pg-bin
+          RUN_HK_SCHEDULE_POSTGRES: 'true'
         run: node --test backend/tests/retailHkMisSchedulePostgres.test.js
       - run: npx playwright install --with-deps chromium
       - name: Browser navigation, evidence and actual files

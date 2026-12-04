@@ -7727,17 +7727,21 @@ app.patch(
             },
           };
           if (
+            hasOwn(profilePatch, 'email') &&
             normalizeEmail(updatedProfile.email) &&
-            normalizeEmail(updatedProfile.email) !== normalizeEmail(oldProfile.email)
+            normalizeEmail(updatedProfile.email) !== normalizeEmail(authLookup.user?.email)
           ) {
             authPatch.email = normalizeEmail(updatedProfile.email);
             authPatch.email_confirm = true;
           }
-          const { error: authUpdateError } = await client.auth.admin.updateUserById(
+          const { data: authUpdated, error: authUpdateError } = await client.auth.admin.updateUserById(
             updatedProfile.auth_user_id,
             authPatch,
           );
           if (authUpdateError) throw authUpdateError;
+          if (authPatch.email && normalizeEmail(authUpdated?.user?.email) !== authPatch.email) {
+            throw new Error('Sign-in email could not be confirmed.');
+          }
           const { data, error } = await client
             .from('profiles')
             .update({
