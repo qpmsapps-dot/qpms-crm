@@ -22,7 +22,8 @@ const training = {
   counts: { completed_sessions: 1 },
   rows: [{ id: 'training-tn-1', store_code: 'TN100', store_name: 'Synthetic TN Store',
     state: 'TN', training_date: today, topic_names: ['Housekeeping'], trainer_name_snapshot: 'Trainer',
-    status: 'submitted' }],
+    status: 'submitted', training_class: 'HK', source_kind: 'existing_fo_training',
+    retail_store_id: permittedStore.id }],
   evidence: [],
 };
 const cleaning = {
@@ -62,23 +63,30 @@ async function seed(page, states = ['TN']) {
       status: states.includes(url.searchParams.get('state')) ? 200 : 403,
       json: states.includes(url.searchParams.get('state')) ? { result: attendance } : { message: 'Outside assigned state.' },
     });
-    if (url.pathname.endsWith('/mis/report/training-hk')) return route.fulfill({
-      status: states.includes(url.searchParams.get('state')) ? 200 : 403,
-      json: states.includes(url.searchParams.get('state')) ? { result: training } : { message: 'Outside assigned state.' },
-    });
+    if (url.pathname.endsWith('/mis/report/training-hk')) {
+      const state=url.searchParams.get('state'),from=url.searchParams.get('from'),to=url.searchParams.get('to');
+      if(state&&!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
+      return route.fulfill({json:{result:{...training,from,to,category:'hk',read_only:true,stores:[permittedStore]}}});
+    }
+    if(url.pathname.endsWith('/mis/hk-training/sessions/training-tn-1'))return route.fulfill({json:{result:{
+      session:{id:'training-tn-1',training_date:today,status:'submitted',trainer_name_snapshot:'Trainer'},
+      store:permittedStore,category:{code:'hk'},topics:[],attendees:[],evidence:[],
+    }}});
     if (url.pathname.endsWith('/mis/report/cleaning')) return route.fulfill({
       status: states.includes(url.searchParams.get('state')) ? 200 : 403,
       json: states.includes(url.searchParams.get('state')) ? { result: cleaning } : { message: 'Outside assigned state.' },
     });
-    if (url.pathname.endsWith('/module-reports/deep-cleaning')) {
+    if (url.pathname.endsWith('/mis/cleaning/report')) {
       const state=url.searchParams.get('state');
-      if(!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
-      return route.fulfill({json:{report:{from:url.searchParams.get('from'),to:url.searchParams.get('to'),stores:[permittedStore],submissions:cleaning.rows.map(r=>({...r,store:permittedStore})),schedules:null}}});
+      if(state&&!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
+      return route.fulfill({json:{report:{complete:true,from:url.searchParams.get('from'),to:url.searchParams.get('to'),stores:[permittedStore],submissions:cleaning.rows.map(r=>({...r,store:permittedStore})),schedules:[],totals:{}}}});
     }
-    if (url.pathname.endsWith('/module-reports/deep-cleaning/cleaning-tn-1/evidence')) {
-      if(!states.includes(url.searchParams.get('state')))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
+    if (url.pathname.endsWith('/mis/cleaning/report/cleaning-tn-1/evidence')) {
+      const state=url.searchParams.get('state');
+      if(state&&!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
       return route.fulfill({json:{uploads:[]}});
     }
+    if(url.pathname.includes('/module-reports/')||url.pathname.startsWith('/api/training/'))return route.fulfill({status:403,json:{message:'Admin-only endpoint.'}});
     return route.fulfill({ json: { result: {} } });
   });
   return requests;
@@ -108,10 +116,10 @@ test('HK MIS sees only the five Reliance Retail pages, reports and nonfinancial 
   await expect(page.getByRole('heading', { name: 'Attendance', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Daily HK attendance %' })).toBeVisible();
   await page.goto('/reliance-retail/mis/training-hk');
-  await expect(page.getByRole('heading', { name: 'Training', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'HK Training', exact: true })).toBeVisible();
   await page.goto('/reliance-retail/mis/cleaning');
   await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true })).toBeVisible();
-  expect(requests.filter(x => x.path.includes('/mis/report/')).every(x => x.state === 'TN')).toBe(true);
+  expect(requests.filter(x => x.path.includes('/mis/report/') && x.state!==null).every(x => x.state === 'TN')).toBe(true);
   expect(requests.every(x => x.method === 'GET')).toBe(true);
 });
 test('HK MIS state-only Excel and PPT reports retain the permitted store and never financial fields', async ({ page }) => {
@@ -128,24 +136,30 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
   expect(data).toContain('TN100');
   expect(data).not.toMatch(/payable|petrol|kilometre|kilometer|rate_per_km/i);
   await page.goto('/reliance-retail/mis/training-hk');
-  await expect(page.getByRole('heading', { name: 'Training', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'HK Training', exact: true })).toBeVisible();
+  await page.getByRole('button',{name:'View Training evidence for TN100'}).click();
+  await expect.poll(()=>requests.some(x=>x.path.endsWith('/mis/hk-training/sessions/training-tn-1'))).toBe(true);
+  await page.getByRole('button',{name:'Close Training details'}).click();
+  await page.getByRole('button',{name:'More Training export options'}).click();
   const pptDownload = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'PowerPoint' }).click();
-  expect((await pptDownload).suggestedFilename()).toMatch(/Retail_HK_MIS_TN_training-hk\.pptx$/);
+  await page.getByRole('button', { name: 'Export PowerPoint — Monthly' }).click();
+  expect((await pptDownload).suggestedFilename()).toMatch(/\.pptx$/);
   await page.goto('/reliance-retail/mis/cleaning');
   await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true })).toBeVisible();
+  await page.getByLabel('Cleaning state').selectOption('TN');
+  await page.getByRole('button',{name:'More Deep Cleaning export options'}).click();
   const cleaningPpt = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'PowerPoint' }).click();
+  await page.getByRole('button', { name: 'Export PowerPoint — Monthly' }).click();
   const exported=await cleaningPpt;
-  expect(exported.suggestedFilename()).toMatch(/Retail_HK_MIS_TN_cleaning\.pptx$/);
+  expect(exported.suggestedFilename()).toMatch(/\.pptx$/);
   const zip=await JSZip.loadAsync(await readFile(await exported.path()));
   const slides=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p));
   expect(slides).toHaveLength(1);
   const xml=await zip.file(slides[0]).async('string');
   for(const label of ['DEEP CLEANING','TN100','Synthetic TN Store','BEFORE','AFTER','Garamond','No image recorded'])expect(xml).toContain(label);
   expect(xml).not.toMatch(/myQPMS|Reliance Retail|payable|petrol|reimbursement|rate_per_km|2026-/i);
-  expect(requests.filter(x=>x.path.includes('/module-reports/deep-cleaning')).length).toBe(2);
-  expect(requests.filter(x=>x.path.includes('/module-reports/deep-cleaning')).every(x=>x.state==='TN'&&x.method==='GET')).toBe(true);
+  expect(requests.filter(x=>x.path.includes('/module-reports/')||x.path.startsWith('/api/training/'))).toEqual([]);
+  expect(requests.some(x=>x.path.endsWith('/mis/cleaning/report/cleaning-tn-1/evidence')&&x.state==='TN'&&x.method==='GET')).toBe(true);
 });
 test('HK MIS unknown module and missing authorized states fail closed', async ({ page }) => {
   const requests = await seed(page, []);

@@ -5,7 +5,7 @@ import DeepCleaningExportControls from '../../components/reliance-retail/DeepCle
 import DeepCleaningEvidenceDrawer from '../../components/reliance-retail/DeepCleaningEvidenceDrawer.jsx';
 import RetailCleaningMonthlyPlan from '../../components/reliance-retail/RetailCleaningMonthlyPlan.jsx';
 import { cleaningView, recordedFoName, recordedFoCode, cleaningPhotoCount, recordedStatus } from '../../utils/deepCleaningView.js';
-import {trainingMonthRange as cleaningMonthRange} from '../../utils/deepCleaningExport.js';
+import {HK_MIS_CLEANING_REPORT, trainingMonthRange as cleaningMonthRange} from '../../utils/deepCleaningExport.js';
 import { useRetailExcelRows } from '../../utils/useRetailExcelRows.js';
 import { excelCleaningRows, isExcelSource } from '../../utils/retailExcelInline.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -48,7 +48,10 @@ function VerifiedFoLink({scheduleId,onSaved}) {
     <button disabled={busy||!confirmed||kind==='client'&&(!preview||reason.trim().length<20||!preview.exact_date&&!exception)}>Confirm verified link</button>
   </form></details>;
 }
-export default function RetailScopedDeepCleaning() {
+export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
+  const hkMis=hkMisAccess?.role==='MIS_HK';
+  const reportUrl=hkMis?HK_MIS_CLEANING_REPORT:'/api/reliance-retail/module-reports/deep-cleaning';
+  const regionOptions=hkMis?(hkMisAccess.states||[]).map(code=>({code,label:REPORTING_STATES.find(item=>item.code===(code==='KA'?'KN':code))?.label||(code==='PY'?'Puducherry':code)})):REPORTING_STATES;
   usePageTitle('Reliance Retail Deep Cleaning');
   const {
     user
@@ -71,8 +74,8 @@ export default function RetailScopedDeepCleaning() {
   const [entryScope] = useState(() => readRetailNavigation(location.state, 'cleaning', today));
   const [from, setFrom] = useState(entryScope?.from || today.slice(0, 7) + '-01'),
     [to, setTo] = useState(entryScope?.to || today),
-    [state, setState] = useState(entryScope?.state || ''),
-    [store, setStore] = useState(entryScope?.store || ''),
+    [state, setState] = useState(!hkMis||hkMisAccess.states?.includes(entryScope?.state)?entryScope?.state||'':''),
+    [store, setStore] = useState(hkMis?'':entryScope?.store||''),
     [status, setStatus] = useState('');
   const [query, setQuery] = useState(''),
     [page, setPage] = useState(0),
@@ -122,7 +125,7 @@ export default function RetailScopedDeepCleaning() {
       }
     });
     Promise.resolve().then(() => live ? authenticatedApiRequest({
-      url: '/api/reliance-retail/module-reports/deep-cleaning',
+      url: reportUrl,
       signal: controller.signal,
       params: {
         from,
@@ -142,7 +145,7 @@ export default function RetailScopedDeepCleaning() {
       controller.abort();
       invalidateEvidence();
     };
-  }, [from, to, state, store, refresh, invalidateEvidence]);
+  }, [from, to, state, store, refresh, invalidateEvidence, reportUrl]);
   async function inspect(id, record) {
     const key=JSON.stringify([id,from,to,state,store]);
     if(evidenceFlight.current?.key===key)return;
@@ -158,7 +161,7 @@ export default function RetailScopedDeepCleaning() {
     setEvidenceBusy(true);
     try {
       const result = await authenticatedApiRequest({
-        url: `/api/reliance-retail/module-reports/deep-cleaning/${encodeURIComponent(id)}/evidence`,
+        url: `${reportUrl}/${encodeURIComponent(id)}/evidence`,
         signal: controller.signal,
         params: {
           from,
@@ -175,7 +178,7 @@ export default function RetailScopedDeepCleaning() {
       if (request === evidenceRequest.current) setEvidenceBusy(false);
     }
   }
-  const excel = useRetailExcelRows('deep_cleaning', from <= '2026-10-31' && to >= '2026-10-01');
+  const excel = useRetailExcelRows('deep_cleaning', !hkMis && from <= '2026-10-31' && to >= '2026-10-01');
   const historical = excelCleaningRows(excel.rows, {
     from,
     to,
@@ -202,6 +205,10 @@ export default function RetailScopedDeepCleaning() {
     setQuery('');
   }
   const schedulingAccess = useCallback(async () => {
+    if(hkMis){
+      setMonthlyAllowed(!isReadOnlyUser(user)&&hkMisAccess.hk_monthly_cleaning_import===true);
+      return;
+    }
     try {
       const result = await authenticatedApiRequest({
         url: '/api/reliance-retail/mis/access'
@@ -211,7 +218,7 @@ export default function RetailScopedDeepCleaning() {
     } catch {
       setMonthlyAllowed(false);
     }
-  }, [user]);
+  }, [user,hkMis,hkMisAccess]);
   useEffect(()=>{let live=true;Promise.resolve().then(()=>{if(live)void schedulingAccess();});return()=>{live=false;};},[schedulingAccess]);
   async function exportReport() {
     setExporting(true);
@@ -239,9 +246,9 @@ export default function RetailScopedDeepCleaning() {
   }
   return <section className="retail-report dc-v2 dc-layout thermo-v2 dc-thermo-layout" aria-busy={busy}>
     <div className="dc-main">
-      <header className="thv2-header"><div><p className="thv2-eyebrow">RELIANCE RETAIL / OPERATIONS</p><h1>Deep Cleaning</h1><p>Manage monthly cleaning schedules, completed visits and photo evidence.</p></div>
+      <header className="thv2-header"><div><p className="thv2-eyebrow">RELIANCE RETAIL / {hkMis?'HK MIS':'OPERATIONS'}</p><h1>Deep Cleaning</h1><p>Manage monthly cleaning schedules, completed visits and photo evidence.</p></div>
         <div className="thv2-actions">
-          <DeepCleaningExportControls report={report} from={from} to={to} state={state} stateLabel={REPORTING_STATES.find(item=>item.code===state)?.label} store={store} status={status} query={query} disabled={!report || busy || exporting}><button disabled={!report || busy || exporting} onClick={()=>void exportReport()}><Download size={16}/>{exporting?'Exporting...':'Export Report'}</button></DeepCleaningExportControls>
+          <DeepCleaningExportControls hkMis={hkMis} report={report} from={from} to={to} state={state} stateLabel={regionOptions.find(item=>item.code===state)?.label} store={store} status={status} query={query} disabled={!report || busy || exporting}><button disabled={!report || busy || exporting} onClick={()=>void exportReport()}><Download size={16}/>{exporting?'Exporting...':'Export Report'}</button></DeepCleaningExportControls>
           <button aria-expanded={scheduleHistory} aria-controls="dc-schedule-history" onClick={()=>{setTab('scheduled');setScheduleHistory(value=>!value);requestAnimationFrame(()=>historySection.current?.scrollIntoView({block:'nearest'}));}}><History size={16}/>Schedule History</button>
           <button aria-expanded={instructions} aria-controls="dc-instructions" onClick={()=>setInstructions(value=>!value)}><Info size={16}/>Instructions</button>
         </div>
@@ -249,7 +256,7 @@ export default function RetailScopedDeepCleaning() {
       {instructions&&<section id="dc-instructions" className="dc-inline-note" aria-label="Deep Cleaning instructions"><h2>Reporting instructions</h2><p>Choose a month, state, store and date range. Cards, chart, report tables and filtered exports retain the existing authorized reporting range. Future-inclusive ranges are labelled as selected-range counts, not till-date counts.</p><p>Monthly Excel imports use the separately selected schedule month and include the full monthly plan. Store Master validation, the 500-row limit and whole-workbook confirmation remain mandatory. Submitted reports and completed schedules are separate measures.</p><p>View evidence and downloads in Submitted Work &amp; Evidence. Corrections, history and verified linking remain subject to existing backend authorization.</p></section>}
       <section className="thv2-filters dc-filter-grid" aria-label="Cleaning filters">
         <label>Month<input aria-label="Cleaning reporting month" type="month" value={from.slice(0,7)===to.slice(0,7)?from.slice(0,7):''} onChange={e=>{if(e.target.value){const range=cleaningMonthRange(e.target.value);resetView();setFrom(range.from);setTo(range.to);}}}/></label>
-        <label>State<select aria-label="Cleaning state" value={state} onChange={e=>{resetView();setState(e.target.value);setStore('');}}><option value="">All authorized states</option>{REPORTING_STATES.map(item=><option key={item.code} value={item.code}>{item.label}</option>)}</select></label>
+        <label>State<select aria-label="Cleaning state" value={state} onChange={e=>{resetView();setState(e.target.value);setStore('');}}><option value="">All authorized states</option>{regionOptions.map(item=><option key={item.code} value={item.code}>{item.label}</option>)}</select></label>
         <label>Store<select aria-label="Cleaning store" value={store} onChange={e=>{resetView();setStore(e.target.value);}}><option value="">All stores</option>{report?.stores?.map(item=><option key={item.id} value={item.id}>{item.store_code} / {item.store_name}</option>)}</select></label>
         <fieldset><legend>KPI Date Range</legend><div className="thv2-dates"><input aria-label="Cleaning from" type="date" value={from} max={to} onChange={e=>{if(e.target.value){resetView();setFrom(e.target.value);}}}/><span>-</span><input aria-label="Cleaning to" type="date" value={to} min={from} onChange={e=>{if(e.target.value){resetView();setTo(e.target.value);}}}/></div></fieldset>
       </section>
@@ -258,7 +265,7 @@ export default function RetailScopedDeepCleaning() {
       <DeepCleaningOverview view={view} available={Boolean(report&&totals&&!busy)} from={from} to={to} today={today}/>
       <section className="dc-monthly-area" ref={monthlySection} aria-label="Monthly schedule import">
         <div className="thv2-upload-strip"><CalendarDays aria-hidden="true"/><div><h2>Upload Monthly Schedule</h2><p>Excel (.xlsx) / STATE, STORE_CODE, SCHEDULE_DATE / up to 500 rows / FO assignment optional</p></div>
-          <details className="dc-schedule-menu" onToggle={e=>{if(e.currentTarget.open)void schedulingAccess();}}><summary><CalendarDays size={15}/>Schedule Deep Cleaning<ChevronDown size={14}/></summary><div><button disabled={isReadOnlyUser(user)} onClick={e=>{e.currentTarget.closest('details').open=false;setScheduling(true);}}>Schedule a visit</button>{monthlyAllowed&&<button onClick={e=>{e.currentTarget.closest('details').open=false;setMonthly(true);requestAnimationFrame(()=>monthlySection.current?.scrollIntoView({block:'nearest'}));}}>Monthly Excel schedule import</button>}</div></details>
+          {(!hkMis||monthlyAllowed)&&<details className="dc-schedule-menu" onToggle={e=>{if(e.currentTarget.open)void schedulingAccess();}}><summary><CalendarDays size={15}/>Schedule Deep Cleaning<ChevronDown size={14}/></summary><div>{!hkMis&&<button disabled={isReadOnlyUser(user)} onClick={e=>{e.currentTarget.closest('details').open=false;setScheduling(true);}}>Schedule a visit</button>}{monthlyAllowed&&<button onClick={e=>{e.currentTarget.closest('details').open=false;setMonthly(true);requestAnimationFrame(()=>monthlySection.current?.scrollIntoView({block:'nearest'}));}}>Monthly Excel schedule import</button>}</div></details>}
         </div>
         {monthlyAllowed?(monthly?<div className="dc-monthly"><div className="dc-import-heading"><h2>Monthly Excel Schedule Import</h2><button onClick={()=>setMonthly(false)}>Close import</button></div><RetailCleaningMonthlyPlan showManagement={false} onImported={()=>setRefresh(value=>value+1)}/></div>:<button className="thv2-primary" onClick={()=>setMonthly(true)}>Monthly Excel schedule import</button>):<p className="dc-permission-note">Monthly import is available only with your existing verified schedule-write permission. Read-only access is unchanged.</p>}
       </section>
@@ -278,16 +285,16 @@ export default function RetailScopedDeepCleaning() {
             <td>{row.store.store_name||'Store name unavailable'}{isExcelSource(row)&&<small>Excel reported / {row.match_status==='MATCHED'?'Store matched':'Store identity unresolved'}</small>}</td>
             <td>{row.scheduled_date}</td><td>{row.completion?.fo_name||row.completion?.employee_code||row.assigned_fo_name||row.assigned_fo_employee_code||'Unassigned / not recorded'}</td>
             <td><span className="retail-report-status" data-status={row.display_status}>{row.display_status}</span>{isExcelSource(row)&&<small>Excel reported / not FO verified</small>}{row.overdue&&<small>Overdue / completion not recorded</small>}</td>
-            <td><details className="dc-row-details"><summary>Details &amp; evidence</summary><p>Actual visit: {row.completion?.actual_date||'Not recorded'}</p><p>{row.not_done_reason||'No recorded exception reason'}</p>{(row.submission_ids||[]).map(id=><button key={id} disabled={evidenceBusy} onClick={()=>void inspect(id)}>Before / after evidence</button>)}</details>{!isExcelSource(row)&&isPlatformAdmin(user)&&!isReadOnlyUser(user)&&row.display_status==='Scheduled'&&<VerifiedFoLink scheduleId={row.id} onSaved={()=>{resetView();setRefresh(value=>value+1);}}/>}</td>
+            <td><details className="dc-row-details"><summary>Details &amp; evidence</summary><p>Actual visit: {row.completion?.actual_date||'Not recorded'}</p><p>{row.not_done_reason||'No recorded exception reason'}</p>{(row.submission_ids||[]).map(id=><button key={id} disabled={evidenceBusy} onClick={()=>void inspect(id)}>Before / after evidence</button>)}</details>{!hkMis&&!isExcelSource(row)&&isPlatformAdmin(user)&&!isReadOnlyUser(user)&&row.display_status==='Scheduled'&&<VerifiedFoLink scheduleId={row.id} onSaved={()=>{resetView();setRefresh(value=>value+1);}}/>}</td>
           </tr>)}</tbody></table>{!rows.length&&<p className="dc-empty">No matching recorded schedules.</p>}</div>
           <ReportPager label="Cleaning schedules" count={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
-          <section id="dc-schedule-history" ref={historySection} hidden={!scheduleHistory} className="dc-inline-note" aria-label="Schedule history"><h2>Schedule History</h2><p>Full-month administration is separate from the date-filtered reporting table above. Corrections require the existing permission, a reason and the recorded revision. Historical completion links retain original dates.</p>{monthlyAllowed?<RetailCleaningMonthlyPlan key={from.slice(0,7)} showImport={false} initialMonth={from.slice(0,7)} refreshKey={refresh} onImported={()=>setRefresh(value=>value+1)}/>:<p>Use Details &amp; evidence to inspect available schedule records. Additional administration history requires your existing schedule-write permission.</p>}</section>
+          <section id="dc-schedule-history" ref={historySection} hidden={!scheduleHistory} className="dc-inline-note" aria-label="Schedule history"><h2>Schedule History</h2><p>Full-month administration is separate from the date-filtered reporting table above. Corrections require the existing permission, a reason and the recorded revision. Historical completion links retain original dates.</p>{monthlyAllowed&&!hkMis?<RetailCleaningMonthlyPlan key={from.slice(0,7)} showImport={false} initialMonth={from.slice(0,7)} refreshKey={refresh} onImported={()=>setRefresh(value=>value+1)}/>:<p>Use Details &amp; evidence to inspect available schedule records. Additional administration history requires your existing schedule-write permission.</p>}</section>
         </section>
         <section id="dc-panel-submitted" role="tabpanel" aria-labelledby="dc-tab-submitted" hidden={tab!=='submitted'} tabIndex={0} className="dc-work">
           <div className="thv2-table-title"><h2><Table2 size={17}/>Store-wise Submitted Work</h2><p>{work.length.toLocaleString('en-IN')} submissions <button disabled={!work.length} onClick={()=>{setSize(100);setWorkPage(0);}}>Show 100</button></p></div>
           <div className="dc-table-scroll thv2-table-scroll" role="region" aria-label="Submitted cleaning work" tabIndex={0}><table><thead><tr>{['Store Code','Store Name','State','FO Name','Scheduled Date','Visit Date','Status','Evidence','Actions'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{reportPage(work,workPage,size).map(row=><tr key={row.id} className={selected?.id===row.id?'dc-selected':''}>
             <td><strong>{row.store.store_code}</strong></td><td>{row.store.store_name}</td><td>{row.store.state}</td><td>{recordedFoName(row)||recordedFoCode(row)||'Not recorded'}</td><td>{row.scheduled_date||'Not recorded'}</td><td>{row.deep_cleaning_date||'Not recorded'}</td><td><span className="dc-status" data-status={recordedStatus(row)}>{recordedStatus(row)}</span>{isExcelSource(row)&&<small>Excel reported / unverified</small>}</td><td><span className="dc-evidence-count"><Images size={13}/>{isExcelSource(row)?'Not supplied':cleaningPhotoCount(row)==null?'Not recorded':cleaningPhotoCount(row)+' photos'}</span></td>
-            <td>{isExcelSource(row)?<small>No FO evidence</small>:<DeepCleaningExportControls row={row} from={from} to={to} state={state} store={store} status={status} query={query}><button aria-label={'View evidence for '+row.store.store_code} onClick={()=>void inspect(row.id,row)}><Eye size={12}/>View</button></DeepCleaningExportControls>}</td>
+            <td>{isExcelSource(row)?<small>No FO evidence</small>:<DeepCleaningExportControls hkMis={hkMis} row={row} from={from} to={to} state={state} store={store} status={status} query={query}><button aria-label={'View evidence for '+row.store.store_code} onClick={()=>void inspect(row.id,row)}><Eye size={12}/>View</button></DeepCleaningExportControls>}</td>
           </tr>)}</tbody></table>{!work.length&&<p className="dc-empty">No authorized submissions match these filters.</p>}</div>
           <ReportPager label="Cleaning work" count={work.length} page={workPage} size={size} onPage={setWorkPage} onSize={setSize}/>
         </section>

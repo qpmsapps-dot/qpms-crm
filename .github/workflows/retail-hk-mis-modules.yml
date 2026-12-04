@@ -1,0 +1,40 @@
+name: HK MIS Deep Cleaning and Training
+on:
+  pull_request:
+    paths: ['.github/**', 'backend/**', 'src/**', 'supabase/**', 'tests/**', 'package*.json', 'playwright*.js']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scoped-workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Scoped reporting, evidence permissions and schedule routes
+        run: node --test backend/tests/retailHkCleaningRead.test.js backend/tests/retailHkMisSchedule.test.js backend/tests/retailHkTrainingDetail.test.js backend/tests/retailMisMountedAuth.test.js tests/retailHkMisTraining.test.js
+      - name: Provision disposable native PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --show-error --silent --location -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-17
+          npm install --prefix "$RUNNER_TEMP/hk-mis-pg-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3
+      - name: Native monthly import scope, audit and concurrency
+        env:
+          THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/hk-mis-pg-tools
+          THERMOGRAPHY_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+        run: node --test backend/tests/retailHkMisSchedulePostgres.test.js
+      - run: npx playwright install --with-deps chromium
+      - name: Browser navigation, evidence and actual files
+        run: npx playwright test --config playwright.hk-mis-modules.config.js

@@ -3,6 +3,8 @@ import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAtten
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
 import RetailHkMisWorkspace from './RetailHkMisWorkspace.jsx';
 import RetailHkStoreMaster from './RetailHkStoreMaster.jsx';
+import RetailHkMisTraining from './RetailHkMisTraining.jsx';
+import RetailScopedDeepCleaning from './RetailScopedDeepCleaning.jsx';
 import RetailMisAttendanceUpload from '../../components/reliance-retail/RetailMisAttendanceUpload.jsx';
 import {useEffect,useState} from 'react';
 import {useParams,Link,Navigate} from 'react-router-dom';
@@ -20,8 +22,23 @@ export default function RetailMisWorkspace() {
  const {module}=useParams();
  const {user}=useAuth();
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='stores')return <RetailHkStoreMaster/>;
+ if((user?.rawRole||user?.role)==='MIS_HK'&&module==='cleaning')return <HkDeepCleaningEntry key={user?.profileId||user?.id}/>;
+ if((user?.rawRole||user?.role)==='MIS_HK'&&module==='training-hk')return <RetailHkMisTraining key={user?.profileId||user?.id}/>;
  if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} replace/>;
  return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace/>;
+}
+function HkDeepCleaningEntry(){
+ const [access,setAccess]=useState(null),[error,setError]=useState('');
+ useEffect(()=>{let live=true;
+  api('/access').then(value=>{
+   if(value?.role!=='MIS_HK'||value.active!==true||!value.states?.length)throw Error('Verified HK MIS assignment required.');
+   if(live)setAccess(value);
+  }).catch(cause=>{if(live)setError(cause.response?.data?.message||cause.message);});
+  return()=>{live=false;};
+ },[]);
+ if(error)return <p role="alert">{error}</p>;
+ if(!access)return <p role="status">Verifying your Deep Cleaning access…</p>;
+ return <RetailScopedDeepCleaning hkMisAccess={access}/>;
 }
 function RetailMisLegacyWorkspace(){
  const {module}=useParams(),{user}=useAuth(),role=user?.rawRole||user?.role;
