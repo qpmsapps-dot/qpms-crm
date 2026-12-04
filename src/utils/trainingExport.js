@@ -27,7 +27,7 @@ export async function loadMonthlyTrainingExport({request,loadSnapshot,month,filt
   const snapshot=master.status==='fulfilled'?master.value:null;
   return {rows:filteredTrainingExportRows(report.value.data.report.rows,snapshot,filter,query),snapshot,range};
 }
-function normalizeSession(detail,row,snapshot) {
+function normalizeSession(detail,row,snapshot,evidenceReference) {
   const session=detail.session;
   if(!session?.id||session.id!==row.id||!['hk','technical_mep'].includes(detail.category?.code)) throw Error('Training session identity or class could not be verified.');
   if(row.training_date&&session.training_date!==row.training_date) throw Error('Training date changed after the report loaded. Refresh before exporting.');
@@ -45,9 +45,9 @@ function normalizeSession(detail,row,snapshot) {
     zoneId:row.ownership?.zone_id,foId:row.ownership?.fo_profile_id,
     trainer:session.trainer_name_snapshot,trainerCode:session.trainer_employee_code_snapshot||snapshot?.fos?.find(fo=>fo.id===session.trainer_profile_id)?.employee_code,
     status:session.status,submittedAt:session.submitted_at,attendeeCount,attendees:attendees||[],topics,
-    evidence:evidence.map(e=>({id:e.id,topicId:e.training_session_topic_id,type:e.evidence_type,fileName:e.file_name,mime:e.mime_type,size:e.file_size,access:'Not requested',reference:`/api/training/sessions/${encodeURIComponent(session.id)}/evidence/${encodeURIComponent(e.id)}/view-url`}))};
+    evidence:evidence.map(e=>({id:e.id,topicId:e.training_session_topic_id,type:e.evidence_type,fileName:e.file_name,mime:e.mime_type,size:e.file_size,access:'Not requested',reference:evidenceReference(session.id,e.id)}))};
 }
-export async function collectTrainingExport({rows,snapshot,request,photos=false,readPhoto=readTrainingPhoto,onProgress=()=>{}}) {
+export async function collectTrainingExport({rows,snapshot,request,photos=false,readPhoto=readTrainingPhoto,onProgress=()=>{},getDetail,authorizeEvidence,evidenceReference=(id,item)=>`/api/training/sessions/${encodeURIComponent(id)}/evidence/${encodeURIComponent(item)}/view-url`}) {
   const unique=[...new Map(rows.filter(r=>r.source_kind!=='IFMS_EXCEL').map(r=>[r.id,r])).values()];
   if(unique.length>EXPORT_LIMITS.sessions) throw Error(`More than ${EXPORT_LIMITS.sessions} sessions selected. Narrow the month or filters; no records were exported.`);
   const result={sessions:[],historical:rows.filter(r=>r.source_kind==='IFMS_EXCEL'),warnings:[]};
@@ -55,14 +55,13 @@ export async function collectTrainingExport({rows,snapshot,request,photos=false,
   for(const [index,row] of unique.entries()) {
     onProgress(`Loading session ${index+1} of ${unique.length}`);
     // Session authorization failures abort the export rather than silently omit sessions.
-    const response=await request({url:`/api/training/sessions/${encodeURIComponent(row.id)}`});
-    const session=normalizeSession(response.data,row,snapshot);
+    const detail=getDetail?await getDetail(row.id):(await request({url:`/api/training/sessions/${encodeURIComponent(row.id)}`})).data;
+    const session=normalizeSession(detail,row,snapshot,evidenceReference);
     evidenceCount+=session.evidence.length;
     if(evidenceCount>EXPORT_LIMITS.evidence) throw Error('Too many evidence references. Narrow the selection; no export was downloaded.');
     for(const evidence of session.evidence) {
       try {
-        const response=await request({url:evidence.reference});
-        const url=response.data?.view?.url;
+        const url=authorizeEvidence?await authorizeEvidence(session.id,evidence.id):(await request({url:evidence.reference})).data?.view?.url;
         if(!url||new URL(url).protocol!=='https:') throw Error('unavailable');
         evidence.access='Authorized at export; reopen through dashboard';
         if(photos&&['image/jpeg','image/png'].includes(evidence.mime)) {

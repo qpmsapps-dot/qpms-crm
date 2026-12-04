@@ -1,0 +1,43 @@
+name: HK MIS Deep Cleaning and Training
+on:
+  pull_request:
+    paths: ['.github/**', 'backend/**', 'src/**', 'supabase/**', 'tests/**', 'package*.json', 'playwright*.js']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scoped-workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Scoped reporting, evidence permissions and schedule routes
+        run: node --test backend/tests/retailHkCleaningRead.test.js backend/tests/retailHkMisSchedule.test.js backend/tests/retailHkTrainingDetail.test.js backend/tests/retailMisMountedAuth.test.js tests/retailHkMisTraining.test.js
+      - name: Provision disposable native PostgreSQL 17
+        run: |
+          npm install --prefix "$RUNNER_TEMP/hk-mis-pg-tools" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pg@8.16.3 @embedded-postgres/linux-x64@17.12.0-beta.19
+          pkg="$RUNNER_TEMP/hk-mis-pg-tools/node_modules/@embedded-postgres/linux-x64"
+          (cd "$pkg" && node scripts/hydrate-symlinks.js)
+          mkdir -p "$RUNNER_TEMP/hk-mis-pg-bin"
+          for cmd in initdb postgres pg_ctl; do
+            printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s/native/lib"\nexec "%s/native/bin/%s" "$@"\n' "$pkg" "$pkg" "$cmd" > "$RUNNER_TEMP/hk-mis-pg-bin/$cmd"
+            chmod 755 "$RUNNER_TEMP/hk-mis-pg-bin/$cmd"
+          done
+      - name: Native monthly import scope, audit and concurrency
+        env:
+          THERMOGRAPHY_TEST_TOOLS_DIR: ${{ runner.temp }}/hk-mis-pg-tools
+          THERMOGRAPHY_TEST_PG_BIN: ${{ runner.temp }}/hk-mis-pg-bin
+          RUN_HK_SCHEDULE_POSTGRES: 'true'
+        run: node --test backend/tests/retailHkMisSchedulePostgres.test.js
+      - run: npx playwright install --with-deps chromium
+      - name: Browser navigation, evidence and actual files
+        run: npx playwright test --config playwright.hk-mis-modules.config.js

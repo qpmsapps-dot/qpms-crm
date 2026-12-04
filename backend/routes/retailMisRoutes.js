@@ -12,6 +12,9 @@ import {retailHkMisOperationsHistory} from '../services/retailHkMisOperationsHis
 import {previewRetailAttendance} from '../services/retailAttendanceService.js';
 import {commitMisAttendance,misAttendanceStatus} from '../services/retailAttendanceCommitService.js';
 import {parseCleaningPlan,cleaningPlanCommand,cleaningScheduleWriterAccess,cleaningScheduleAdminAccess} from '../services/retailCleaningPlanService.js';
+import {hkMisScheduleImportCapability,hkMisScheduleImportCommand} from '../services/retailHkMisSchedule.js';
+import {retailHkTrainingDetail} from '../services/retailHkTrainingDetail.js';
+import {retailHkCleaningReport,retailHkCleaningEvidence} from '../services/retailHkCleaningReadService.js';
 import {signVerifiedFoCleaningSource} from '../services/retailCleaningFoLinkService.js';
 import {isOos12Specialist,requireOos12Environment} from '../shared/retailOos12Workflow.js';
 export function createRetailMisRouter({getClient,environment=process.env}){
@@ -44,6 +47,10 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  // The approved Store Master exception has its own actor/auth/state checks.
  // Keep the remaining HK module mutation denial unchanged.
  router.use('/store-master',createRetailHkStoreMasterRouter({getClient,environment}));
+ // Only the new scoped monthly Excel workflow bypasses the general HK mutation denial.
+ const hkPlansOnly=(req,res,next)=>req.retailMis?.role==='MIS_HK'?next():next('route');
+ router.post('/cleaning/plans/preview',hkPlansOnly,express.raw({type:'application/octet-stream',limit:'10mb'}),run((r,c)=>hkMisScheduleImportCommand(c,r,environment,'preview',{month:r.query.month,rows:parseCleaningPlan(r.body,decodeURIComponent(r.get('x-file-name')||''))})));
+ router.post('/cleaning/plans/import',hkPlansOnly,express.json({limit:'2mb'}),run((r,c)=>hkMisScheduleImportCommand(c,r,environment,'import',r.body||{})));
  // Other HK MIS modules remain view/download-only.
  router.use((req,res,next)=>{
   if(req.retailMis?.role==='MIS_HK'&&!['GET','HEAD','OPTIONS'].includes(req.method))
@@ -55,6 +62,13 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  router.get('/hk-standard/operations/route',run((r,c)=>retailHkMisOperationsRoute(c,r.retailMis,r.query)));
  router.get('/hk-standard/operations/history',run((r,c)=>retailHkMisOperationsHistory(c,r.retailMis,r.query)));
  router.get('/hk-operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state})));
+ router.get('/hk-training/sessions/:id',run((r,c)=>retailHkTrainingDetail(c,r.profile,r.retailMis,r.params.id)));
+ const cleaningRead=(key,read)=>async(req,res)=>{
+  try{res.json({ok:true,[key]:await read(req,getClient())});}
+  catch(error){res.status(error.statusCode||503).json({ok:false,message:error.statusCode?error.message:'Deep Cleaning report unavailable.'});}
+ };
+ router.get('/cleaning/report',cleaningRead('report',(r,c)=>retailHkCleaningReport(c,r.profile,r.retailMis,r.query)));
+ router.get('/cleaning/report/:id/evidence',cleaningRead('uploads',(r,c)=>retailHkCleaningEvidence(c,r.profile,r.retailMis,r.params.id,r.query)));
  // Existing HK read-only middleware above remains authoritative. The SQL RPC
  // independently verifies actor/auth, state scope, mutation fence and conflicts.
  router.get('/cleaning/plans',run((r,c)=>{planAccess(r);return cleaningPlanCommand(c,r.profile,'list',{month:r.query.month});}));
@@ -68,7 +82,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   if(typeof body.store_id!=='string'||typeof body.request_id!=='string'||typeof body.scheduled_date!=='string')throw Object.assign(Error('Store, date and request required.'),{statusCode:400});
   return misRpc(c,'rpc_retail_cleaning_schedule_direct',{p_actor:r.profile.id,p_store:body.store_id,p_scheduled:body.scheduled_date,p_request:body.request_id,p_reason:String(body.reason||'')});
  }));
- router.get('/access',run(r=>({...(r.cleaningScheduleWriter?r.retailMis:r.retailMis?.phase6_admin_read?{...r.retailMis,modules:['training-hk','training-mepc'],can_administer:false}:retailMisPermissions(r.retailMis)),...(r.cleaningScheduleAdmin?{cleaning_schedule_admin:true}:{})})));
+ router.get('/access',run(async(r,c)=>({...(r.cleaningScheduleWriter?r.retailMis:r.retailMis?.phase6_admin_read?{...r.retailMis,modules:['training-hk','training-mepc'],can_administer:false}:retailMisPermissions(r.retailMis)),...(r.cleaningScheduleAdmin?{cleaning_schedule_admin:true}:{}),...(r.retailMis.role==='MIS_HK'?{hk_monthly_cleaning_import:await hkMisScheduleImportCapability(c,r,environment)}:{})})));
  router.get('/oos/register',run((r,c)=>{assertRetailMis(r.retailMis,'oos');return misRpc(c,'rpc_retail_oos_register',{p_actor:r.profile.id});}));
  router.get('/oos/capabilities',run(async(r,c)=>{assertRetailMis(r.retailMis,'oos');const result=await misRpc(c,'rpc_retail_oos12_capabilities',{p_actor:r.profile.id});return {...result,environment_writes_enabled:environment.RETAIL_OOS_MUTATIONS_FROZEN==='false'&&environment.RETAIL_MIS_OOS_WRITES_ENABLED==='true',writes_enabled:result.database_writes_enabled===true&&environment.RETAIL_OOS_MUTATIONS_FROZEN==='false'&&environment.RETAIL_MIS_OOS_WRITES_ENABLED==='true'};}));
  router.get('/oos/history/:id',run((r,c)=>{assertRetailMis(r.retailMis,'oos');return misRpc(c,'rpc_retail_oos12_history',{p_actor:r.profile.id,p_order:r.params.id});}));
