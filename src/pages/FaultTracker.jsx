@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../components/reliance-retail/RetailLoadingOverlay.jsx';
 import { Fragment, createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -1405,9 +1406,7 @@ function ManagementView({ tickets, viewMode, onViewModeChange, canSwitchView, ca
       <button className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold" onClick={()=>exportScopedFaults(scopedManagementTickets.filter(t=>!stageProgressState||ageingRegion(t)===stageProgressState))}>Export scoped tickets</button>
       {errorMessage?<p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{errorMessage}</p>:null}
       {isLoading ? (
-        <div className="rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
-          Loading saved Reliance Retail IFMS dump...
-        </div>
+        <RetailLoadingOverlay label="Loading saved Reliance Retail IFMS dump…" />
       ) : null}
       <FaultClosedBetweenDumps summary={closedBetweenDumps} />
       <FaultCallCategories tickets={tickets} closedBetweenDumps={closedBetweenDumps} />
@@ -1700,9 +1699,7 @@ export default function FaultTracker({ retailScope = false }) {
       ) : null}
 
       {isFaultTrackerLoading ? (
-        <div className="rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
-          Loading saved Reliance Retail IFMS dump...
-        </div>
+        <RetailLoadingOverlay label="Loading saved Reliance Retail IFMS dump…" />
       ) : null}
 
       <FaultClosedBetweenDumps summary={closedBetweenDumps} />

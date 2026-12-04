@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import {isHkStandardView} from '../../utils/retailHkMisStandardRoutes.js';
 import { useLocation } from 'react-router-dom';
 import RetailAttendanceExceptions from '../../components/reliance-retail/RetailAttendanceExceptions.jsx';
@@ -156,7 +157,7 @@ export default function RetailAttendance() {
       <button type="button" className="rr-attendance-control" onClick={()=>setRefresh(n=>n+1)}>Refresh</button>
     </div>
     <div id="attendance-report-panel" className="grid min-w-0 grid-cols-1 gap-3" role="tabpanel" aria-labelledby={`attendance-tab-${view}`} tabIndex={0}>
-    {busy&&<p role="status" className="rounded-lg bg-blue-50 p-5 text-sm">Loading attendance…</p>}
+    {busy&&<RetailLoadingOverlay label="Loading attendance…" />}
     {error&&<div role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-800">
       {error}<button className={`${button} ml-3`} onClick={()=>setRefresh(n=>n+1)}>Retry</button></div>}
     {report&&<>

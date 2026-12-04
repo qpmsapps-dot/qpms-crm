@@ -1,0 +1,45 @@
+.retail-load-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  pointer-events: none;
+  background: rgb(226 232 240 / 66%);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+}
+
+.retail-load-card {
+  display: flex;
+  align-items: center;
+  gap: .875rem;
+  max-width: 100%;
+  padding: 1rem 1.25rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 1rem;
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 12px 36px rgb(15 23 42 / 15%);
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.retail-load-spinner {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+  border: 3px solid #cbd5e1;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: retail-loader-rotate .75s linear infinite;
+}
+
+@keyframes retail-loader-rotate {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retail-load-spinner { animation: none; }
+}

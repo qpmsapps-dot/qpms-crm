@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import { useLocation } from 'react-router-dom';
 import { readRetailNavigation } from '../../utils/retailNavigation.js';
 import { useRetailExcelRows } from '../../utils/useRetailExcelRows.js';
@@ -7,7 +8,7 @@ import { Download, RefreshCw, GraduationCap, Filter, Search, Table2, CheckCircle
 import RetailStateCoverage from '../../components/reliance-retail/RetailStateCoverage.jsx';
 import { reportingState, indiaToday } from '../../../backend/shared/retailAttendance.js';
 import { REPORTING_STATES } from './ifmsDashboardModel.js';
-import { downloadUnified } from '../../utils/retailUnifiedExport.js';
+import { downloadUnified } from '../../utils/retailWorkbookDownload.js';
 import { usePageTitle } from '../../hooks/usePageTitle.js';
 import { authenticatedApiRequest } from '../../services/api.js';
 import { retailUnifiedApi } from '../../services/retailUnifiedApi.js';
@@ -228,7 +229,7 @@ export default function RetailTraining() {
                 resetView();
                 setQuery(e.target.value);
               }} /></span></label></div></section>
- {busy && <ReportNotice>Loading Training records?</ReportNotice>}{error && <ReportNotice error>{error}<button disabled={busy} onClick={() => {
+ {busy && <RetailLoadingOverlay label="Loading Training records…" />}{error && <ReportNotice error>{error}<button disabled={busy} onClick={() => {
           resetView();
           setRefresh(v => v + 1);
         }}>Retry Training records</button></ReportNotice>}{ownershipError && <ReportNotice>{ownershipError}</ReportNotice>}

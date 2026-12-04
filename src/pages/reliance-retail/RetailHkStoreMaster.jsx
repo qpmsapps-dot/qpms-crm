@@ -1,10 +1,10 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Plus,Download,Search,X,RefreshCw} from 'lucide-react';
 import {usePageTitle} from '../../hooks/usePageTitle.js';
 import {useModalFocus} from '../../hooks/useModalFocus.js';
 import {hkStoreMasterApi as api} from '../../services/retailHkStoreMasterApi.js';
-import {downloadHkStoreMaster} from '../../utils/retailHkStoreMasterExport.js';
 import './retailHkStoreMaster.css';
 const format=value=>value==null?'—':Number(value).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:4});
 const show=value=>value==null||value===''?'Not Available':String(value);
@@ -27,7 +27,7 @@ export default function RetailHkStoreMaster(){
   setEditor({mode,row,request_id:crypto.randomUUID(),today,states});
  }
  async function details(row){setError('');try{setDetail(await api.details(row.id));}catch(e){setError(e.response?.data?.message||e.message);}}
- async function download(){setExporting(true);setError('');try{await downloadHkStoreMaster(await api.export(filters));}catch(e){setError(e.response?.data?.message||e.message);}finally{setExporting(false);}}
+ async function download(){setExporting(true);setError('');try{const rows=await api.export(filters);const {downloadHkStoreMaster}=await import('../../utils/retailHkStoreMasterExport.js');await downloadHkStoreMaster(rows);}catch(e){setError(e.response?.data?.message||e.message);}finally{setExporting(false);}}
  function saved(message){setEditor(null);setNotice(message);setLoading(true);setRefresh(v=>v+1);}
  return <section className="hk-store" aria-label="HK-MIS Store Master">
   <header className="hk-store-header"><div><p>Reliance Retail · HK-MIS</p><h1>Store Master</h1><span>Authorized regions: {states.join(', ')||'Verifying assignment…'}</span></div><div className="hk-store-actions"><button disabled={!data||loading} onClick={()=>edit()}><Plus size={16}/>Add Store</button><button disabled={!data||loading||exporting} onClick={download}><Download size={16}/>{exporting?'Exporting…':'Export Excel'}</button></div></header>
@@ -42,7 +42,7 @@ export default function RetailHkStoreMaster(){
    <label>AOP availability<select aria-label="AOP availability" value={filters.aop} onChange={e=>filter('aop',e.target.value)}>{[['','All AOP'],['missing','Any unconfigured'],['no-record','No effective record'],['hk-null','HK unconfigured'],['mepc-null','MEPC unconfigured'],['both-null','Both unconfigured'],['configured','Both configured']].map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
    <button onClick={()=>{setSearch('');setFilters({state:'',q:'',format:'',status:'',aop:'',page:1});}}>Clear filters</button><button aria-label="Refresh Store Master" onClick={()=>{setLoading(true);setRefresh(v=>v+1);}}><RefreshCw size={16}/></button>
   </div>
-  {loading&&<p role="status">Loading authorized stores…</p>}
+  {loading&&<RetailLoadingOverlay label="Loading authorized stores…" />}
   <div className="hk-store-table"><table aria-label="Authorized stores" aria-busy={loading}><thead><tr>{['Store Code','Store Name','Store Format','Region','HK AOP','MEPC AOP','Status','Actions'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{(data?.rows||[]).map(row=><tr key={row.id}><td><b>{row.store_code}</b></td><td>{row.store_name}</td><td>{row.store_format||'—'}</td><td>{row.state}</td><td>{format(row.hk_aop)}</td><td>{format(row.mepc_aop)}</td><td><span className={'hk-store-status '+row.status.toLowerCase()}>{row.status}</span></td><td><div className="hk-store-row-actions"><button onClick={()=>details(row)}>View Details</button><button onClick={()=>edit(row)}>Edit Store</button><button onClick={()=>edit(row,row.status==='Active'?'deactivate':'reactivate')}>{row.status==='Active'?'Deactivate':'Reactivate'}</button></div></td></tr>)}</tbody></table>{data&&!data.rows.length&&<p>No stores match these filters.</p>}</div>
   <footer className="hk-store-pagination"><span>{data?.total??0} matching stores · Page {filters.page}</span><button disabled={loading||filters.page===1} onClick={()=>setFilters(f=>({...f,page:f.page-1}))}>Previous</button><button disabled={loading||filters.page*50>=(data?.total||0)} onClick={()=>setFilters(f=>({...f,page:f.page+1}))}>Next</button></footer>
   {editor&&<StoreEditor key={editor.request_id} {...editor} formats={data?.formats||[]} onClose={()=>setEditor(null)} onSaved={saved}/>}

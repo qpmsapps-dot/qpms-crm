@@ -1,13 +1,8 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import {hkMisStandardRoutes,isHkStandardView} from '../../utils/retailHkMisStandardRoutes.js';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
-import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
-import RetailDashboard from './RetailDashboard.jsx';
-import RetailHkMisWorkspace from './RetailHkMisWorkspace.jsx';
-import RetailHkStoreMaster from './RetailHkStoreMaster.jsx';
-import RetailHkMisTraining from './RetailHkMisTraining.jsx';
-import RetailScopedDeepCleaning from './RetailScopedDeepCleaning.jsx';
 import RetailMisAttendanceUpload from '../../components/reliance-retail/RetailMisAttendanceUpload.jsx';
-import {useEffect,useState} from 'react';
+import {lazy,useEffect,useState} from 'react';
 import {useLocation, useParams,Link,Navigate} from 'react-router-dom';
 import {useAuth} from '../../context/auth-context.js';
 import {authenticatedApiRequest} from '../../services/api.js';
@@ -15,6 +10,13 @@ import {RETAIL_MIS_MODULES,RETAIL_MIS_ROLES} from '../../../backend/shared/retai
 import {indiaToday} from '../../../backend/shared/retailAttendance.js';
 import {RETAIL_FAULT_STAGES} from '../../../backend/shared/retailFaultWorkflow.js';
 import {OOS_STAGES} from '../../../backend/shared/retailServiceWorkflow.js';
+const ThermographyReports = lazy(() => import('../../components/reliance-retail/ThermographyReports.jsx'));
+const RetailDashboard = lazy(() => import('./RetailDashboard.jsx'));
+const RetailHkMisWorkspace = lazy(() => import('./RetailHkMisWorkspace.jsx'));
+const RetailHkStoreMaster = lazy(() => import('./RetailHkStoreMaster.jsx'));
+const RetailHkMisTraining = lazy(() => import('./RetailHkMisTraining.jsx'));
+const RetailScopedDeepCleaning = lazy(() => import('./RetailScopedDeepCleaning.jsx'));
+
 const titles={'dashboard':'Retail Dashboard',stores:'Store Master','attendance-hk':'HK M-Here Attendance','attendance-mepc':'MEPC M-Here Attendance',cleaning:'Deep Cleaning',pest:'Pest Control','training-hk':'HK Training','training-mepc':'MEPC Training',fault:'Fault Tracker',maintenance:'CM/PM',thermography:'Thermography',oos:'OOS Tracker',imports:'MIS Imports'};
 const api=async(url,config={})=>(await authenticatedApiRequest({url:'/api/reliance-retail/mis'+url,...config})).data.result;
 const flatValue=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v);
@@ -40,7 +42,7 @@ function HkDeepCleaningEntry(){
   return()=>{live=false;};
  },[]);
  if(error)return <p role="alert">{error}</p>;
- if(!access)return <p role="status">Verifying your Deep Cleaning access…</p>;
+ if(!access)return <RetailLoadingOverlay label="Verifying your Deep Cleaning access…" />;
  return <RetailScopedDeepCleaning hkMisAccess={access}/>;
 }
 function RetailMisLegacyWorkspace(){
@@ -57,7 +59,7 @@ function RetailMisLegacyWorkspace(){
  const columns=[...new Set(rows.flatMap(r=>Object.keys(r)))].filter(k=>!['metadata','raw_row','details','store_ids','store_codes_by_id','created_by','submitted_by_user_id','auth_user_id'].includes(k));
  const set=(key,value)=>setFields(v=>({...v,[key]:value}));
  async function command(e){e.preventDefault();if(!confirm||busy)return;setBusy(true);setError('');try{const data={...fields,request_id:crypto.randomUUID(),...(selected?{id:selected.id,order_id:selected.id,schedule_id:selected.id,revision:selected.revision,expected_updated_at:selected.updated_at}:{} )};if(module==='oos')data.fields=fields;await api('/command/'+module,{method:'POST',data:{action,data}});setNotice('Saved. Reloading the authorized report.');setRefresh(v=>v+1);setConfirm(false);setSelected(null);setFields({});}catch(e){setError(e.response?.data?.message||e.message);}finally{setBusy(false);}}
- async function exportReport(){try{const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook(),sheet=book.addWorksheet(titles[module].slice(0,31));if(report?.summary){const summary=book.addWorksheet('Attendance summary');summary.addRows(attendancePeriodRows(report.summary));summary.addRows(attendanceExportRows(report.summary));}sheet.addRow(columns);for(const row of rows)sheet.addRow(columns.map(c=>flatValue(row[c])));if(module==='oos'){const items=book.addWorksheet('Quotation items');items.addRow(['Quotation','Store Code','Description','Quantity','Unit Rate','Line Total']);for(const row of rows)for(const i of row.details?.items||[])items.addRow([row.reference,row.store_codes_by_id?.[i.store_id]||'',i.description,Number(i.quantity),Number(i.unit_rate),Number(i.quantity)*Number(i.unit_rate)]);const audit=book.addWorksheet('Quotation history');audit.addRow(['Quotation','Event','Action','Actor','Timestamp','Evidence']);for(const row of rows){const events=await api('/oos/history/'+row.id);for(const e of events)audit.addRow([row.reference,e.id,e.action,e.actor_id,e.created_at,JSON.stringify(e.evidence)]);}const refs=book.addWorksheet('Operational references');refs.addRow(['Quotation','PO','Commercial Confirmation','Fund','Payment','Delivery']);for(const r of rows)refs.addRow([r.reference,r.details?.po_number,r.details?.confirmation_ref,r.details?.fund_ref,r.details?.payment_ref,r.details?.delivery_ref]);}const {downloadUnified}=await import('../../utils/retailUnifiedExport.js');await downloadUnified(book,`Retail_${module}.xlsx`);}catch(e){setError(e.message);}}
+ async function exportReport(){try{const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook(),sheet=book.addWorksheet(titles[module].slice(0,31));if(report?.summary){const summary=book.addWorksheet('Attendance summary');summary.addRows(attendancePeriodRows(report.summary));summary.addRows(attendanceExportRows(report.summary));}sheet.addRow(columns);for(const row of rows)sheet.addRow(columns.map(c=>flatValue(row[c])));if(module==='oos'){const items=book.addWorksheet('Quotation items');items.addRow(['Quotation','Store Code','Description','Quantity','Unit Rate','Line Total']);for(const row of rows)for(const i of row.details?.items||[])items.addRow([row.reference,row.store_codes_by_id?.[i.store_id]||'',i.description,Number(i.quantity),Number(i.unit_rate),Number(i.quantity)*Number(i.unit_rate)]);const audit=book.addWorksheet('Quotation history');audit.addRow(['Quotation','Event','Action','Actor','Timestamp','Evidence']);for(const row of rows){const events=await api('/oos/history/'+row.id);for(const e of events)audit.addRow([row.reference,e.id,e.action,e.actor_id,e.created_at,JSON.stringify(e.evidence)]);}const refs=book.addWorksheet('Operational references');refs.addRow(['Quotation','PO','Commercial Confirmation','Fund','Payment','Delivery']);for(const r of rows)refs.addRow([r.reference,r.details?.po_number,r.details?.confirmation_ref,r.details?.fund_ref,r.details?.payment_ref,r.details?.delivery_ref]);}const {downloadUnified}=await import('../../utils/retailWorkbookDownload.js');await downloadUnified(book,`Retail_${module}.xlsx`);}catch(e){setError(e.message);}}
  async function uploadImage(record,image){setBusy(true);setError('');try{if(!['image/jpeg','image/png','image/webp'].includes(image.type)||image.size>5*1024*1024)throw Error('Select a JPEG, PNG or WebP image up to 5 MB.');const ticket=await api('/evidence/prepare',{method:'POST',data:{module,record_id:record.id,mime_type:image.type,file_size:image.size}});const response=await fetch(ticket.signedUrl,{method:'PUT',headers:{'Content-Type':image.type},body:image});if(!response.ok)throw Error('Image upload failed. Refresh before retrying.');await api('/evidence/finalize',{method:'POST',data:{id:ticket.id}});setRefresh(v=>v+1);}catch(e){setError(e.response?.data?.message||e.message);}finally{setBusy(false);}}
  async function inspectImage(item){try{const result=await api(item.existing?`/existing-evidence/${module}/${item.record_id}/${item.id}`:'/evidence/'+item.id);window.open(result.url,'_blank','noopener,noreferrer');}catch(e){setError(e.response?.data?.message||e.message);}}
  async function quotation(save=false){if(!file)return;setBusy(true);setError('');try{const result=await api('/oos/quotation/'+(save?'import':'preview'),{method:'POST',data:file,headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),...(save?{'X-Quotation-Review':JSON.stringify(preview?.plan)}:{})}});setPreview(result);if(save)setRefresh(v=>v+1);}catch(e){setError(e.response?.data?.message||e.message);}finally{setBusy(false);}}

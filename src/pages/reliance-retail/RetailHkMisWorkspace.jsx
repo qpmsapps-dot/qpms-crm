@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import './retailExecutive.css';
 import './retailCompact.css';
 import {attendancePeriodRows,attendanceExportRows} from '../../utils/retailAttendanceExport.js';
@@ -287,7 +288,7 @@ function excelRows(module, report) {
 }
 async function exportExcel(module,report,state) {
   const {default:ExcelJS}=await import('exceljs');
-  const {downloadUnified}=await import('../../utils/retailUnifiedExport.js');
+  const {downloadUnified}=await import('../../utils/retailWorkbookDownload.js');
   const book=new ExcelJS.Workbook(),data=excelRows(module,report);
   const sheet=book.addWorksheet(data.name);sheet.addRow(data.headers);
   data.rows.forEach(row=>sheet.addRow(row));
@@ -419,7 +420,7 @@ export default function RetailHkMisWorkspace({moduleOverride,standard=false}={})
       </div>
     </header>
     {error&&<p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">{error}</p>}
-    {loading&&<p role="status">Loading your authorized state data…</p>}
+    {loading&&<RetailLoadingOverlay label="Loading your authorized state data…" />}
     {!loading&&data&&module==='dashboard'&&<ReportSummary {...data}/>}
     {!loading&&data&&module==='operations'&&<OperationsView report={data}/>}
     {!loading&&data&&module==='attendance-hk'&&<AttendanceView report={data}/>}

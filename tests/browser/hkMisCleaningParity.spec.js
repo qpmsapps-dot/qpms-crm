@@ -52,6 +52,9 @@ test('HK MIS Dashboard uses the standard layout and assigned-region report downl
     localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-hk',profileId:'synthetic-hk',name:'Synthetic HK MIS',role:'MIS_HK',rawRole:'MIS_HK',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
     sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
   });
+  await page.emulateMedia({reducedMotion:'reduce'});
+  let releaseReports;
+  const pendingReports = new Promise(resolve => { releaseReports = resolve; });
   const requests=[];
   const inventory=[store,{id:'ap2',state:'AP-2',store_code:'0013',store_name:'AP-2 Store'}];
   await page.route('**/api/**', async route => {
@@ -61,6 +64,7 @@ test('HK MIS Dashboard uses the standard layout and assigned-region report downl
     const range={from:url.searchParams.get('from'),to:url.searchParams.get('to')};
     if(path.endsWith('/mis/access'))return fill({result:{active:true,role:'MIS_HK',states:['AP-1','AP-2'],modules:['dashboard','cleaning','training-hk','attendance-hk']}});
     if(path.endsWith('/mis/hk-standard/attendance')){
+      await pendingReports;
       const cutoff=url.searchParams.get('cutoff'), counters={hk_actual:8,hk_target:10,complete:true};
       return fill({result:{scope:'hk-mis',requested_cutoff:cutoff,attendance_cutoff:cutoff,
         stores:inventory.map(s=>({...s,source_state:s.state,...counters})),states:inventory.map(s=>({state:s.state,...counters})),
@@ -74,6 +78,16 @@ test('HK MIS Dashboard uses the standard layout and assigned-region report downl
   });
   await page.goto('/reliance-retail/mis/dashboard');
   await expect(page.getByRole('heading',{name:'Reliance Retail Operations Dashboard',exact:true})).toBeVisible();
+  const loading = page.getByRole('status').filter({hasText:'Loading authorized reports'});
+  try {
+    await expect(loading).toHaveClass('retail-load-backdrop');
+    await expect(loading).toHaveCSS('backdrop-filter','blur(7px)');
+    await expect(loading.locator('.retail-load-spinner')).toHaveCSS('animation-name','none');
+    await expect(loading).toHaveCSS('pointer-events','none');
+  } finally {
+    releaseReports();
+  }
+  await expect(loading).toHaveCount(0);
   await expect(page.getByLabel('Global reporting state').locator('option')).toHaveText(['All authorized states','AP-1','AP-2']);
   await expect(page.getByRole('region',{name:'Monthly KPI summary'}).getByRole('heading')).toHaveText(['HK Attendance','Deep Cleaning','HK Training']);
   await expect(page.getByRole('tab',{name:'Thermography'})).toHaveCount(0);

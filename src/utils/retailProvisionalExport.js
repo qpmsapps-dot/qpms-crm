@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 
 export function provisionalCounts(rows, canonical) {
   return [...new Set([...rows.map(r => r.source_state), ...canonical.map(c => c.state)])].sort().map(state => {
@@ -11,6 +10,7 @@ export function provisionalCounts(rows, canonical) {
   });
 }
 export async function buildProvisionalWorkbook(report, rows = report.rows) {
+  const {default:ExcelJS}=await import('exceljs');
   const book = new ExcelJS.Workbook();
   const add = (name, headers, data) => {
     const sheet = book.addWorksheet(name);

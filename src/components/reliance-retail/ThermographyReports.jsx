@@ -1,3 +1,4 @@
+import RetailLoadingOverlay from './RetailLoadingOverlay.jsx';
 import {useLocation} from 'react-router-dom';
 import {readRetailNavigation} from '../../utils/retailNavigation.js';
 import {useEffect,useRef,useState} from 'react';
@@ -63,6 +64,7 @@ export default function ThermographyReports(){
  const stores=(data?.stores||[]).filter(s=>!state||s.state===state||state==='TN'&&s.state==='PY');const states=[...new Set((data?.stores||[]).map(s=>s.state))].sort();
  const maxChart=Math.max(1,...(data?.chart||[]).map(v=>v.scheduled));const totalPages=Math.max(1,Math.ceil((data?.total||0)/25));
  return <main className="thermo-v2" aria-busy={loading}>
+  {loading && <RetailLoadingOverlay label="Loading Thermography…" />}
   <header className="thv2-header"><div><div className="thv2-eyebrow">RELIANCE RETAIL / OPERATIONS</div><h1>Thermography</h1><p>Manage monthly thermography schedules, upload inspection reports (PDF) and track completion.</p></div><div className="thv2-actions">
    <button disabled={!data||busy} onClick={()=>work(async()=>{const rows=await exportRows(params=>api('/dashboard',{params}),filters);saveBlob(await scheduleWorkbook({rows}),`Thermography-${month}.xlsx`);})}><Download size={16}/> Export Excel</button>
    <button disabled={busy} onClick={()=>work(async()=>setModal({kind:'history',value:await api('/schedules/history')}))}><History size={16}/> Schedule History</button>
