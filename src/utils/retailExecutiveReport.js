@@ -37,7 +37,7 @@ export function scopedActivity(rows, report, scope = {}) {
 function sourceRows(report, id, scope) {
   const source = report?.modules?.[id];
   if (source?.status !== 'ready' || !Array.isArray(source.rows)) return null;
-  if (scope.store && id!=='cleaning') return null; // Other dashboard modules expose state aggregates only.
+  if (scope.store && id!=='cleaning' && !scope.hkMis) return null; // Other dashboard modules expose state aggregates only.
   const rows=scope.store?source.stores?.filter(row=>row.store_id===scope.store):source.rows;
   if(!rows)return null;
   return rows.filter(r => !scope.state || reportingState(r.state) === scope.state);
@@ -61,7 +61,9 @@ function novemberCmConfirmation(report, rows, scope) {
 export function moduleMetric(report, id, scope = {}) {
   const unavailable = reason => ({ id, value: null, ready: false, reason, counts: {}, rows: [] });
   if (id === 'training') {
-    const hk = moduleMetric(report, 'soft', scope), mepc = moduleMetric(report, 'technical', scope);
+    const hk = moduleMetric(report, 'soft', scope);
+    if (scope.hkMis) return hk.ready ? { ...hk, id, counts: { 'HK sessions': hk.value } } : unavailable(hk.reason);
+    const mepc = moduleMetric(report, 'technical', scope);
     if (!hk.ready || !mepc.ready || !valid(hk.value) || !valid(mepc.value)) return unavailable('Both authorized Training classes are required for a combined total.');
     return { id, ready: true, value: hk.value + mepc.value, counts: { 'HK sessions': hk.value, 'MEPC sessions': mepc.value }, rows: [] };
   }
@@ -70,6 +72,13 @@ export function moduleMetric(report, id, scope = {}) {
   const total = field => sum(rows, field);
   const result = { id, ready: true, rows, counts: {}, value: null };
   if (id === 'attendance') {
+    if (scope.hkMis) {
+      result.counts = { 'HK credits': total('hk_actual'), 'HK mandays': total('hk_target') };
+      result.hk = rows.length > 0 && rows.every(r => r.complete === true) ? ratio(total('hk_actual'),total('hk_target')) : null;
+      result.value = result.hk;
+      result.reason = result.value == null ? 'Incomplete approved HK AOP coverage or no attendance uploaded.' : 'HK credits / approved applicable mandays.';
+      return result;
+    }
     result.counts = { 'HK credits': total('hk_actual'), 'HK mandays': total('hk_target'), 'MEPC credits': total('mepc_actual'), 'MEPC mandays': total('mepc_target') };
     const covered = rows.length > 0 && rows.every(r => r.complete === true);
     result.value = covered ? ratio(total('total_actual'), total('total_target')) : null;

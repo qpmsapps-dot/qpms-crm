@@ -58,6 +58,11 @@ async function seed(page, states = ['TN']) {
     if (url.pathname.endsWith('/mis/access')) return route.fulfill({ json: {
       result: { role: 'MIS_HK', active: true, states, modules: ['dashboard', 'operations', 'attendance-hk', 'training-hk', 'cleaning'] },
     }});
+    if (url.pathname.endsWith('/mis/hk-standard/attendance')) {
+      const cutoff = url.searchParams.get('cutoff');
+      return route.fulfill({json:{result:{...attendance.summary,scope:'hk-mis',requested_cutoff:cutoff,attendance_cutoff:cutoff,
+        states:[{state:'TN',hk_actual:1,hk_target:2,complete:true}],trend:[{date:cutoff,hk_pct:50,complete:true}]}}});
+    }
     if (url.pathname.endsWith('/mis/hk-operations')) return route.fulfill({ json: { result: operations } });
     if (url.pathname.endsWith('/mis/report/attendance-hk')) return route.fulfill({
       status: states.includes(url.searchParams.get('state')) ? 200 : 403,
@@ -79,7 +84,7 @@ async function seed(page, states = ['TN']) {
     if (url.pathname.endsWith('/mis/cleaning/report')) {
       const state=url.searchParams.get('state');
       if(state&&!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
-      return route.fulfill({json:{report:{complete:true,from:url.searchParams.get('from'),to:url.searchParams.get('to'),stores:[permittedStore],submissions:cleaning.rows.map(r=>({...r,store:permittedStore})),schedules:[],totals:{}}}});
+      return route.fulfill({json:{report:{complete:true,from:url.searchParams.get('from'),to:url.searchParams.get('to'),stores:[permittedStore],submissions:cleaning.rows.map(r=>({...r,store:permittedStore})),schedules:[],totals:{},summary:{rows:[{state:'TN',scheduled:0,completed:1,pending:0,not_completed:0}],stores:[],schedule_available:true}}}});
     }
     if (url.pathname.endsWith('/mis/cleaning/report/cleaning-tn-1/evidence')) {
       const state=url.searchParams.get('state');
@@ -94,18 +99,15 @@ async function seed(page, states = ['TN']) {
 test('HK MIS sees only the five Reliance Retail pages, reports and nonfinancial FO operations', async ({ page }) => {
   const requests = await seed(page);
   await page.goto('/reliance-retail/mis/dashboard');
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reliance Retail Operations Dashboard', exact: true })).toBeVisible();
   const nav = page.locator('aside nav');
   for (const title of ['Dashboard', 'Operations', 'Attendance', 'Training', 'Deep Cleaning']) {
     await expect(nav.getByRole('link', { name: title, exact: true })).toBeVisible();
   }
-  await expect(page.getByRole('heading', { name: 'Daily HK attendance %' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Deep Cleaning submissions by date' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'HK Training sessions by date' })).toBeVisible();
-  await expect(page.getByRole('img', { name: /Deep Cleaning submissions by date:/ })).toBeVisible();
-  await expect(page.getByRole('img', { name: /HK Training sessions by date:/ })).toBeVisible();
-  await expect(page.getByLabel('Authorized State')).toHaveValue('TN');
-  expect(await page.getByLabel('Authorized State').locator('option').allTextContents()).toEqual(['TN']);
+  await expect(page.getByRole('heading', { name: 'Attendance Trend' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Deep Cleaning' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'HK Training' })).toBeVisible();
+  await expect(page.getByLabel('Global reporting state').locator('option')).toHaveText(['All authorized states', 'TN']);
   await page.goto('/reliance-retail/mis/operations');
   await expect(page.getByRole('heading', { name: 'Operations' })).toBeVisible();
   await expect(page.getByText('Synthetic TN FO', { exact: false }).first()).toBeVisible();
@@ -164,11 +166,11 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
 test('HK MIS unknown module and missing authorized states fail closed', async ({ page }) => {
   const requests = await seed(page, []);
   await page.goto('/reliance-retail/mis/dashboard');
-  await expect(page.getByRole('alert').filter({ hasText: 'Verified HK MIS assignment required' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'complete authorized HK MIS dashboard' })).toBeVisible();
   await page.goto('/reliance-retail/mis/pest');
   // The route guard safely redirects unsupported modules back to Dashboard.
   await expect(page).toHaveURL(/\/reliance-retail\/mis\/dashboard$/);
-  await expect(page.getByRole('alert').filter({ hasText: 'Verified HK MIS assignment required' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'complete authorized HK MIS dashboard' })).toBeVisible();
   expect(requests.some(x => x.path.includes('/mis/report/pest'))).toBe(false);
   expect(requests.some(x => x.method !== 'GET')).toBe(false);
 });
