@@ -4,7 +4,7 @@ import { removeRetiredEvidenceObject } from './retiredEvidenceStorageService.js'
 import { CLEANING_CONTRACT, actualCleaningDate, cleaningCommand, cleaningUuid, rejectScheduledWrite } from './deepCleaningIndependentContract.js';
 import { scheduledCleaningCommand } from './retailCleaningDeliveryService.js';
 import { normalizedStateKey, stateScopeQueryValues } from './workMappingScope.js';
-import { retailFoStateAllows, retailFoStateValues } from './retailFoStoreScope.js';
+import { retailFoStateAllows, retailFoStateKey, retailFoStateValues } from './retailFoStoreScope.js';
 
 export const CLIENT_DEEP_CLEANING_BUCKET = 'client-deep-cleaning-uploads';
 export const CLIENT_DEEP_CLEANING_BUSINESS = 'Reliance Retail';
@@ -306,12 +306,15 @@ function safeSearchTerm(value) {
 export async function searchRelianceRetailStores(client, profile, filters = {}) {
   assertRelianceRetailFo(profile);
   const states=retailFoStateValues(profile.state);
-  const zones=await loadRetailStateZones(client,profile);
   const limit=Math.max(1,Math.min(Number(filters.limit||20),50)),page=Math.max(1,Number(filters.page||1));
+  if(!states.length)return {rows:[],zones:[],zone_required:true,pagination:{page,limit,total:0}};
+  // Only TN/PY keep their existing zone picker. Other states must not depend
+  // on zone data or a zone selection cached by an older mobile client.
+  const retainsZonePicker = ['TN', 'PY'].includes(retailFoStateKey(profile.state));
+  const zones=retainsZonePicker ? await loadRetailStateZones(client,profile) : [];
   const from=(page-1)*limit,to=from+limit-1,q=safeSearchTerm(filters.q);
-  const requestedZone=nullableText(filters.zone_id);
+  const requestedZone=retainsZonePicker ? nullableText(filters.zone_id) : null;
   if(requestedZone&&!zones.some(zone=>zone.id===requestedZone))throw clientDeepCleaningError(403,'unauthorized_zone','Select a Zone in your authorized state.');
-  if(!states.length)return {rows:[],zones,zone_required:true,pagination:{page,limit,total:0}};
   let query=client.from('reliance_retail_store_master')
     .select(storeSelect(),{count:'exact'}).in('state',states).eq('status','Active')
     .order('store_code',{ascending:true}).range(from,to);

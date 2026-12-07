@@ -578,12 +578,13 @@ test('AP state returns all 251 active AP-1/AP-2 stores across pages',async()=>{
  assert.equal((await searchRelianceRetailStores(db,profile,{q:'AP250'})).rows[0].store_code,'AP250');
 });
 
-test('Retail FO search is state-wide while retaining optional Zone metadata', async () => {
+test('Retail FO search is state-wide; only TN/PY keep optional Zone metadata', async () => {
   const db = client();
   const retail = await searchRelianceRetailStores(db, FO_PROFILE, { limit: 10 });
   assert.equal(retail.rows.length, 1);
   assert.deepEqual(retail.rows.map((row) => row.business), ['Reliance Retail']);
   assert.equal(retail.zone_required,false,'Zone metadata does not restrict state-wide access');
+  assert.deepEqual(retail.zones, []);
   assert.ok(retail.rows.every((row) => row.store_code !== 'ST001' && row.store_code !== 'TH72-OTHER'));
 
   db.tables.reliance_retail_store_master.push({id:'tg-unzoned',store_code:'TGNEW',store_name:'New TG Retail',state:'TG',status:'Active',zone_id:null});
@@ -604,6 +605,27 @@ test('Retail FO search is state-wide while retaining optional Zone metadata', as
     () => searchRelianceRetailStores(db, { ...FO_PROFILE, role: 'KAM' }, {}),
     /Only FO users/,
   );
+});
+
+test('TG store picker finds an unzoned U192 without reading zones or honoring a stale zone', async () => {
+  const db = client();
+  db.tables.reliance_retail_zone_fo_assignments = [];
+  db.tables.reliance_retail_store_master.push(
+    { id: 'u192', store_code: 'U192', store_name: 'Dulapally', state: 'TG', status: 'Active', zone_id: null },
+    { id: 'u192-inactive', store_code: 'U192-OLD', state: 'TG', status: 'Inactive', zone_id: null },
+    { id: 'u192-external', store_code: 'U192-EX', state: 'TN', status: 'Active', zone_id: null },
+  );
+  const from = db.from.bind(db);
+  db.from = (table) => {
+    assert.notEqual(table, 'reliance_retail_zones', 'TG picker must not depend on zones');
+    assert.notEqual(table, 'reliance_retail_zone_fo_assignments', 'TG picker must not depend on FO-zone assignments');
+    return from(table);
+  };
+  const result = await searchRelianceRetailStores(db, FO_PROFILE, { q: 'U192', zone_id: 'stale-zone' });
+  assert.equal(result.zone_required, false);
+  assert.deepEqual(result.zones, []);
+  assert.deepEqual(result.rows.map(({store_code})=>store_code), ['U192']);
+  assert.equal(result.pagination.total, 1);
 });
 
 test('TN state stores paginate across Zones while PY remains a separate access scope', async () => {
@@ -681,7 +703,7 @@ test('TN future and ended Zone assignments do not restrict the assigned state',a
 test('Unauthorized zone and store requests are rejected without widening access', async () => {
   const db = client();
   await assert.rejects(
-    () => searchRelianceRetailStores(db, FO_PROFILE, { zone_id: 'zone-tn' }),
+    () => searchRelianceRetailStores(db, OTHER_FO_PROFILE, { zone_id: 'zone-tg' }),
     (error) => error.code === 'unauthorized_zone',
   );
   await assert.rejects(
