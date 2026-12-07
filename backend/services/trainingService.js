@@ -248,9 +248,18 @@ export async function getTrainingSession(client, profile, sessionId) {
     try { await loadAuthorizedTrainingSession(client, profile, sessionId, { editable: true }); canEdit = true; }
     catch (error) { if (![403, 409].includes(error.statusCode)) throw error; }
   }
+  const category = categoryRows[0] || null;
+  // Advertise the HK form only when this authorized FO session uses its saved evidence contract.
+  const usesHkSinglePage = canonicalTrainingRole(profile.role) === 'FO' && category?.code === 'hk'
+    && session.require_attendee_snapshot === false
+    && session.require_selected_topic_snapshot === true
+    && session.topic_evidence_policy_snapshot === 'required'
+    && session.require_group_photo_snapshot === false
+    && session.require_attendance_sheet_snapshot === false
+    && session.require_training_document_snapshot === false;
   return {
-    session: { ...session, can_edit: canEdit },
-    category: categoryRows[0] || null,
+    session: { ...session, can_edit: canEdit, ...(usesHkSinglePage ? { hk_training_policy: 'hk_single_page_v1' } : {}) },
+    category,
     training_type: typeRows[0] || null,
     store: {
       id: context.store.id,

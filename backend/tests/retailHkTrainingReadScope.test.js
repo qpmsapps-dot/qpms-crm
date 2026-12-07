@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { resolveRetailHkTrainingScope, isRetailHkTrainingReader } from '../services/retailTrainingReadScopeService.js';
 import { loadAuthorizedTrainingSession, resolveTrainingReadScope, RELIANCE_TRAINING_CLIENT_ID } from '../services/trainingAccessService.js';
-import { listTrainingSessions } from '../services/trainingService.js';
+import { getTrainingSession, listTrainingSessions } from '../services/trainingService.js';
 import { retailDashboard } from '../services/relianceRetailManagementService.js';
 import { retailCompletedTraining } from '../services/retailModuleReportService.js';
 import { createTrainingRouter } from '../routes/trainingRoutes.js';
@@ -156,4 +156,36 @@ test('HK HTTP list and detail use the verified read scope; missing assignments r
     const denied = await fetch(base+'/sessions'); assert.equal(denied.status,403);
     assert.equal((await denied.json()).code,'training_scope_unverified');
   } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('Retail FO HK session detail announces the single-page form without changing edit access', async () => {
+  const f = fixture();
+  const fo = f.tables.profiles[1];
+  const row = f.tables.training_sessions.find(s => s.id === 'canonical');
+  const category = f.tables.training_categories[0];
+  category.code = 'hk';
+  Object.assign(row, {
+    status: 'draft', attendance_id: 'attendance', site_visit_id: 'visit',
+    require_attendee_snapshot: false, require_selected_topic_snapshot: true,
+    topic_evidence_policy_snapshot: 'required', require_group_photo_snapshot: false,
+    require_attendance_sheet_snapshot: false, require_training_document_snapshot: false,
+  });
+  f.tables.fo_attendance = [{ id: 'attendance', employee_code: fo.employee_code, status: 'Active' }];
+  f.tables.fo_site_visits = [{ id: 'visit', attendance_id: 'attendance', employee_code: fo.employee_code, check_in_time: '2026-10-22T06:00:00Z' }];
+  const active = await getTrainingSession(f.client, fo, row.id);
+  assert.equal(active.session.hk_training_policy, 'hk_single_page_v1');
+  assert.equal(active.session.can_edit, true);
+  f.tables.fo_site_visits[0].check_out_time = '2026-10-22T07:00:00Z';
+  const closed = await getTrainingSession(f.client, fo, row.id);
+  assert.equal(closed.session.hk_training_policy, 'hk_single_page_v1');
+  assert.equal(closed.session.can_edit, false);
+  row.status = 'submitted';
+  assert.equal((await getTrainingSession(f.client, hk, row.id)).session.hk_training_policy, undefined);
+  row.require_group_photo_snapshot = true;
+  assert.equal((await getTrainingSession(f.client, fo, row.id)).session.hk_training_policy, undefined);
+  row.require_group_photo_snapshot = false;
+  category.code = 'technical_mep';
+  assert.equal((await getTrainingSession(f.client, fo, row.id)).session.hk_training_policy, undefined);
+  row.access_client_code = 'standalone';
+  await assert.rejects(() => getTrainingSession(f.client, fo, row.id), { code: 'cross_business_forbidden' });
 });
