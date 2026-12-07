@@ -16,6 +16,8 @@ test('monthly wizard validates the whole workbook, confirms import, retries iden
  const server=await createServer({configFile:false,envDir,cacheDir:path.join(envDir,'cache'),plugins:[react(),tailwindcss()],server:{host:'127.0.0.1',port:0,watch:{ignored:['**/outputs/**','**/artifacts/**','**/tmp/**']}},logLevel:'error'});
  await server.listen();await server.environments.client.warmupRequest('/src/main.jsx');await server.environments.client.waitForRequestsIdle();
  const browser=await chromium.launch({headless:true}),context=await browser.newContext({acceptDownloads:true}),page=await context.newPage();
+ // Keep December fixtures valid regardless of when CI runs; timers still run normally.
+ await page.clock.setFixedTime(new Date('2026-12-05T06:00:00.000Z'));
  const errors=[],imports=[];page.on('pageerror',e=>errors.push(e.message));
  let corrected=false;
  let role='CLEANING_SCHEDULE_WRITER',imported=false,invalid=false,first=true,manualMode=false,manualDone=false;
