@@ -382,74 +382,31 @@ function foMarkerColor(officer) {
   return isOperationallyActive(officer) ? "#10b981" : "#64748b";
 }
 
-function escapeMarkerAttribute(value) {
-  return String(value || "")
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
 function foMarkerIcon(officer) {
-  const color = foMarkerColor(officer);
-  const isActive = isOperationallyActive(officer);
-  const isSelected = officer.isSelected === true;
-  const rotation = Number(officer.heading || 0);
-  const imageUrl = firstNonEmptyText(
-    officer.avatarUrl,
-    officer.profileImageUrl,
-    officer.profile_image_url,
-    officer.metadata?.profile_image_url,
-  );
-  if (imageUrl) {
-    return L.divIcon({
-      className: "",
-      html: `
-        <div class="fo-map-avatar-marker ${isActive ? "fo-map-avatar-active" : "fo-map-avatar-inactive"} ${isSelected ? "fo-map-avatar-selected" : ""}" style="--marker-color:${color}; --marker-rotation:${rotation}deg;">
-          ${isActive ? '<span class="fo-bike-pulse"></span>' : ""}
-          <div class="fo-map-avatar-ring">
-            <img class="fo-map-avatar-img" src="${escapeMarkerAttribute(imageUrl)}" alt="" onerror="this.closest('.fo-map-avatar-marker').classList.add('fo-map-avatar-broken');" />
-            <span class="fo-map-avatar-fallback">
-              <span class="fo-bike-glyph">&#128757;</span>
-            </span>
-          </div>
-        </div>
-      `,
-      iconSize: [48, 48],
-      iconAnchor: [24, 24],
-      popupAnchor: [0, -20],
-    });
-  }
-  const bikeCore = `
-    <span class="fo-bike-core" style="transform: rotate(${rotation}deg);">
-      <span class="fo-bike-glyph">&#128757;</span>
-    </span>
-  `;
+  const active = isOperationallyActive(officer);
+  const selected = officer.isSelected === true;
+  const lastKnown = officer.lastKnownPin === true || !active;
+  const heading = Number(officer.heading);
+  const rotation = Number.isFinite(heading) ? heading % 360 : 0;
   return L.divIcon({
-    className: "",
-    html: `
-      <div class="fo-bike-marker ${isSelected ? "fo-bike-marker-selected" : ""}" style="--marker-color:${color};">
-        ${isActive ? '<span class="fo-bike-pulse"></span>' : ""}
-        ${bikeCore}
-      </div>
-    `,
-    iconSize: [48, 48],
-    iconAnchor: [24, 24],
-    popupAnchor: [0, -20],
+    className: "ops-map-marker-host",
+    html: `<span class="ops-map-marker ${lastKnown ? "ops-map-marker-last" : "ops-map-marker-active"} ${selected ? "ops-map-marker-selected" : ""}" aria-hidden="true">
+      <svg class="ops-map-bike" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate(${rotation}deg)">
+        <circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="m5 17 4-7 4 7h6l-4-10h-3M7 10h4"/>
+      </svg></span>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -16],
   });
 }
 
 function clusterMarkerIcon(count, color) {
   return L.divIcon({
-    className: "",
-    html: `
-      <div class="fo-cluster-marker" style="--marker-color:${color};">
-        <span>${count}</span>
-      </div>
-    `,
-    iconSize: [42, 42],
-    iconAnchor: [21, 21],
-    popupAnchor: [0, -18],
+    className: "ops-map-marker-host",
+    html: `<span class="ops-map-marker ops-map-cluster" style="--ops-cluster-color:${color};" aria-hidden="true">${count}</span>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -16],
   });
 }
 
@@ -2991,75 +2948,16 @@ function MapBackgroundClose({ onClose }) {
   return null;
 }
 
-function MapEmployeePopupRow({ label, value }) {
-  return (
-    <div className="flex justify-between gap-3">
-      <span className="text-slate-500">{label}</span>
-      <strong className="max-w-[150px] text-right font-bold text-slate-800">
-        {value || "--"}
-      </strong>
-    </div>
-  );
-}
-
 function MapEmployeePopupCard({ officer }) {
   const activeVisit = (officer.visits || []).find(isSiteVisitOpen);
-  const batteryLabel =
-    officer.battery === null || officer.battery === undefined
-      ? "--"
-      : `${officer.battery}%`;
-  const statusLabel =
-    officer.operationalStatusLabel ||
-    operationalStatusLabel(officer.operationalStatus);
-  const roleLabel = officer.designation || officer.role || "--";
-
+  const status = officer.operationalStatusLabel || operationalStatusLabel(officer.operationalStatus);
   return (
-    <div className="border-b border-slate-100 pb-2 text-xs last:border-b-0 dark:border-slate-700">
-      <div className="mb-2">
-        <p className="text-sm font-black text-slate-950">
-          {officer.name || "--"}
-        </p>
-        <p className="font-bold text-slate-500">
-          {officer.employeeCode || officer.foId || "--"}
-        </p>
-      </div>
-      <div className="space-y-1.5">
-        <MapEmployeePopupRow label="State" value={officer.state} />
-        <MapEmployeePopupRow label="Role" value={roleLabel} />
-        <MapEmployeePopupRow label="Business" value={officer.business} />
-        <MapEmployeePopupRow label="Battery" value={batteryLabel} />
-        <MapEmployeePopupRow label="Status" value={statusLabel} />
-        <MapEmployeePopupRow label="Last Seen" value={officer.lastSeen} />
-      </div>
-      <div className="mt-2 rounded-lg bg-slate-50 px-2 py-1.5">
-        <p className="text-[10px] font-black uppercase text-slate-400">
-          Active Site
-        </p>
-        {activeVisit ? (
-          <div className="mt-1 space-y-1 text-slate-600">
-            <p>
-              Site:{" "}
-              <strong className="text-slate-800">
-                {visitTitle(activeVisit)}
-              </strong>
-            </p>
-            <p>
-              Client:{" "}
-              <strong className="text-slate-800">
-                {visitClient(activeVisit)}
-              </strong>
-            </p>
-            <p>
-              Check-in:{" "}
-              <strong className="text-slate-800">
-                {formatDateTime(activeVisit.check_in_time)}
-              </strong>
-            </p>
-          </div>
-        ) : (
-          <p className="mt-1 font-bold text-slate-600">None</p>
-        )}
-      </div>
+    <div className="ops-marker-summary">
+      <strong>{officer.name || "—"}</strong>
+      <span className="ops-marker-id">{officer.employeeCode || officer.foId || "—"}</span>
+      <span className="ops-marker-status">{status}</span>
+      <span>{officer.lastSeen ? `Last seen ${officer.lastSeen}` : "No GPS timestamp"}</span>
+      {activeVisit ? <span className="ops-marker-site">{visitTitle(activeVisit)}</span> : null}
     </div>
   );
 }
@@ -3237,12 +3135,13 @@ function OperationsMap({
               ? clusterMarkerIcon(pin.officers.length, pin.color)
               : foMarkerIcon(pin.officers[0])
           }
+          title={pin.officers.length > 1 ? `${pin.officers.length} field officers` : pin.officers[0]?.name || "Field officer"}
           eventHandlers={{
             click: () => onSelectOfficer?.(pin.officers[0]?.id),
           }}
         >
           <Popup closeButton={!presenceOnly}>
-            <div className="ops-marker-card space-y-1.5 text-slate-700 dark:text-slate-200">
+            <div className="ops-marker-card space-y-1 text-slate-700 dark:text-slate-200">
               <p className="text-sm font-bold text-slate-950">
                 {pin.state.state}
               </p>
@@ -11573,6 +11472,25 @@ const OPERATIONS_FILTER_CARD = "ops-filters";
 const HK_PRESENCE_EMPTY = [];
 const HK_PRESENCE_API = "/api/reliance-retail/mis";
 
+function OperationsMappedVisits({ pins }) {
+  return <section className="ops-mapped-visits" aria-label="Mapped store visits">
+    <h3>Mapped store visits</h3>
+    {pins.length ? <ol>{pins.map((pin, index) => <li key={pin.id}>
+      <span className="ops-visit-index" aria-hidden="true">{index + 1}</span>
+      <div><strong>{pin.siteName || pin.storeCode || "Store visit"}</strong>
+        <p>{[pin.storeCode, pin.checkIn, pin.status].filter(Boolean).join(" · ")}</p></div>
+    </li>)}</ol> : <p>No mapped store visits in the selected date range.</p>}
+  </section>;
+}
+
+function OperationsBackToDirectory({ onClick }) {
+  return <div className="ops-selected-header">
+    <button type="button" className="focus-ring ops-back-button" onClick={onClick}>
+      <span aria-hidden="true">←</span> Back to Directory
+    </button>
+  </div>;
+}
+
 function OperationsWorkspaceHeader({ children }) {
   return <div className="ops-workspace-heading">
     <h1 className="text-xl font-black tracking-normal text-slate-950 dark:text-white sm:text-2xl">Operations Command Center</h1>
@@ -11895,7 +11813,11 @@ export function HkMisOperationsPresence() {
             {report?.state===state && !pins.length ? <p role="status" className="absolute bottom-5 left-5 z-[520] rounded-xl bg-white/95 px-4 py-3 text-xs font-semibold text-slate-700 shadow">{"No recorded GPS locations to show for these officers."}</p>:null}
           </div>
         </div>
-        <aside className={OPERATIONS_DIRECTORY}>
+        <aside className={OPERATIONS_DIRECTORY} aria-label={selectedVisible ? "Selected Officer Details" : "Operations Directory"}>
+          {selectedVisible ? <>
+            <OperationsBackToDirectory onClick={closeOfficer} />
+            <div className="ops-selected-scroll"><HkMisOfficerPanel officer={selectedVisible} onClose={closeOfficer} onHistory={()=>setDetailedOfficer(selected)} /></div>
+          </> : <>
           <div className={OPERATIONS_DIRECTORY_HEADER}>
             <div><h2 className="text-lg font-black text-slate-950 dark:text-white">Operations Directory</h2>
               <p className="mt-1 text-xs font-semibold text-slate-500">{filtered.length} field users</p></div>
@@ -11905,7 +11827,7 @@ export function HkMisOperationsPresence() {
             <Search className="absolute left-7 top-7 h-4 w-4 text-slate-400" />
             <input aria-label="Search field officers" placeholder="Search field officers" value={search} onChange={event=>setSearch(event.target.value)} className={OPERATIONS_DIRECTORY_SEARCH} />
           </label>
-          <HkMisOfficerPanel officer={selectedVisible} onClose={closeOfficer} onHistory={()=>setDetailedOfficer(selected)} />
+
           <div className={OPERATIONS_DIRECTORY_LIST}>
             {filtered.map(officer=><div key={officer.id} className="pb-1">
               <OfficerDirectoryRow officer={officer} selected={selected===officer.id} onSelect={()=>chooseOfficer(officer.id)} presenceOnly />
@@ -11915,6 +11837,7 @@ export function HkMisOperationsPresence() {
             </div>)}
             {report?.state===state && !filtered.length ? <p className="m-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm font-semibold text-slate-500">No field officers match these filters.</p>:null}
           </div>
+          </>}
         </aside>
       </div>
     </section>
@@ -13938,8 +13861,8 @@ export default function FOActivities() {
         </div>
       ) : null}
 
-      <section className={OPERATIONS_FILTER_CARD}>
-        <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto_auto_auto_auto]">
+      <section className={OPERATIONS_FILTER_CARD} aria-label="Filters and Operations Actions">
+        <div className="ops-filter-grid">
           <label>
             <span className="text-[11px] font-bold uppercase text-slate-500">
               From Date
@@ -14038,8 +13961,11 @@ export default function FOActivities() {
               Reset
             </button>
           </div>
+        </div>
+        <div className="ops-action-bar" aria-label="Operations actions">
           {!readOnlyDemo ? (
-            <>
+            <div className="ops-action-group" role="group" aria-label="Exports">
+              <span className="ops-action-label">Exports</span>
               {canExportOctober ? (
                 <div className="flex items-end">
                   <button type="button" onClick={exportOctoberClaimsPdf} disabled={octoberExportBusy}
@@ -14070,7 +13996,12 @@ export default function FOActivities() {
                   <Download className="h-4 w-4" /> {travelClaimPdfExportBusy ? "Generating..." : "Export Travel Claim PDF"}
                 </button>
               </div>
-              {canViewKmAudit ? (
+            </div>
+          ) : null}
+          {(!readOnlyDemo && canViewKmAudit) || canRunBatchKmRecalculation || canUseTemporarySwitchKm ? (
+            <div className="ops-action-group" role="group" aria-label="Admin Controls">
+              <span className="ops-action-label">Admin Controls</span>
+              {!readOnlyDemo && canViewKmAudit ? (
                 <div className="flex items-end">
                   <button
                     type="button"
@@ -14084,7 +14015,7 @@ export default function FOActivities() {
                   </button>
                 </div>
               ) : null}
-              {canViewKmAudit ? (
+              {!readOnlyDemo && canViewKmAudit ? (
                 <div className="flex items-end">
                   <button
                     type="button"
@@ -14096,8 +14027,6 @@ export default function FOActivities() {
                   </button>
                 </div>
               ) : null}
-            </>
-          ) : null}
           {canRunBatchKmRecalculation ? (
             <div className="flex items-end">
               <button
@@ -14125,6 +14054,8 @@ export default function FOActivities() {
                 <RefreshCw className={`h-4 w-4 ${switchKmRecalcBusy ? "animate-spin" : ""}`} />
                 {switchKmRecalcBusy ? "Temporary Switch KM..." : "Temporary Switch KM"}
               </button>
+            </div>
+          ) : null}
             </div>
           ) : null}
         </div>
@@ -14521,27 +14452,10 @@ export default function FOActivities() {
           </div>
           </div>
 
-          <aside className={OPERATIONS_DIRECTORY}>
-            <div className={OPERATIONS_DIRECTORY_HEADER}>
-              <div>
-                <h2 className="text-lg font-black text-slate-950 dark:text-white">
-                  Operations Directory
-                </h2>
-                <p className="mt-1 text-xs font-semibold text-slate-500">
-                  {filteredOfficers.length} field users
-                </p>
-              </div>
-              <Filter className="h-4 w-4 text-slate-400" />
-            </div>
-            <label className="relative block min-w-0 border-b border-slate-100 p-4 dark:border-slate-800">
-              <Search className="absolute left-7 top-7 h-4 w-4 text-slate-400" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={directorySearchPlaceholder}
-                className={OPERATIONS_DIRECTORY_SEARCH}
-              />
-            </label>
+          <aside className={OPERATIONS_DIRECTORY} aria-label={supportOfficer || routeOfficer ? "Selected Officer Details" : "Operations Directory"}>
+            {supportOfficer || routeOfficer ? <>
+              <OperationsBackToDirectory onClick={() => { setMapRouteOfficerId(null); closeSupportActions(); }} />
+              <div className="ops-selected-scroll">
             {fullTechnicalAccess ? (
               <FoSupportActionPanel
                 officer={supportOfficer || routeOfficer}
@@ -14590,6 +14504,29 @@ export default function FOActivities() {
                 siteVisitCount={(supportOfficer || routeOfficer)?.visits?.length || 0}
               />
             )}
+                {routeOfficer ? <OperationsMappedVisits pins={sitePins} /> : null}
+              </div>
+            </> : <>
+            <div className={OPERATIONS_DIRECTORY_HEADER}>
+              <div>
+                <h2 className="text-lg font-black text-slate-950 dark:text-white">
+                  Operations Directory
+                </h2>
+                <p className="mt-1 text-xs font-semibold text-slate-500">
+                  {filteredOfficers.length} field users
+                </p>
+              </div>
+              <Filter className="h-4 w-4 text-slate-400" />
+            </div>
+            <label className="relative block min-w-0 border-b border-slate-100 p-4 dark:border-slate-800">
+              <Search className="absolute left-7 top-7 h-4 w-4 text-slate-400" />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={directorySearchPlaceholder}
+                className={OPERATIONS_DIRECTORY_SEARCH}
+              />
+            </label>
             <div className={OPERATIONS_DIRECTORY_LIST}>
               {visualFilteredOfficers.map((officer) => (
                 <OfficerDirectoryRow
@@ -14611,6 +14548,7 @@ export default function FOActivities() {
             >
               View all employees <ChevronRight className="h-4 w-4" />
             </button>
+            </>}
           </aside>
         </div>
       </section>

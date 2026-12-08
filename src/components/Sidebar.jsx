@@ -378,7 +378,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
       >
         <div className={`border-b border-slate-100 px-5 py-4 dark:border-slate-800 ${collapsed ? "lg:px-2 lg:py-2" : ""}`}>
           <div className={`rounded-2xl border border-slate-100 bg-gradient-to-br from-white to-qpms-50/70 p-3 shadow-sm ring-1 ring-white/70 dark:border-slate-800 dark:from-slate-950 dark:to-qpms-900/10 dark:ring-white/5 ${collapsed ? "lg:grid lg:place-items-center lg:rounded-md lg:bg-none lg:p-1 lg:shadow-none" : ""}`}>
-            <Logo className={collapsed ? "h-10 w-10 lg:h-8 lg:w-8" : "h-10 w-10"} />
+            <Logo className={collapsed ? "h-10 w-10 lg:h-8 lg:w-8" : "h-10 w-10"} textClassName={collapsed ? "lg:hidden" : ""} />
           </div>
           {onToggleCollapse ? (
             <button type="button" onClick={onToggleCollapse} aria-expanded={!collapsed} aria-controls="qpms-sidebar-nav"
