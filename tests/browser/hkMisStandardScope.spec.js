@@ -6,6 +6,8 @@ const today=indiaToday();
 const stores=allowed.map((state,i)=>({id:'00000000-0000-4000-8000-00000000000'+(i+1),state,store_code:'AP00'+(i+1),store_name:'Fixture '+state,status:'Active'}));
 test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs',async({page})=>{
  const calls=[], faults=[];
+ const captures = process.env.OPS_STITCH_CAPTURE_DIR;
+ if (captures) await page.setViewportSize({width:1440,height:950});
  page.on('pageerror', e=>faults.push(e.message));
  await page.addInitScript(()=>{
   localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-hk',profileId:'synthetic-hk',name:'Synthetic HK MIS',role:'MIS_HK',rawRole:'MIS_HK',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
@@ -70,12 +72,20 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations')&&x.combined)).toBe(true);
  await expect(page.getByText('AP Live Officer',{exact:true})).toBeVisible();
  await expect(page.locator('.leaflet-marker-pane .leaflet-marker-icon')).toHaveCount(3);
+ await expect(page.locator('.ops-map .ops-map-marker')).toHaveCount(3);
+ await expect(page.locator('.ops-map .fo-bike-pulse')).toHaveCount(0);
+ if (captures) await page.screenshot({path:`${captures}/operations-overview-light.png`,fullPage:false});
+
  await expect(page.getByText('AP Actual Travel Today',{exact:true})).toBeVisible();
  await expect(page.getByText('19.75 km',{exact:true})).toBeVisible();
  await expect(page.getByText('2 of 4 officers measured',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:/^AP Last Known Officer/}).click();
+ await page.getByRole('complementary',{name:'Operations Directory'}).getByRole('button',{name:/^AP Last Known Officer/}).click();
  await expect(page.getByRole('region',{name:'Selected field officer'}).getByText('Last known location',{exact:true})).toBeVisible();
- const live=page.getByRole('button',{name:/^AP Live Officer/});
+ await expect(page.getByRole('complementary',{name:'Operations Directory'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Back to Directory'}).click();
+ await expect(page.getByRole('complementary',{name:'Operations Directory'})).toBeVisible();
+
+ const live=page.getByRole('complementary',{name:'Operations Directory'}).getByRole('button',{name:/^AP Live Officer/});
  await live.click();
  const details=page.getByRole('region',{name:'Selected field officer'});
  await expect(details.getByText('12.5 km',{exact:true})).toBeVisible();
@@ -85,6 +95,15 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(details.getByText('11.25 km',{exact:true})).toBeVisible();
  await expect.poll(()=>calls.some(x=>x.path.endsWith('/hk-standard/operations/route')&&x.combined)).toBe(true);
  await expect(page.locator('.leaflet-overlay-pane path').first()).toBeVisible();
+ await expect(page.getByRole('complementary',{name:'Selected Officer Details'})).toBeVisible();
+ if (captures) {
+  await page.screenshot({path:`${captures}/operations-selected-light.png`,fullPage:false});
+  await page.getByRole('button',{name:'Switch to dark mode'}).click();
+  await expect(page.locator('.ops-map .fo-map-dark')).toBeVisible();
+  await page.screenshot({path:`${captures}/operations-selected-dark.png`,fullPage:false});
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+ }
+
  const firstStop=page.getByTitle('Stop 1: First verified check-in', {exact:true});
  const secondStop=page.getByTitle('Stop 2: Second verified check-in', {exact:true});
  await expect(firstStop).toBeVisible();
