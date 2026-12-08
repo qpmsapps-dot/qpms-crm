@@ -1,6 +1,7 @@
 import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import { listDeliveredCleaningSchedules } from '../services/retailCleaningDeliveryService.js';
+import { retailFoStateKey } from '../services/retailFoStoreScope.js';
 import {
   completeClientDeepCleaningUpload,
   createClientDeepCleaningSubmission,
@@ -47,7 +48,14 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
         request.profile,
         request.query || {},
       );
-      response.json({ ok: true, ...result });
+      // Older TG pickers hide even eligible stores when the zone list is empty.
+      // This response-only option is not a real zone and grants no access.
+      const needsStateWideOption = retailFoStateKey(request.profile.state) === 'TG'
+        && result.zone_required === false && result.zones.length === 0;
+      const zones = needsStateWideOption
+        ? [{ id: 'STATE_WIDE', zone_code: 'ALL_STORES', zone_name: 'All Telangana stores', state: 'TG' }]
+        : result.zones;
+      response.json({ ok: true, ...result, zones });
     } catch (error) {
       safeClientDeepCleaningError(response, error);
     }

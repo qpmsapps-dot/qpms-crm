@@ -726,13 +726,22 @@ test('TN draft submission retains state authorization when its Zone assignment e
 
 test('Deep Cleaning store route enforces auth profile and paginated response shape', async () => {
   const db = client();
+  db.tables.reliance_retail_store_master.push({
+    id: 'store-u192', store_code: 'U192', store_name: 'Dulapally',
+    state: 'TG', status: 'Active', zone_id: null,
+  });
   const app = express();
   app.use(express.json());
   app.use('/api/client-deep-cleaning', createClientDeepCleaningRouter({
     requireAuth: (request, _response, next) => {
-      request.profile = request.headers.authorization === 'Bearer retail'
-        ? FO_PROFILE
-        : NON_RELIANCE_PROFILE;
+      request.profile = ({
+        retail: FO_PROFILE,
+        alias: { ...FO_PROFILE, state: 'Telangana' },
+        tn: OTHER_FO_PROFILE,
+        ka: { ...FO_PROFILE, state: 'KA' },
+        missing: { ...FO_PROFILE, state: '' },
+        other: NON_RELIANCE_PROFILE,
+      })[request.headers.authorization?.slice(7)];
       next();
     },
     getClient: () => db,
@@ -752,6 +761,31 @@ test('Deep Cleaning store route enforces auth profile and paginated response sha
     assert.equal(body.rows[0].business, 'Reliance Retail');
     assert.equal(body.zone_required,false, 'TG has state-wide store search without zonal restriction');
     assert.equal(body.pagination.limit, 1);
+
+    assert.deepEqual(body.zones, [
+      { id: 'STATE_WIDE', zone_code: 'ALL_STORES', zone_name: 'All Telangana stores', state: 'TG' },
+    ]);
+    const stores = (query, token) => fetch(`http://127.0.0.1:${port}/api/client-deep-cleaning/stores${query}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const aliased = await stores('?q=U192&zone_id=STATE_WIDE', 'alias');
+    assert.equal(aliased.status, 200);
+    const tgResult = await aliased.json();
+    assert.equal(tgResult.zone_required, false);
+    assert.deepEqual(tgResult.zones, body.zones);
+    assert.deepEqual(tgResult.rows.map(row => [row.store_code, row.zone_id]), [['U192', null]]);
+    const foreign = await (await stores('?q=TH72&zone_id=STATE_WIDE', 'retail')).json();
+    assert.deepEqual(foreign.rows, []);
+    const tnResult = await (await stores('', 'tn')).json();
+    assert.deepEqual(tnResult.zones.map(zone => zone.id), ['zone-tn']);
+    assert.equal((await stores('?zone_id=STATE_WIDE', 'tn')).status, 403);
+    const kaResult = await (await stores('', 'ka')).json();
+    assert.deepEqual(kaResult.zones, []);
+    const missingResult = await (await stores('', 'missing')).json();
+    assert.equal(missingResult.zone_required, true);
+    assert.deepEqual(missingResult.zones, []);
+    assert.deepEqual(missingResult.rows, []);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/client-deep-cleaning/stores`)).status, 401);
 
     const denied = await fetch(`http://127.0.0.1:${port}/api/client-deep-cleaning/stores`, {
       headers: { authorization: 'Bearer other' },
