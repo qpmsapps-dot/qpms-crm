@@ -2343,7 +2343,7 @@ function OfficerDirectoryRow({ officer, selected, onSelect, presenceOnly = false
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      className={`ops-officer focus-ring w-full rounded-lg border p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:hover:bg-slate-800/70 ${
+      className={`ops-officer focus-ring min-w-0 w-full rounded-lg border p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:hover:bg-slate-800/70 ${
         selected
           ? "border-qpms-300 bg-qpms-50/80 shadow-sm dark:border-qpms-700 dark:bg-qpms-500/10"
           : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
@@ -2362,7 +2362,7 @@ function OfficerDirectoryRow({ officer, selected, onSelect, presenceOnly = false
               </p>
             </div>
             <span
-              className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-black ${statusStyles.chip}`}
+              className={`ops-officer-status rounded-md px-2 py-1 text-[10px] font-black ${statusStyles.chip}`}
             >
               {presenceOnly ? officer.presenceLabel : operationalStatusLabel(officer.operationalStatus)}
             </span>
@@ -3021,7 +3021,7 @@ function OperationsMap({
   );
   const safeSitePins = useMemo(
     () =>
-      sitePins.flatMap((site) => {
+      (showSites && (!presenceOnly || allowPresenceSites) ? sitePins : []).flatMap((site) => {
         const coordinates = normalizeCoordinates(site.coordinates);
         if (!coordinates) {
           warnSkippedInvalidCoordinate({
@@ -3034,7 +3034,7 @@ function OperationsMap({
         }
         return [{ ...site, coordinates }];
       }),
-    [sitePins],
+    [sitePins, showSites, presenceOnly, allowPresenceSites],
   );
   const safeRouteLines = useMemo(
     () =>
@@ -3130,6 +3130,7 @@ function OperationsMap({
         <Marker
           key={pin.id}
           position={pin.coordinates}
+          zIndexOffset={2000}
           icon={
             pin.officers.length > 1
               ? clusterMarkerIcon(pin.officers.length, pin.color)
@@ -11986,7 +11987,7 @@ export default function FOActivities() {
   const [selectedActivitySubmissions, setSelectedActivitySubmissions] = useState([]);
   const [selectedActivityUploads, setSelectedActivityUploads] = useState([]);
   const [selectedActivityReloadToken, setSelectedActivityReloadToken] = useState(0);
-  const [showSiteMarkers, setShowSiteMarkers] = useState(true);
+  const [siteMarkersOverride, setSiteMarkersOverride] = useState(null);
   const [showRouteTrail, setShowRouteTrail] = useState(true);
   const [mapThemeOverride, setMapTheme] = useState(null);
   const mapTheme = mapThemeOverride ?? theme;
@@ -12913,6 +12914,18 @@ export default function FOActivities() {
     officers.find((officer) => officer.id === mapRouteOfficerId) ||
     null;
   const routeOfficer = selectedOfficer || mapRouteOfficer;
+  const showSiteMarkers = siteMarkersOverride ?? Boolean(routeOfficer);
+  const siteMarkersControl = (
+    <button
+      type="button"
+      aria-label="Show Site Markers"
+      aria-pressed={showSiteMarkers}
+      onClick={() => setSiteMarkersOverride(!showSiteMarkers)}
+      className="focus-ring ops-site-markers-control"
+    >
+      Site markers <span aria-hidden="true">{showSiteMarkers ? "On" : "Off"}</span>
+    </button>
+  );
   const shouldLoadRouteLogs = Boolean(
     mapRouteOfficer || (selectedOfficer && selectedRouteEvidenceOfficerId === selectedOfficer.id),
   );
@@ -14238,6 +14251,8 @@ export default function FOActivities() {
               <h2 className="text-lg font-black text-slate-950 dark:text-white">
                 Field Operations Map
               </h2>
+              <div className="ops-map-heading-actions">
+                {siteMarkersControl}
               <button
                 type="button"
                 onClick={() => setExpandedMap(true)}
@@ -14245,6 +14260,7 @@ export default function FOActivities() {
               >
                 <Maximize2 className="h-4 w-4" /> Full Screen Map
               </button>
+              </div>
             </div>
           <div className={OPERATIONS_MAP_HEIGHT}>
             <OperationsMap
@@ -14386,14 +14402,6 @@ export default function FOActivities() {
                         setMapCommand({ type: "fit-all", at: Date.now() })
                       }
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowSiteMarkers((value) => !value)}
-                      className="focus-ring flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
-                    >
-                      Show Site Markers{" "}
-                      <ToggleSwitch checked={showSiteMarkers} />
-                    </button>
                     <button
                       type="button"
                       onClick={() => setShowRouteTrail((value) => !value)}
@@ -14618,6 +14626,7 @@ export default function FOActivities() {
                   Field Operations Map
                 </h2>
                 <div className="flex items-center gap-2">
+                  {siteMarkersControl}
                   <button
                     type="button"
                     onClick={() =>

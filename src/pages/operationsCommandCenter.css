@@ -41,7 +41,7 @@
 .ops-directory > label { padding: 8px; }
 .ops-directory > label > svg { top: 19px; left: 20px; pointer-events: none; }
 .ops-directory > label > input { padding-block: 8px; }
-.ops-officer-list { min-height: 100px; max-height: 38vh; overflow: auto; display: grid; align-content: start; gap: 6px; padding: 8px; }
+.ops-officer-list { min-height: 100px; max-height: 38vh; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 6px; padding: 8px; }
 .ops-officer[aria-pressed=true] { border-color: var(--ops-focus); }
 .ops-officer:focus-visible, .ops-command button:focus-visible { outline: 2px solid var(--ops-focus); outline-offset: 2px; }
 .ops-marker-card { min-width: 174px; max-width: 224px; overflow-wrap: anywhere; }
@@ -103,3 +103,12 @@
 .ops-back-button { color: var(--ops-ink); }
 .ops-command .fo-site-marker::before { background: #4338ca; box-shadow: none; }
 .ops-command .fo-map-control { backdrop-filter: none; border-radius: 6px; }
+
+/* Constrain each officer card to the visible directory width. */
+.ops-officer-list > * { min-width: 0; }
+.ops-officer-status { flex: 0 1 auto; max-width: 46%; text-align: right; overflow-wrap: anywhere; }
+.ops-officer { overflow-wrap: anywhere; }
+.ops-map-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.ops-site-markers-control { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--ops-border); border-radius: 6px; padding: 6px 8px; color: var(--ops-ink); background: var(--ops-panel); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ops-site-markers-control span { border-radius: 4px; padding: 1px 4px; background: var(--ops-canvas); color: var(--ops-muted); }
+.ops-site-markers-control[aria-pressed=true] { border-color: var(--ops-focus); }
