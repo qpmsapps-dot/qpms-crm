@@ -147,14 +147,54 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  expect(faults).toEqual([]);
 });
 
+// Frontend admission isn't a data grant. These tests use mocked responses;
+// server role and geographic scope are verified separately.
+const commandCenterRoles = [
+ 'Admin','QPMS Admin','Developer','IT Admin','Management','MD','COO',
+ 'Executive Assistant','GM','Top Management','Business Head','South Head','Branch Head',
+];
+const rolesWithoutCommandCenter = ['FO','KAM','Operations Manager','MIS_MEPC','CENTRAL_MIS','MIS_OOS'];
+
+async function seedOperationsRole(page,role,summaryRequests=[]){
+ await page.addInitScript((testRole)=>{
+  localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-role',profileId:'synthetic-role',name:'Synthetic Operations',role:testRole,rawRole:testRole,state:'TN',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,is_demo:true,isDemoReadOnly:true,read_only:false}));
+  sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
+ },role);
+ await page.route('https://**',route=>route.abort());
+ await page.route('**/api/**',route=>{
+  const url=new URL(route.request().url());
+  if(url.pathname.endsWith('/fo/operations/summary')){
+   summaryRequests.push(Object.fromEntries(url.searchParams));
+   return route.fulfill({json:{ok:true,payable_km:42.5,petrol_amount:170,matching_attendance_count:3,matching_employee_count:2}});
+  }
+  return route.fulfill({json:{ok:true}});
+ });
+}
+
+for(const role of commandCenterRoles){
+ test(`approved frontend role reaches Operations layout: ${role}`,async({page})=>{
+  await seedOperationsRole(page,role);
+  await page.goto('/fo-activities');
+  await expect(page.locator('.ops-command').getByRole('heading',{name:'Operations Command Center'})).toBeVisible();
+  await expect(page.locator('.ops-map')).toBeVisible();
+ });
+}
+
+for(const role of rolesWithoutCommandCenter){
+ test(`existing role remains outside Command Center: ${role}`,async({page})=>{
+  const requests=[];
+  await seedOperationsRole(page,role,requests);
+  await page.goto('/fo-activities');
+  await expect(page).not.toHaveURL(/\/fo-activities$/);
+  await expect(page.locator('.ops-command')).toHaveCount(0);
+  expect(requests).toEqual([]);
+ });
+}
+
 for (const role of ['Admin', 'Branch Head']) {
  test(`Operations layout works for ${role} in light and dark`, async ({page}) => {
-  await page.addInitScript((testRole)=>{
-   localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-role',profileId:'synthetic-role',name:'Synthetic Operations',role:testRole,rawRole:testRole,state:'TN',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,is_demo:true,isDemoReadOnly:true,read_only:false}));
-   sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
-  },role);
-  await page.route('https://**',route=>route.abort());
-  await page.route('**/api/**',route=>route.fulfill({json:{ok:true}}));
+  const summaryRequests=[];
+  await seedOperationsRole(page,role,summaryRequests);
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/fo-activities');
   const workspace=page.locator('.ops-command');
@@ -163,6 +203,13 @@ for (const role of ['Admin', 'Branch Head']) {
   await expect(workspace.getByRole('heading',{name:'Operations Command Center'})).toBeVisible();
   await expect(map).toBeVisible();
   await expect(workspace.getByRole('heading',{name:'Operations Directory', exact:true})).toBeVisible();
+  await expect(workspace.locator('.ops-kpi').filter({hasText:'Payable KM'})).toContainText('42.5');
+  const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+  await workspace.getByLabel('From Date').fill(yesterday);
+  await workspace.getByLabel('To Date').fill(yesterday);
+  await workspace.getByRole('button',{name:'Apply',exact:true}).click();
+  await expect.poll(()=>summaryRequests.some(q=>q.date_from===yesterday&&q.date_to===yesterday)).toBe(true);
+
   expect((await map.boundingBox()).width).toBeGreaterThan((await directory.boundingBox()).width*2);
   const expand=page.getByRole('button',{name:'Expand sidebar'});
   const rail=page.locator('#qpms-sidebar-nav');
