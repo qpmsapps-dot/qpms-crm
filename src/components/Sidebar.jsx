@@ -9,6 +9,8 @@ import {
   Home,
   ListChecks,
   MapPinned,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -277,7 +279,7 @@ function navLabelForRole(item, user) {
   return 'Commercial Review';
 }
 
-export default function Sidebar({ isOpen, onClose }) {
+export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCollapse }) {
   const { user } = useAuth();
   const hospitalAccess = useHospitalTicketAccess();
   const location = useLocation();
@@ -372,31 +374,39 @@ export default function Sidebar({ isOpen, onClose }) {
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-200 bg-white transition-transform duration-300 dark:border-slate-800 dark:bg-slate-950 lg:static lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        } ${collapsed ? 'lg:w-16 lg:shrink-0' : ''}`}
       >
-        <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-          <div className="rounded-2xl border border-slate-100 bg-gradient-to-br from-white to-qpms-50/70 p-3 shadow-sm ring-1 ring-white/70 dark:border-slate-800 dark:from-slate-950 dark:to-qpms-900/10 dark:ring-white/5">
-            <Logo className="h-10 w-10" />
+        <div className={`border-b border-slate-100 px-5 py-4 dark:border-slate-800 ${collapsed ? "lg:px-2 lg:py-2" : ""}`}>
+          <div className={`rounded-2xl border border-slate-100 bg-gradient-to-br from-white to-qpms-50/70 p-3 shadow-sm ring-1 ring-white/70 dark:border-slate-800 dark:from-slate-950 dark:to-qpms-900/10 dark:ring-white/5 ${collapsed ? "lg:grid lg:place-items-center lg:rounded-md lg:bg-none lg:p-1 lg:shadow-none" : ""}`}>
+            <Logo className={collapsed ? "h-10 w-10 lg:h-8 lg:w-8" : "h-10 w-10"} />
           </div>
+          {onToggleCollapse ? (
+            <button type="button" onClick={onToggleCollapse} aria-expanded={!collapsed} aria-controls="qpms-sidebar-nav"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="focus-ring mt-2 hidden h-9 w-full items-center justify-center rounded-md border border-slate-200 text-slate-700 hover:bg-indigo-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 lg:flex">
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+          ) : null}
           {isDemoUser(user) ? (
-            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-black uppercase tracking-wide text-amber-800">
+            <div className={`mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-black uppercase tracking-wide text-amber-800 ${collapsed ? "lg:hidden" : ""}`}>
               Read-only demonstration access
             </div>
           ) : null}
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-4 py-5">
+        <nav id="qpms-sidebar-nav" className={`flex-1 space-y-5 overflow-y-auto px-4 py-5 ${collapsed ? "lg:space-y-2 lg:px-2 lg:py-2" : ""}`}>
           {visibleNavGroups.map((group) => (
             <div key={group.title} className="space-y-1">
-              <p className="px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500">{group.title}</p>
+              <p className={`px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500 ${collapsed ? "lg:hidden" : ""}`}>{group.title}</p>
               {group.items.map((item) => {
                 // Preserve OOS routes and code, but do not navigate into the
                 // incomplete tracker from the Retail sidebar.
                 if (item.to==='/reliance-retail/oos'||item.to==='/reliance-retail/mis/oos') {
                   return <div key={item.to} aria-disabled="true" title="OOS Tracker — Under development"
-                    className="flex cursor-default items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 dark:text-slate-600">
+                    aria-label="OOS Tracker — Under development" className={`flex cursor-default items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 dark:text-slate-600 ${collapsed ? "lg:justify-center lg:px-0" : ""}`}>
                     <item.icon className="h-5 w-5 shrink-0" strokeWidth={2.2}/>
-                    <span>OOS Tracker <small className="block text-[11px] font-medium">Under development</small></span>
+                    <span className={collapsed ? "lg:hidden" : undefined}>OOS Tracker <small className="block text-[11px] font-medium">Under development</small></span>
                   </div>;
                 }
                 const active = item.matchPrefix
@@ -411,15 +421,18 @@ export default function Sidebar({ isOpen, onClose }) {
                     key={item.to}
                     to={item.to}
                     onClick={onClose}
+                    aria-label={navLabelForRole(item, user)}
+                    title={collapsed ? navLabelForRole(item, user) : undefined}
                     className={[
+                      collapsed ? "lg:justify-center lg:rounded-md lg:px-0" : "",
                       'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition',
                       active
-                        ? 'bg-gradient-to-r from-qpms-700 to-qpms-500 text-white shadow-lg shadow-qpms-600/20'
+                        ? (collapsed ? 'bg-indigo-700 text-white' : 'bg-gradient-to-r from-qpms-700 to-qpms-500 text-white shadow-lg shadow-qpms-600/20')
                         : 'text-slate-600 hover:bg-qpms-50 hover:text-qpms-700 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-white',
                     ].join(' ')}
                   >
                     <item.icon className="h-5 w-5 shrink-0" strokeWidth={2.2} />
-                    <span>{navLabelForRole(item, user)}</span>
+                    <span className={collapsed ? "lg:hidden" : undefined}>{navLabelForRole(item, user)}</span>
                   </NavLink>
                 );
               })}

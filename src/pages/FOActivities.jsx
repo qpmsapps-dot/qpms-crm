@@ -59,6 +59,8 @@ import {
 import ExcelJS from "exceljs";
 import * as XLSX from "xlsx";
 import "leaflet/dist/leaflet.css";
+import { useOutletContext } from "react-router-dom";
+import "./operationsCommandCenter.css";
 import qpmsLogo from "../assets/qpms-logo.png";
 import { useAuth } from "../context/auth-context.js";
 import { usePageTitle } from "../hooks/usePageTitle.js";
@@ -2243,7 +2245,7 @@ function FleetKpi({ label, value, icon, tone = "blue", hint, loading = false, er
   };
 
   return (
-    <div className="flex min-h-[116px] rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-[0_10px_26px_rgba(15,23,42,0.06)] transition hover:border-qpms-200 hover:shadow-[0_14px_34px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900">
+    <div className="ops-kpi flex min-w-0">
       <div className="flex w-full items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="whitespace-normal text-[11px] font-semibold leading-tight text-slate-600 dark:text-slate-400">
@@ -2264,7 +2266,7 @@ function FleetKpi({ label, value, icon, tone = "blue", hint, loading = false, er
           ) : null}
         </div>
         <span
-          className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${tones[tone] || tones.blue}`}
+          className={`ops-kpi-icon grid h-8 w-8 shrink-0 place-items-center rounded-md ${tones[tone] || tones.blue}`}
         >
           <Icon className="h-5 w-5" />
         </span>
@@ -2383,7 +2385,8 @@ function OfficerDirectoryRow({ officer, selected, onSelect, presenceOnly = false
     <button
       type="button"
       onClick={onSelect}
-      className={`focus-ring m-0.5 w-[calc(100%-4px)] rounded-xl border px-3.5 py-3 text-left transition hover:border-qpms-200 hover:bg-qpms-50/40 dark:hover:bg-slate-800/70 ${
+      aria-pressed={selected}
+      className={`ops-officer focus-ring w-full rounded-lg border p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:hover:bg-slate-800/70 ${
         selected
           ? "border-qpms-300 bg-qpms-50/80 shadow-sm dark:border-qpms-700 dark:bg-qpms-500/10"
           : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
@@ -3011,7 +3014,7 @@ function MapEmployeePopupCard({ officer }) {
   const roleLabel = officer.designation || officer.role || "--";
 
   return (
-    <div className="border-b border-slate-100 pb-2 text-xs last:border-b-0">
+    <div className="border-b border-slate-100 pb-2 text-xs last:border-b-0 dark:border-slate-700">
       <div className="mb-2">
         <p className="text-sm font-black text-slate-950">
           {officer.name || "--"}
@@ -3059,6 +3062,18 @@ function MapEmployeePopupCard({ officer }) {
       </div>
     </div>
   );
+}
+
+// Leaflet keeps the initial MapContainer class after mounting. Sync appearance
+// on the existing instance so switching theme preserves zoom and selection.
+function OperationsMapAppearance({ dark }) {
+  const map = useMap();
+  useEffect(() => {
+    const container = map.getContainer();
+    container.classList.toggle("fo-map-dark", dark);
+    container.classList.toggle("fo-map-light", !dark);
+  }, [map, dark]);
+  return null;
 }
 
 function OperationsMap({
@@ -3164,6 +3179,7 @@ function OperationsMap({
         command={command}
         presenceOnly={presenceOnly}
       />
+      <OperationsMapAppearance dark={mapTheme === "dark"} />
       <MapBackgroundClose onClose={onCloseSelection} />
       {(!presenceOnly || allowPresenceRoute) && showRoutes
         ? safeRouteLines.map((route) => (
@@ -3226,7 +3242,7 @@ function OperationsMap({
           }}
         >
           <Popup closeButton={!presenceOnly}>
-            <div className="min-w-[240px] space-y-2 text-slate-700">
+            <div className="ops-marker-card space-y-1.5 text-slate-700 dark:text-slate-200">
               <p className="text-sm font-bold text-slate-950">
                 {pin.state.state}
               </p>
@@ -11544,21 +11560,21 @@ function useAnimatedOfficerMarkers(officers, selectedOfficerId, selectedRouteLog
   return animatedMarkers;
 }
 
-const OPERATIONS_SECTION = "overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_18px_46px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900";
-const OPERATIONS_GRID = "grid min-h-[700px] xl:grid-cols-[minmax(0,2.15fr)_minmax(360px,0.85fr)]";
-const OPERATIONS_MAP_HEADER = "flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3 dark:border-slate-800";
-const OPERATIONS_MAP_HEIGHT = "relative isolate h-[500px] overflow-hidden bg-sky-50 sm:h-[560px] lg:h-[640px] xl:h-[655px]";
-const OPERATIONS_DIRECTORY = "order-1 flex min-h-0 flex-col border-b border-slate-200 bg-white xl:order-2 xl:border-b-0 xl:border-l dark:border-slate-800 dark:bg-slate-900";
-const OPERATIONS_DIRECTORY_HEADER = "flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800";
-const OPERATIONS_DIRECTORY_LIST = "min-h-0 flex-1 space-y-2 overflow-y-auto p-2 xl:max-h-[540px]";
+const OPERATIONS_SECTION = "ops-workspace";
+const OPERATIONS_GRID = "ops-grid";
+const OPERATIONS_MAP_HEADER = "ops-panel-heading";
+const OPERATIONS_MAP_HEIGHT = "ops-map relative isolate overflow-hidden";
+const OPERATIONS_DIRECTORY = "ops-directory";
+const OPERATIONS_DIRECTORY_HEADER = "ops-panel-heading";
+const OPERATIONS_DIRECTORY_LIST = "ops-officer-list";
 const OPERATIONS_DIRECTORY_SEARCH = "w-full min-w-0 rounded-lg border border-slate-200 bg-white py-3 pl-10 pr-3 text-sm font-semibold text-slate-700 outline-none placeholder:text-slate-400 focus:border-qpms-400 focus:ring-2 focus:ring-qpms-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100";
-const OPERATIONS_FILTER_CARD = "rounded-xl border border-slate-200 bg-white p-3 shadow-[0_10px_28px_rgba(15,23,42,0.05)] dark:border-slate-800 dark:bg-slate-900";
+const OPERATIONS_FILTER_CARD = "ops-filters";
 
 const HK_PRESENCE_EMPTY = [];
 const HK_PRESENCE_API = "/api/reliance-retail/mis";
 
 function OperationsWorkspaceHeader({ children }) {
-  return <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+  return <div className="ops-workspace-heading">
     <h1 className="text-xl font-black tracking-normal text-slate-950 dark:text-white sm:text-2xl">Operations Command Center</h1>
     <div className="flex flex-wrap items-center gap-2">{children}</div>
   </div>;
@@ -11653,6 +11669,7 @@ function HkMisOfficerDetailsPage({officer,state,onBack}) {
 
 export function HkMisOperationsPresence() {
   usePageTitle("Operations");
+  const { theme = "light" } = useOutletContext() ?? {};
   const [access, setAccess] = useState(null);
   const [state, setState] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -11803,7 +11820,7 @@ export function HkMisOperationsPresence() {
     setMapCommand({type:"fit-all"});
   }
   const map = (full)=><OperationsMap key={state} pins={pins} sitePins={selectedSites} routeLines={currentRoute}
-    expanded={full} showSites={selectedSites.length>0} showRoutes={currentRoute.length>0} mapTheme="light" command={mapCommand}
+    expanded={full} showSites={selectedSites.length>0} showRoutes={currentRoute.length>0} mapTheme={theme} command={mapCommand}
     onSelectOfficer={chooseOfficer} onCloseSelection={selected?closeOfficer:undefined} presenceOnly allowPresenceRoute allowPresenceSites />;
   const selectedVisible=officers.find(officer=>officer.id===selected);
   const showTeamKm=apCombined||officers.some(o=>o.showTravelSummary);
@@ -11813,7 +11830,7 @@ export function HkMisOperationsPresence() {
   const recordedPetrol=visibleOnMap.filter(o=>o.petrolAmount!==null);
   const detailed=officers.find(officer=>officer.id===detailedOfficer && officer.showTravelSummary);
   if(detailed)return <HkMisOfficerDetailsPage key={`${state}-${detailed.id}`} officer={detailed} state={state} onBack={closeOfficer} />;
-  return <div className="space-y-3">
+  return <div className="ops-command">
     <OperationsWorkspaceHeader>
       <button className="focus-ring grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-qpms-700" type="button"
         aria-label="Refresh operations data" onClick={()=>setRefresh(n=>n+1)} disabled={!state}><RefreshCw className="h-4 w-4" /></button>
@@ -11850,7 +11867,7 @@ export function HkMisOperationsPresence() {
     </section>
     {loadError ? <p role="alert" className="text-sm font-semibold text-rose-700">{loadError}</p>:null}
     {!loadError && report?.state!==state ? <p role="status">Loading authorized Operations data…</p>:null}
-    <div className={`grid gap-3 sm:grid-cols-2 ${showTeamKm?"xl:grid-cols-7":"xl:grid-cols-4"}`}>
+    <div className="ops-kpis">
       <FleetKpi label="Total Field Users" value={officers.length} icon={UserRoundCheck} tone="blue" />
       <FleetKpi label="Active Today" value={officers.filter(o=>o.active).length} icon={RadioTower} tone="green" />
       <FleetKpi label="Online" value={officers.filter(o=>o.online).length} icon={Bike} tone="blue" />
@@ -11862,7 +11879,7 @@ export function HkMisOperationsPresence() {
     </div>
     <section className={OPERATIONS_SECTION}>
       <div className={OPERATIONS_GRID}>
-        <div className="order-2 min-w-0 xl:order-1">
+        <div className="min-w-0">
           <div className={OPERATIONS_MAP_HEADER}>
             <h2 className="text-lg font-black text-slate-950 dark:text-white">Field Operations Map</h2>
             <button className="focus-ring inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 shadow-sm" type="button" onClick={()=>setExpanded(true)}>
@@ -11912,6 +11929,7 @@ export function HkMisOperationsPresence() {
 
 export default function FOActivities() {
   usePageTitle("FO Activities");
+  const { theme = "light" } = useOutletContext() ?? {};
   const { user, session, authStatus, authError } = useAuth();
   const readOnlyDemo = isReadOnlyUser(user);
   const hasDemoBackendReadSession = authStatus === "ready" && isDemoUser(user) && !session?.access_token;
@@ -12047,7 +12065,8 @@ export default function FOActivities() {
   const [selectedActivityReloadToken, setSelectedActivityReloadToken] = useState(0);
   const [showSiteMarkers, setShowSiteMarkers] = useState(true);
   const [showRouteTrail, setShowRouteTrail] = useState(true);
-  const [mapTheme, setMapTheme] = useState("light");
+  const [mapThemeOverride, setMapTheme] = useState(null);
+  const mapTheme = mapThemeOverride ?? theme;
   const [mapControlsCollapsed, setMapControlsCollapsed] = useState(false);
   const [mapCommand, setMapCommand] = useState(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -13844,7 +13863,7 @@ export default function FOActivities() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="ops-command">
       <OperationsWorkspaceHeader>
         <button
               type="button"
@@ -14225,7 +14244,7 @@ export default function FOActivities() {
         ) : null}
       </section>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
+      <div className="ops-kpis">
         <FleetKpi
           label="Total Field Users"
           value={totalFieldUsers}
@@ -14283,7 +14302,7 @@ export default function FOActivities() {
 
       <section className={OPERATIONS_SECTION}>
         <div className={OPERATIONS_GRID}>
-          <div className="order-2 min-w-0 xl:order-1">
+          <div className="min-w-0">
             <div className={OPERATIONS_MAP_HEADER}>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">
                 Field Operations Map

@@ -9,6 +9,7 @@ import {retailMisRole,retailMisHome} from '../../backend/shared/retailMisAccess.
 
 export default function MainLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [operationsNavCollapsed, setOperationsNavCollapsed] = useState(true);
   const [theme, setTheme] = useState('light');
   const { user, session, authStatus, authError } = useAuth();
   const location = useLocation();
@@ -33,15 +34,16 @@ export default function MainLayout() {
     return <Navigate to={retailMisRole(user.rawRole||user.role)?retailMisHome(user.rawRole||user.role):'/dashboard'} replace />;
   }
 
-  const usesWideWorkspace = ['/fo-activities', '/dashboard', '/existing-business', '/tickets', '/hospital-ticketing', '/store-master', '/operations/hospital-feedback'].some((path) => location.pathname.startsWith(path));
+  const operationsWorkspace = ['/fo-activities', '/reliance-retail/operations'].includes(location.pathname.replace(/\/$/, ''));
+  const usesWideWorkspace = operationsWorkspace || ['/fo-activities', '/dashboard', '/existing-business', '/tickets', '/hospital-ticketing', '/store-master', '/operations/hospital-feedback'].some((path) => location.pathname.startsWith(path));
 
   return (
     <div className={`min-h-screen bg-slate-50 transition-colors dark:bg-slate-950 ${theme === 'dark' ? 'dark' : ''}`}>
       <div className="flex min-h-screen">
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} collapsed={operationsWorkspace && operationsNavCollapsed} onToggleCollapse={operationsWorkspace ? () => setOperationsNavCollapsed(value => !value) : undefined} />
         <div className="min-w-0 flex-1">
-          <Navbar onMenuClick={() => setSidebarOpen(true)} theme={theme} onThemeToggle={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))} />
-          <main className={usesWideWorkspace ? 'w-full px-3 py-4 sm:px-4 lg:px-5 xl:px-6' : 'mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-6 lg:px-8'}>
+          <Navbar onMenuClick={() => setSidebarOpen(true)} theme={theme} compact={operationsWorkspace} onThemeToggle={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))} />
+          <main className={operationsWorkspace ? 'ops-main w-full px-3 py-3 sm:px-4 lg:px-5' : usesWideWorkspace ? 'w-full px-3 py-4 sm:px-4 lg:px-5 xl:px-6' : 'mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-6 lg:px-8'}>
             {isDemoUser(user) ? (
               <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 shadow-sm">
                 <span className="mr-2 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-amber-800">
@@ -50,7 +52,7 @@ export default function MainLayout() {
                 Read-only demonstration access
               </div>
             ) : null}
-            <Outlet />
+            <Outlet context={{ theme }} />
           </main>
         </div>
       </div>

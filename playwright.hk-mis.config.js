@@ -16,6 +16,12 @@ export default {
   webServer: {
     ...base.webServer,
     reuseExistingServer: false,
-    env:{...base.webServer.env,VITE_RETAIL_HK_MIS_STANDARD_ENABLED:'true'},
+    env:{
+      ...base.webServer.env,
+      VITE_RETAIL_HK_MIS_STANDARD_ENABLED:'true',
+      // Loopback-only fixture: enables the Operations summary UI without real Auth.
+      VITE_SUPABASE_URL:'http://127.0.0.1:4998',
+      VITE_SUPABASE_ANON_KEY:'synthetic-local-fixture',
+    },
   },
 };
