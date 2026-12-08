@@ -1,0 +1,61 @@
+/* Stitch preview: scoped to Operations only. Reuse the existing app theme and controls. */
+.ops-command {
+  --ops-canvas: #f8fafc;
+  --ops-panel: #fff;
+  --ops-border: #e2e8f0;
+  --ops-ink: #0f172a;
+  --ops-muted: #475569;
+  --ops-focus: #4338ca;
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  color: var(--ops-ink);
+  font-variant-numeric: tabular-nums;
+}
+.dark .ops-command {
+  --ops-canvas: #0b1120;
+  --ops-panel: #111827;
+  --ops-border: #293548;
+  --ops-ink: #f1f5f9;
+  --ops-muted: #cbd5e1;
+  --ops-focus: #a5b4fc;
+}
+.ops-workspace-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ops-workspace-heading h1 { font-size: clamp(1.25rem, 2.4vw, 1.75rem); }
+.ops-workspace, .ops-filters, .ops-kpi { border: 1px solid var(--ops-border); background: var(--ops-panel); }
+.ops-workspace { overflow: hidden; border-radius: 12px; }
+.ops-filters { border-radius: 8px; padding: 8px 10px; }
+.ops-filters input, .ops-filters select { min-width: 0; height: 36px; border-color: var(--ops-border); }
+.dark .ops-filters input:not([type=checkbox]), .dark .ops-filters select { background: var(--ops-canvas); color: var(--ops-ink); }
+.ops-kpis { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ops-kpi { min-height: 73px; border-radius: 8px; padding: 9px; }
+.ops-kpi > div { gap: 6px; }
+.ops-kpi > div > div > div { margin-top: 5px; flex-wrap: wrap; gap: 4px; }
+.ops-kpi > div > div > div > p { font-size: clamp(1rem, 1.7vw, 1.42rem); overflow-wrap: anywhere; }
+.ops-kpi-icon svg { width: 16px; height: 16px; }
+.ops-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.ops-panel-heading { display: flex; min-height: 48px; padding: 8px 12px; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--ops-border); }
+.ops-panel-heading h2 { font-size: 15px; line-height: 1.25; }
+.ops-map { height: clamp(360px, 62vh, 660px); background: var(--ops-canvas); }
+.ops-directory { min-width: 0; display: flex; flex-direction: column; border-top: 1px solid var(--ops-border); background: var(--ops-panel); }
+.ops-directory > label { padding: 8px; }
+.ops-directory > label > svg { top: 19px; left: 20px; pointer-events: none; }
+.ops-directory > label > input { padding-block: 8px; }
+.ops-officer-list { min-height: 100px; max-height: 38vh; overflow: auto; display: grid; align-content: start; gap: 6px; padding: 8px; }
+.ops-officer[aria-pressed=true] { border-color: var(--ops-focus); }
+.ops-officer:focus-visible, .ops-command button:focus-visible { outline: 2px solid var(--ops-focus); outline-offset: 2px; }
+.ops-marker-card { min-width: 174px; max-width: 224px; overflow-wrap: anywhere; }
+.ops-command .leaflet-popup-content { margin: 10px 14px; }
+.dark .ops-command .leaflet-popup-content-wrapper, .dark .ops-command .leaflet-popup-tip { background: var(--ops-panel); color: var(--ops-ink); }
+.dark .ops-command .leaflet-popup-content :is(.text-slate-950, .text-slate-800, .text-slate-700) { color: var(--ops-ink); }
+.dark .ops-command .leaflet-popup-content :is(.text-slate-500, .text-slate-600) { color: var(--ops-muted); }
+.dark .ops-command .leaflet-popup-content .bg-slate-50 { background: var(--ops-canvas); }
+@media (min-width: 640px) { .ops-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1024px) {
+  .ops-grid { grid-template-columns: minmax(0, 72fr) minmax(278px, 28fr); }
+  .ops-directory { border-top: 0; border-left: 1px solid var(--ops-border); max-height: calc(clamp(360px, 62vh, 660px) + 48px); }
+  .ops-officer-list { max-height: none; }
+  .ops-directory > section[aria-label="Selected field officer"] { max-height: 40%; overflow: auto; }
+}
+@media (min-width: 1280px) { .ops-kpis:has(> :nth-child(7)) { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .ops-command .ops-officer { transition: none; } }

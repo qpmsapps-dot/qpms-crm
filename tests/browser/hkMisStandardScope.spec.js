@@ -59,6 +59,11 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  await expect(page.getByRole('heading',{name:'Operations Command Center',exact:true,level:1})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Field Operations Map',exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Operations Directory',exact:true})).toBeVisible();
+ await expect(page.locator('.ops-map .fo-map-light')).toBeVisible();
+ await page.getByRole('button',{name:'Switch to dark mode'}).click();
+ await expect(page.locator('.ops-map .fo-map-dark')).toBeVisible();
+ await page.getByRole('button',{name:'Switch to light mode'}).click();
+ await expect(page.locator('.ops-map .fo-map-light')).toBeVisible();
  const stateFilter=page.getByLabel('Operations state');
  await expect(stateFilter.locator('option')).toHaveText(['AP Combined',...allowed]);
  await expect(stateFilter).toHaveValue('ap-combined');
@@ -141,3 +146,39 @@ test('standard HK MIS routes keep both AP scopes and use only verified MIS APIs'
  expect(calls.filter(x=>/fo-activities|fo-dashboard|travel-claim|route-logs|fo-support/.test(x.path))).toEqual([]);
  expect(faults).toEqual([]);
 });
+
+for (const role of ['Admin', 'Branch Head']) {
+ test(`Operations layout works for ${role} in light and dark`, async ({page}) => {
+  await page.addInitScript((testRole)=>{
+   localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-role',profileId:'synthetic-role',name:'Synthetic Operations',role:testRole,rawRole:testRole,state:'TN',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,is_demo:true,isDemoReadOnly:true,read_only:false}));
+   sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
+  },role);
+  await page.route('https://**',route=>route.abort());
+  await page.route('**/api/**',route=>route.fulfill({json:{ok:true}}));
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/fo-activities');
+  const workspace=page.locator('.ops-command');
+  const map=workspace.locator('.ops-map');
+  const directory=workspace.locator('.ops-directory');
+  await expect(workspace.getByRole('heading',{name:'Operations Command Center'})).toBeVisible();
+  await expect(map).toBeVisible();
+  await expect(workspace.getByRole('heading',{name:'Operations Directory', exact:true})).toBeVisible();
+  expect((await map.boundingBox()).width).toBeGreaterThan((await directory.boundingBox()).width*2);
+  const expand=page.getByRole('button',{name:'Expand sidebar'});
+  const rail=page.locator('#qpms-sidebar-nav');
+  await expect(expand).toHaveAttribute('aria-expanded','false');
+  expect((await rail.boundingBox()).width).toBeLessThan(70);
+  await expand.click();
+  await expect(page.getByRole('button',{name:'Collapse sidebar'})).toHaveAttribute('aria-expanded','true');
+  expect((await rail.boundingBox()).width).toBeGreaterThan(220);
+  await page.getByRole('button',{name:'Collapse sidebar'}).click();
+  await page.getByRole('button',{name:'Switch to dark mode'}).click();
+  await expect(map.locator('.fo-map-dark')).toBeVisible();
+  await expect(workspace.locator('.ops-kpi').first()).toHaveCSS('background-color','rgb(17, 24, 39)');
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await expect(map.locator('.fo-map-light')).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  expect((await map.boundingBox()).y).toBeLessThan((await directory.boundingBox()).y);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+ });
+}
