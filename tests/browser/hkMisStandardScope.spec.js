@@ -174,7 +174,7 @@ const commandCenterRoles = [
 ];
 const rolesWithoutCommandCenter = ['FO','KAM','Operations Manager','MIS_MEPC','CENTRAL_MIS','MIS_OOS'];
 
-async function seedOperationsRole(page,role,summaryRequests=[]){
+async function seedOperationsRole(page,role,summaryRequests=[],dashboardFixture){
  await page.addInitScript((testRole)=>{
   localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-role',profileId:'synthetic-role',name:'Synthetic Operations',role:testRole,rawRole:testRole,state:'TN',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,is_demo:true,isDemoReadOnly:true,read_only:false}));
   sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
@@ -182,6 +182,7 @@ async function seedOperationsRole(page,role,summaryRequests=[]){
  await page.route('https://**',route=>route.abort());
  await page.route('**/api/**',route=>{
   const url=new URL(route.request().url());
+  if(dashboardFixture&&url.pathname.endsWith('/fo/operations/dashboard'))return route.fulfill({json:{ok:true,...dashboardFixture}});
   if(url.pathname.endsWith('/fo/operations/summary')){
    summaryRequests.push(Object.fromEntries(url.searchParams));
    return route.fulfill({json:{ok:true,payable_km:42.5,petrol_amount:170,matching_attendance_count:3,matching_employee_count:2}});
@@ -248,3 +249,42 @@ for (const role of ['Admin', 'Branch Head']) {
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
  });
 }
+
+test('overview prioritizes officer pins and long directory cards fit',async({page})=>{
+ const employee='TESTOPS00000000000000000000000000042',now=new Date().toISOString();
+ const officer='Synthetic Officer With An Extraordinarily Long Display Name';
+ const coords={latitude:13.0827,longitude:80.2707};
+ const attend={id:'shift-a',employee_code:employee,attendance_date:today,login_time:now,status:'Started'};
+ const marker={fo_user_id:employee,attendance_id:attend.id,last_seen_at:now,gps_updated_at:now,is_online:true,...coords};
+ const visit={id:'visit-a',fo_user_id:employee,employee_code:employee,attendance_id:attend.id,site_code:'TEST01',site_name:'Synthetic store',check_in_time:now,check_in_latitude:coords.latitude,check_in_longitude:coords.longitude,check_out_time:now,status:'Checked Out'};
+ await seedOperationsRole(page,'Admin',[],{
+  profiles:[{id:'test-profile',employee_code:employee,full_name:officer,role:'Field Officer',state:'TN',business:'Reliance Retail',is_active:true,status:'Active'}],
+  attendances:[attend],live_status:[marker],site_visits:[visit],
+ });
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/fo-activities');
+ const workspace=page.locator('.ops-command');
+ const map=workspace.locator('.ops-map');
+ const employeePin=map.locator('.ops-map-marker-host');
+ const sitePin=map.locator('.fo-site-marker').locator('..');
+ const directory=workspace.locator('.ops-officer-list');
+ const card=directory.locator('.ops-officer').filter({hasText:officer});
+ const chip=card.locator('.ops-officer-status');
+ await expect(card).toBeVisible();
+ await expect(employeePin).toHaveCount(1);
+ await expect(sitePin).toHaveCount(0);
+ const toggle=workspace.getByRole('button',{name:'Show Site Markers'});
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await toggle.click();
+ await expect(sitePin).toHaveCount(1);
+ expect(await employeePin.evaluate(el=>Number(getComputedStyle(el).zIndex))).toBeGreaterThan(await sitePin.evaluate(el=>Number(getComputedStyle(el).zIndex)));
+ await toggle.click();
+ await expect(sitePin).toHaveCount(0);
+ for(const width of [1920,1440,1024,390,320]){
+  await page.setViewportSize({width,height:900});
+  expect(await directory.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const bounds=await card.boundingBox();
+  const badge=await chip.boundingBox();
+  expect(badge.x+badge.width).toBeLessThanOrEqual(bounds.x+bounds.width);
+ }
+});
