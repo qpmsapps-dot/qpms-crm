@@ -1,3 +1,4 @@
+import { mobileAccessMeHandler } from './routes/mobileAccessMe.js';
 import {faultImportIdentity} from './services/faultTrackerPersistence.js';
 import {prepareRetailMisUser,saveRetailMisUser} from './services/retailMisUserManagement.js';
 import {scopedFaultTrackerReport} from './services/faultTrackerStoreScope.js';
@@ -6353,6 +6354,9 @@ app.put(
     }
   },
 );
+
+app.get('/api/mobile-access/me', requireSupabaseJwt,
+  mobileAccessMeHandler({ getClient: requireServiceRoleSupabase }));
 
 app.get('/api/profile/me', requireSupabaseJwt, (request, response) => {
   response.json({
