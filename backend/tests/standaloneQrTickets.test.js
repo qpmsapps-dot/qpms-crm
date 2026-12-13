@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
@@ -8,6 +9,9 @@ import {sanitizeTicketPhoto,sendStandaloneOtp} from '../routes/standaloneQrTicke
 const a='10000000-0000-0000-0000-000000000001',b='10000000-0000-0000-0000-000000000002',c='10000000-0000-0000-0000-000000000003';
 const q='10000000-0000-0000-0000-000000000004',r='10000000-0000-0000-0000-000000000005',sid='10000000-0000-0000-0000-000000000010';
 const phone='+919999999999';
+// Synthetic fixture only; the application always generates a random OTP.
+const officeTestCode='101010';
+const digestCode=(id,code)=>createHmac('sha256','isolated-test-fixture-key').update(`otp:${id}:${code}`).digest('hex');
 
 test('staging DB: contact, cooldown, delivery, OTP binding, and transactional receipt',async(t)=>{
  const db=new PGlite();t.after(()=>db.close());
@@ -20,8 +24,8 @@ test('staging DB: contact, cooldown, delivery, OTP binding, and transactional re
  await assert.rejects(db.query('select public.standalone_issue_otp($1,$2,$3,$4,$5)',[q,sid,phone,'recipient','digest']),{code:'42501'});
  await db.exec('reset role; set role service_role;');
  const call=async(name,args)=>(await db.query('select public.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as v',args)).rows[0].v;
- const issue=(id=q)=>call('standalone_issue_otp',[id,sid,phone,'recipient','digest']);
- const verify=(id=q,code='digest',recipient='recipient')=>call('standalone_verify_otp',[sid,id,recipient,code,'session']);
+ const issue=(id=q)=>call('standalone_issue_otp',[id,sid,phone,'recipient',digestCode(id,officeTestCode)]);
+ const verify=(id=q,code=officeTestCode,recipient='recipient')=>call('standalone_verify_otp',[sid,id,recipient,digestCode(id,code),'session']);
  assert.equal(await issue(),true);
  assert.equal(await issue(r),false);
  assert.equal(await verify(),false,'provider acceptance is required');
@@ -29,8 +33,8 @@ test('staging DB: contact, cooldown, delivery, OTP binding, and transactional re
  assert.equal(await verify(),false,'expired code cannot verify');
  await db.query("update public.standalone_otp_challenges set expires_at=now()+interval '5 minutes' where id=$1",[q]);
  await db.query('update public.standalone_otp_challenges set delivery_accepted=true where id=$1',[q]);
- assert.equal(await verify(q,'wrong'),false);
- assert.equal(await verify(q,'digest','wrong-recipient'),false);
+ assert.equal(await verify(q,'101011'),false);
+ assert.equal(await verify(q,officeTestCode,'wrong-recipient'),false);
  assert.equal(await verify(),true);
  assert.equal(await verify(),false);
  const submit=(service='HK',digest='same-payload',photo='/9j/2Q==')=>call('standalone_submit_ticket',[sid,'recipient','session',digest,service,'Issue details',photo]);
@@ -52,9 +56,9 @@ test('photo boundary decodes real images and rejects bogus bytes',async()=>{
 
 test('Meta sender sends a copy-code template to configured recipient using a stubbed provider',async()=>{
  let body;
- await sendStandaloneOtp({env:{STANDALONE_WA_PHONE_ID:'9999999',STANDALONE_WA_TOKEN:'test-only',STANDALONE_WA_API_VERSION:'v27.0',STANDALONE_WA_OTP_TEMPLATE:'pilot_otp'},phone,code:'012345',fetcher:async(_url,request)=>{
+ await sendStandaloneOtp({env:{STANDALONE_WA_PHONE_ID:'9999999',STANDALONE_WA_TOKEN:'test-only',STANDALONE_WA_API_VERSION:'v27.0',STANDALONE_WA_OTP_TEMPLATE:'pilot_otp'},phone,code:officeTestCode,fetcher:async(_url,request)=>{
   body=JSON.parse(request.body);return {ok:true,json:async()=>({messages:[{id:'synthetic'}]})};
  }});
  assert.equal(body.to,phone.slice(1));
- assert.equal(body.template.components[0].parameters[0].text,'012345');
+ assert.equal(body.template.components[0].parameters[0].text,officeTestCode);
 });
