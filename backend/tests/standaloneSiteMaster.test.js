@@ -5,7 +5,7 @@ import {PGlite} from '@electric-sql/pglite';
 import express from 'express';
 import {createStandaloneSiteMasterRouter,parseStandaloneSite} from '../routes/standaloneSiteMasterRoutes.js';
 const fo='10000000-0000-0000-0000-000000000001',ops='10000000-0000-0000-0000-000000000002',admin='10000000-0000-0000-0000-000000000003';
-const valid={name:'Altezza',branch:'Chennai',state:'TN',services:['HK','Security'],fo_profile_id:fo,ops_profile_id:ops};
+const valid={name:'Altezza',branch:'Chennai',state:'TN',services:['HK','Security'],client_contact_name:'Test Contact',client_whatsapp_e164:'+919999999999',fo_profile_id:fo,ops_profile_id:ops};
 test('validates the Tamil Nadu scope, basic and custom services, exclusions and distinct assignments',()=>{
  assert.deepEqual(parseStandaloneSite({...valid,services:['hk','Security','Events','events']}),{...valid,services:['HK','Security','events']});
  for(const bad of [{services:[]},{state:'KA'},{name:'PVR Marina Mall'},{name:'HDFC'},{name:'Jio'},{name:'Croma'},{fo_profile_id:ops}])assert.equal(parseStandaloneSite({...valid,...bad}),null);

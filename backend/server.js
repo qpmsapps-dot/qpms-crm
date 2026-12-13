@@ -1,3 +1,4 @@
+import { createStandaloneQrAdminRouter, createStandaloneQrPublicRouter } from './routes/standaloneQrTicketRoutes.js';
 import { createStandaloneSiteMasterRouter } from './routes/standaloneSiteMasterRoutes.js';
 import { mobileAccessMeHandler } from './routes/mobileAccessMe.js';
 import {faultImportIdentity} from './services/faultTrackerPersistence.js';
@@ -476,6 +477,12 @@ app.use(
 if (process.env.STANDALONE_SITE_MASTER_ENABLED === 'true') {
   app.use('/api/standalone/site-master', requireSupabaseJwt, requireUserManagementPermission,
     createStandaloneSiteMasterRouter({getClient:requireServiceRoleSupabase,isAdmin:isPlatformAdmin}));
+}
+
+if (process.env.STANDALONE_QR_TICKETS_ENABLED === 'true') {
+  app.use('/api/standalone/site-master', requireSupabaseJwt, requireUserManagementPermission,
+    createStandaloneQrAdminRouter({getClient:requireServiceRoleSupabase,isAdmin:isPlatformAdmin}));
+  app.use('/api/public/standalone/q',createStandaloneQrPublicRouter({getClient:requireServiceRoleSupabase}));
 }
 
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));

@@ -56,6 +56,7 @@ function retailPage(load) {
   };
 }
 
+const StandalonePublicTicket = retailPage(() => import('../pages/StandalonePublicTicket.jsx'));
 const StandaloneSiteMaster = retailPage(() => import('../pages/settings/StandaloneSiteMaster.jsx'));
 const RetailDashboard = retailPage(() => import('../pages/reliance-retail/RetailDashboard.jsx'));
 const RetailMisWorkspace = retailPage(() => import('../pages/reliance-retail/RetailMisWorkspace.jsx'));
@@ -102,6 +103,10 @@ const productionRoutes = [
       { path: 'login', element: <Login /> },
       { path: 'set-password', element: <SetPassword /> },
       { path: 'account-deletion', element: <AccountDeletion /> },
+      ...(import.meta.env.VITE_STANDALONE_QR_TICKETS_ENABLED === 'true' ? [
+        {path:'standalone/q/:token/verify',element:<StandalonePublicTicket verify key="verify"/>},
+        {path:'standalone/q/:token/raise-ticket',element:<StandalonePublicTicket key="raise"/>},
+      ] : []),
       { path: 'public-feedback', element: <PublicFeedbackScanInstruction /> },
       { path: 'public-feedback/q/:token', element: <PublicFeedbackQrPage /> },
       {

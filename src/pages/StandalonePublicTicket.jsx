@@ -1,0 +1,76 @@
+import {useEffect,useRef,useState} from 'react';
+import {useNavigate,useParams} from 'react-router-dom';
+
+const apiBase=(import.meta.env.VITE_API_URL||'http://localhost:4000').replace(/\/+$/,'');
+async function read(token,path='',body){
+ const r=await fetch(apiBase+'/api/public/standalone/q/'+encodeURIComponent(token)+path,{
+  method:body?'POST':'GET',...(body?{body:JSON.stringify(body),headers:{'Content-Type':'application/json'}}:{}),referrerPolicy:'no-referrer'
+ });
+ const data=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(data.message||'Could not complete the request. Try again.');
+ return data;
+}
+const field='mt-1 block w-full rounded-xl border border-slate-300 bg-white p-3';
+const blue='rounded-xl bg-blue-700 px-4 py-3 font-semibold text-white disabled:opacity-50';
+export default function StandalonePublicTicket({verify}){
+ const {token}=useParams(),navigate=useNavigate();
+ const [site,setSite]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [challenge,setChallenge]=useState(''),[time,setTime]=useState(0),[code,setCode]=useState('');
+ const [receipt,setReceipt]=useState(null),[photo,setPhoto]=useState(null),[preview,setPreview]=useState('');
+ const [copied,setCopied]=useState(false),pending=useRef(false);
+ const k='standalone:verification:'+token;
+ useEffect(()=>{let active=true;read(token).then(d=>{if(active)setSite(d);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[token]);
+ useEffect(()=>{if(!photo){setPreview('');return;}const url=URL.createObjectURL(photo);setPreview(url);return()=>URL.revokeObjectURL(url);},[photo]);
+ useEffect(()=>{if(time<1)return;const t=setTimeout(()=>setTime(time-1),1000);return()=>clearTimeout(t);},[time]);
+ useEffect(()=>{if(!verify&&!sessionStorage.getItem(k))navigate('../verify',{relative:'path',replace:true});},[verify,k,navigate]);
+ async function action(fn){if(pending.current)return;pending.current=true;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{pending.current=false;setBusy(false);}}
+ async function send(){
+  await action(async()=>{const r=await read(token,'/request',{});setChallenge(r.challenge);setCode('');setTime(r.resend_after_seconds);});
+ }
+ async function confirm(e){
+  e.preventDefault();await action(async()=>{const r=await read(token,'/verify',{challenge,code});sessionStorage.setItem(k,r.verification);navigate('../raise-ticket',{relative:'path'});});
+ }
+ async function submit(e){
+  e.preventDefault();const f=new FormData(e.currentTarget);
+  await action(async()=>{
+    const verification=sessionStorage.getItem(k);
+    if(!verification)throw Error('Verify on WhatsApp first.');
+    if(!photo?.size||photo.size>5_000_000)throw Error('Choose a photo of 5 MB or less.');
+    const encoded=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>fail(Error('The photo could not be read.'));r.readAsDataURL(photo);});
+    const result=await read(token,'/ticket',{verification,service:f.get('service'),issue:f.get('issue'),photo:encoded});
+    setReceipt(result);sessionStorage.removeItem(k);
+  });
+ }
+ return <main className="min-h-screen bg-slate-100 px-4 py-8 text-slate-900">
+  <section className="mx-auto max-w-lg space-y-4 rounded-3xl bg-white p-6 shadow-lg">
+   <header><strong>myQPMS</strong><h1 className="mt-2 text-2xl font-bold">{receipt?'Ticket submitted':verify?'Verify with WhatsApp':'Raise a Ticket'}</h1></header>
+   {site&&<p className="rounded-xl bg-blue-50 p-3"><b>Site:</b> {site.name}</p>}
+   {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-red-900">{error}{!verify&&<> <a className="underline" href={'/standalone/q/'+encodeURIComponent(token)+'/verify'}>Verify again</a></>}</p>}
+   {!site&&!error&&<p role="status">Opening the site…</p>}
+   {site&&(receipt?<div className="space-y-3" role="status">
+     <p className="text-green-800">Your ticket and photo were saved.</p>
+     <p>Ticket reference: <strong className="break-all">{receipt.ticket}</strong></p>
+     <p>Service: {receipt.service} · Status: Open</p>
+     <button type="button" className={blue} onClick={async()=>{try{await navigator.clipboard.writeText(receipt.ticket);setCopied(true);}catch{setCopied(false);}}}>{copied?'Copied':'Copy reference'}</button>
+     <p>Keep this reference for follow-up.</p>
+   </div>:verify?<div className="space-y-4">
+     <p>Request a code for the approved site contact ending in {site.whatsapp_last4}.</p>
+     <button type="button" className={blue} disabled={busy||time>0} onClick={send}>
+      {challenge?time>0?'Resend in '+time+'s':'Resend Code':'Send WhatsApp Code'}
+     </button>
+     {challenge&&<form className="space-y-3" onSubmit={confirm}>
+      <p role="status">Code requested. It expires in five minutes.</p>
+      <label className="block">6-digit code<input className={field} autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,''))} required/></label>
+      <button className={blue} disabled={busy}>Verify &amp; Continue</button>
+     </form>}
+    </div>:<form onSubmit={submit} className="space-y-4"><fieldset disabled={busy} className="space-y-4">
+     <p>WhatsApp verified. This verification allows one ticket.</p>
+     <label className="block">Service<select name="service" className={field} defaultValue="" required><option value="" disabled>Select a service</option>{site.services.map(s=><option key={s}>{s}</option>)}</select></label>
+     <label className="block">Describe the issue<textarea name="issue" className={field} required rows={4} maxLength={700}/></label>
+     {preview&&<img src={preview} alt="Selected issue photo" className="max-h-40 rounded-xl"/>}
+     <label className="block">{photo?'Replace photo':'Upload photo'}<input className={field} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setPhoto(e.target.files?.[0]??null)} required/></label>
+     <button className={blue}>{busy?'Submitting…':error?'Retry submission':'Submit Ticket'}</button>
+   </fieldset></form>)}
+  </section>
+ </main>;
+}
