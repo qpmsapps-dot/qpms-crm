@@ -57,6 +57,7 @@ function retailPage(load) {
 }
 
 const StandalonePublicTicket = retailPage(() => import('../pages/StandalonePublicTicket.jsx'));
+const StandaloneTickets = retailPage(() => import('../pages/StandaloneTickets.jsx'));
 const StandaloneSiteMaster = retailPage(() => import('../pages/settings/StandaloneSiteMaster.jsx'));
 const RetailDashboard = retailPage(() => import('../pages/reliance-retail/RetailDashboard.jsx'));
 const RetailMisWorkspace = retailPage(() => import('../pages/reliance-retail/RetailMisWorkspace.jsx'));
@@ -174,6 +175,7 @@ const productionRoutes = [
           { path: 'settings', element: <Settings /> },
           { path: 'settings/access-management/field-operations', element: <FieldOperationsAccess /> },
           { path: 'settings/user-management', element: <UserManagement /> },
+          ...(import.meta.env.VITE_STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' ? [{path:'standalone/tickets',element:<StandaloneTickets/>}] : []),
           ...(import.meta.env.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' ? [{path:'standalone/site-master',element:<StandaloneSiteMaster/>}] : []),
           { path: 'settings/user-management/client-ticketing', element: <ClientTicketingManagement /> },
           { path: 'settings/hospital-feedback/qr-generator', element: <HospitalFeedbackQrGenerator /> },

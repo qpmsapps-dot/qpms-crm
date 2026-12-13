@@ -64,6 +64,7 @@ function profileToUser(profile, sessionUser) {
     role,
     rawRole: profile?.role || role,
     business: profile?.business || metadata.business || '',
+    state: profile?.state || '',
     designation: profile?.designation || metadata.designation || '',
     department: profile?.department || metadata.department || '',
     employeeCode: profile?.employee_code || profile?.username || '',
