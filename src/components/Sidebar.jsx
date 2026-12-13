@@ -344,7 +344,15 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
       },
     ]
     : authorizedNavGroups;
-  const visibleNavGroups = navGroups.map((group) => ({
+  const standaloneSiteMaster = !retailWorkspace && !isDemoUser(user) &&
+    import.meta.env.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' &&
+    canAccessNavRoute(user, '/standalone/site-master') && isPlatformAdmin(user);
+  const workspaceNavGroups = standaloneSiteMaster ? [
+    ...navGroups.slice(0, 1),
+    { title: 'Standalone', items: [{ label: 'Site Master', to: '/standalone/site-master', icon: Store }] },
+    ...navGroups.slice(1),
+  ] : navGroups;
+  const visibleNavGroups = workspaceNavGroups.map((group) => ({
     ...group,
     items: group.items.filter((item) => {
       const routePath = item.to.split('?')[0];

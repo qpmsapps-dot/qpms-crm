@@ -295,6 +295,7 @@ export function canAccessRoute(user, pathname) {
   const mis=retailMisRole(user.rawRole||user.role);
   if(mis)return pathname==='/profile'||Boolean(RETAIL_MIS_MODULES[mis].includes(retailMisRouteModule(pathname)))||(isHkStandardView(user)&&Object.values(hkMisStandardRoutes).includes(pathname));
   if(pathname==='/settings/retail-mis-access')return isPlatformAdmin(user)&&RETAIL_MIS_ONBOARDING_ADMINS.some(a=>user.profileId===a.profile_id&&user.id===a.auth_user_id&&user.employeeCode===a.employee_code);
+  if (pathname === '/standalone/site-master') return viteEnv.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' && isPlatformAdmin(user);
   if (isPlatformAdmin(user)) return true;
   // Navigation only. Verified database role plus explicit state grants decide access.
   if (pathname==='/reliance-retail/mis/oos'&&isOos12Specialist({role:user.rawRole||user.role,business:user.business})) return true;

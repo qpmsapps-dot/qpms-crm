@@ -169,7 +169,7 @@ const productionRoutes = [
           { path: 'settings', element: <Settings /> },
           { path: 'settings/access-management/field-operations', element: <FieldOperationsAccess /> },
           { path: 'settings/user-management', element: <UserManagement /> },
-          ...(import.meta.env.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' ? [{path:'settings/standalone-site-master',element:<StandaloneSiteMaster/>}] : []),
+          ...(import.meta.env.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' ? [{path:'standalone/site-master',element:<StandaloneSiteMaster/>}] : []),
           { path: 'settings/user-management/client-ticketing', element: <ClientTicketingManagement /> },
           { path: 'settings/hospital-feedback/qr-generator', element: <HospitalFeedbackQrGenerator /> },
           { path: 'operations/hospital-feedback/dashboard', element: <HospitalFeedbackDashboard /> },
