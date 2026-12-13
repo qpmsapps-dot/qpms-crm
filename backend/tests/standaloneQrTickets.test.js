@@ -25,6 +25,9 @@ test('staging DB: contact, cooldown, delivery, OTP binding, and transactional re
  assert.equal(await issue(),true);
  assert.equal(await issue(r),false);
  assert.equal(await verify(),false,'provider acceptance is required');
+ await db.query("update public.standalone_otp_challenges set delivery_accepted=true, expires_at=now()-interval '1 second' where id=$1",[q]);
+ assert.equal(await verify(),false,'expired code cannot verify');
+ await db.query("update public.standalone_otp_challenges set expires_at=now()+interval '5 minutes' where id=$1",[q]);
  await db.query('update public.standalone_otp_challenges set delivery_accepted=true where id=$1',[q]);
  assert.equal(await verify(q,'wrong'),false);
  assert.equal(await verify(q,'digest','wrong-recipient'),false);
