@@ -2,6 +2,8 @@ import { createStandaloneQrAdminRouter, createStandaloneQrPublicRouter } from '.
 import { createStandaloneTicketOperationsRouter } from './routes/standaloneTicketOperationsRoutes.js';
 import { createStandaloneSiteMasterRouter } from './routes/standaloneSiteMasterRoutes.js';
 import { mobileAccessMeHandler } from './routes/mobileAccessMe.js';
+import { requireStandaloneMobileTicketAccess, requireStandaloneWebTicketAccess,
+  standaloneMobileTicketCapability } from './routes/standaloneMobileAccess.js';
 import {faultImportIdentity} from './services/faultTrackerPersistence.js';
 import {prepareRetailMisUser,saveRetailMisUser} from './services/retailMisUserManagement.js';
 import {scopedFaultTrackerReport} from './services/faultTrackerStoreScope.js';
@@ -487,8 +489,13 @@ if (process.env.STANDALONE_QR_TICKETS_ENABLED === 'true') {
 }
 
 if (process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true') {
-  app.use('/api/standalone/tickets', requireSupabaseJwt,
+  app.use('/api/standalone/tickets', requireSupabaseJwt, requireStandaloneWebTicketAccess,
     createStandaloneTicketOperationsRouter({getClient:requireServiceRoleSupabase}));
+  if (process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true') {
+    app.use('/api/mobile/standalone/tickets', requireSupabaseJwt,
+      requireStandaloneMobileTicketAccess({getClient:requireServiceRoleSupabase}),
+      createStandaloneTicketOperationsRouter({getClient:requireServiceRoleSupabase}));
+  }
 }
 
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
@@ -6375,7 +6382,11 @@ app.put(
 );
 
 app.get('/api/mobile-access/me', requireSupabaseJwt,
-  mobileAccessMeHandler({ getClient: requireServiceRoleSupabase }));
+  mobileAccessMeHandler({
+    getClient: requireServiceRoleSupabase,
+    ticketCapability: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
+      process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true' ? standaloneMobileTicketCapability : undefined,
+  }));
 
 app.get('/api/profile/me', requireSupabaseJwt, (request, response) => {
   response.json({

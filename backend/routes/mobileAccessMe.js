@@ -33,14 +33,22 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
   return data;
 }
 
-export function mobileAccessMeHandler({ getClient }) {
+export function mobileAccessMeHandler({ getClient, ticketCapability }) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
       if (!uuid(req.authUser?.id)) throw failure(401, 'mobile_auth_required');
       if (Object.keys(req.query || {}).length) throw failure(400, 'mobile_access_invalid_query');
-      const access = await resolveMobileAccessMe(getClient(), req.authUser);
-      return res.json({ ok: true, access });
+      const client = getClient();
+      const access = await resolveMobileAccessMe(client, req.authUser);
+      // A ticket database failure closes just the optional Tickets tab. It must
+      // not block admission to the existing non-ticket mobile features.
+      let capability;
+      if (ticketCapability) {
+        try { capability = await ticketCapability(client, req.profile, access); }
+        catch { capability = { can_view: false, can_update: false }; }
+      }
+      return res.json({ ok: true, access: capability ? { ...access, standalone_tickets: capability } : access });
     } catch (error) {
       const status = [400, 401, 403, 503].includes(error.status) ? error.status : 503;
       return res.status(status).json({

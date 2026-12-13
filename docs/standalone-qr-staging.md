@@ -23,3 +23,9 @@ All routes require the existing Supabase JWT and the current active TN Standalon
 ## Standalone Tickets dashboard
 
 Enable `VITE_STANDALONE_TICKET_OPERATIONS_ENABLED` on the staging frontend only after the operations API is enabled. **Standalone → Tickets** is visible to existing web-enabled Tamil Nadu Standalone Field Officers and Operations Managers. It does not grant web access or broaden site assignments. Use the database/API tests for the permission boundary and verify the browser workflow with both genuinely authenticated staging roles. The site/contact admin screen remains separate.
+
+## Mobile Tickets handoff (staging only)
+
+Keep `STANDALONE_MOBILE_TICKETS_ENABLED` off until the operations SQL and the existing mobile admission registry are verified in staging. With both operations/mobile flags on, `GET /api/mobile-access/me` adds `access.standalone_tickets: {can_view, can_update}`. Use the existing `access.expires_at`; missing, false or expired means hide the mobile tab. An eligible FO with a current site assignment can see the tab even when the site has zero tickets. No new database migration is needed for this gate: it uses `standalone_actor_sites` from the operations SQL.
+
+Mobile uses `/api/mobile/standalone/tickets` with the same ticket paths and payloads as web. Each mobile request checks current registry admission and verified identity/site assignment again. The existing web path `/api/standalone/tickets` separately requires current web access. Removing mobile access does not withdraw a separately authorized web grant. Check that an assigned FO with web disabled can use mobile only, an assigned Ops Manager cannot write, and revoking mobile admission denies subsequent list/photo/write requests with the same still-valid token. Do not add a production grant just to make the test work.

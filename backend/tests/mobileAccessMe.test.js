@@ -82,7 +82,7 @@ test('missing RPC and network errors return sanitized 503; permission denial sta
 });
 test('server mounts only GET me with existing JWT middleware', () => {
   const source = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-  assert.match(source, /app\.get\('\/api\/mobile-access\/me', requireSupabaseJwt,\s*mobileAccessMeHandler\(\{ getClient: requireServiceRoleSupabase \}\)\)/);
+  assert.match(source, /app\.get\('\/api\/mobile-access\/me', requireSupabaseJwt,\s*mobileAccessMeHandler\(\{/);
 });
 
 test('mobile access mount is adjacent to the existing profile GET route', () => {
@@ -90,6 +90,6 @@ test('mobile access mount is adjacent to the existing profile GET route', () => 
   const start = source.indexOf("app.get('/api/mobile-access/me'");
   const end = source.indexOf("app.get('/api/profile/me'");
   assert.ok(start >= 0 && end > start);
-  assert.equal(source.slice(start, end).trim(), "app.get('/api/mobile-access/me', requireSupabaseJwt,\n  mobileAccessMeHandler({ getClient: requireServiceRoleSupabase }));");
+  assert.match(source.slice(start, end), /getClient: requireServiceRoleSupabase/);
   assert.equal(source.split("app.get('/api/mobile-access/me'").length, 2);
 });
