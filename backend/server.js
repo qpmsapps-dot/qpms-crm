@@ -1,3 +1,4 @@
+import { createStandaloneSiteMasterRouter } from './routes/standaloneSiteMasterRoutes.js';
 import { mobileAccessMeHandler } from './routes/mobileAccessMe.js';
 import {faultImportIdentity} from './services/faultTrackerPersistence.js';
 import {prepareRetailMisUser,saveRetailMisUser} from './services/retailMisUserManagement.js';
@@ -471,6 +472,11 @@ app.use(
     getClient: requireServiceRoleSupabase,
   }),
 );
+
+if (process.env.STANDALONE_SITE_MASTER_ENABLED === 'true') {
+  app.use('/api/standalone/site-master', requireSupabaseJwt, requireUserManagementPermission,
+    createStandaloneSiteMasterRouter({getClient:requireServiceRoleSupabase,isAdmin:isPlatformAdmin}));
+}
 
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
 
