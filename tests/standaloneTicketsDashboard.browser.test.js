@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chromium} from '@playwright/test';
 import {createServer} from 'vite';
-import {canAccessRoute,canSeeStandaloneTickets} from '../src/utils/authRoles.js';
+import {canAccessNavRoute,canAccessRoute,canSeeStandaloneTickets} from '../src/utils/authRoles.js';
 
 const user={profileId:'fixture',authProvider:'supabase',isActive:true,status:'Active',webAccessEnabled:true,rawRole:'FO',business:'Standalone',state:'TN'};
 test('Standalone dashboard navigation adds no permissions',()=>{
@@ -13,6 +13,28 @@ test('Standalone dashboard navigation adds no permissions',()=>{
  }
  assert.equal(canSeeStandaloneTickets(user,false),false);
  assert.equal(canAccessRoute(user,'/standalone/tickets'),false);
+ assert.equal(canAccessNavRoute(user,'/standalone/tickets'),false);
+});
+
+test('live flags: only the relevant Standalone links are visible for each role',async()=>{
+ const flags=['VITE_STANDALONE_SITE_MASTER_ENABLED','VITE_STANDALONE_TICKET_OPERATIONS_ENABLED'];
+ const original=flags.map(key=>process.env[key]);
+ for(const key of flags)process.env[key]='true';
+ let server;
+ try {
+  server=await createServer({optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,ws:false},logLevel:'error'});
+  const {canAccessNavRoute:canNavigate}=await server.ssrLoadModule('/src/utils/authRoles.js');
+  const admin={...user,rawRole:'QPMS Admin'};
+  assert.equal(canNavigate(admin,'/standalone/site-master'),true);
+  assert.equal(canNavigate(admin,'/standalone/tickets'),false);
+  assert.equal(canNavigate(user,'/standalone/site-master'),false);
+  assert.equal(canNavigate(user,'/standalone/tickets'),true);
+  assert.equal(canNavigate({...user,rawRole:'Operations Manager'},'/standalone/tickets'),true);
+  assert.equal(canNavigate({...user,business:'Reliance Retail'},'/standalone/tickets'),false);
+ } finally {
+  await server?.close();
+  flags.forEach((key,index)=>{if(original[index]===undefined)delete process.env[key];else process.env[key]=original[index];});
+ }
 });
 
 test('dashboard browser: filters, FO accepts and closes with photo, Ops Manager stays read-only',{timeout:90000},async()=>{

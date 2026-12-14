@@ -30,7 +30,7 @@ export const roleGroups = {
   DemoViewer: ['DEMO_VIEWER'],
 };
 
-export const protectedNavRoutes = ['/dashboard', '/reliance-retail', '/crm', '/pre-sales', '/business-development', '/tender', '/site-survey-requests', '/sites', '/site-visit', '/site-monitoring', '/proposals', '/approvals', '/tasks', '/existing-business', '/fo-activities', '/tickets', '/hospital-ticketing', '/fault-tracker', '/deep-cleaning', '/assets', '/reports', '/employees', '/store-master', '/settings', '/hospital-feedback', '/operations/hospital-feedback'];
+export const protectedNavRoutes = ['/standalone/site-master', '/standalone/tickets', '/dashboard', '/reliance-retail', '/crm', '/pre-sales', '/business-development', '/tender', '/site-survey-requests', '/sites', '/site-visit', '/site-monitoring', '/proposals', '/approvals', '/tasks', '/existing-business', '/fo-activities', '/tickets', '/hospital-ticketing', '/fault-tracker', '/deep-cleaning', '/assets', '/reports', '/employees', '/store-master', '/settings', '/hospital-feedback', '/operations/hospital-feedback'];
 
 function normalizedRoleKey(role = '') {
   return String(role || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
@@ -303,7 +303,7 @@ export function canAccessRoute(user, pathname) {
   if(mis)return pathname==='/profile'||Boolean(RETAIL_MIS_MODULES[mis].includes(retailMisRouteModule(pathname)))||(isHkStandardView(user)&&Object.values(hkMisStandardRoutes).includes(pathname));
   if(pathname==='/settings/retail-mis-access')return isPlatformAdmin(user)&&RETAIL_MIS_ONBOARDING_ADMINS.some(a=>user.profileId===a.profile_id&&user.id===a.auth_user_id&&user.employeeCode===a.employee_code);
   if (pathname.replace(/\/$/, '') === '/standalone/tickets') return canSeeStandaloneTickets(user, viteEnv.VITE_STANDALONE_TICKET_OPERATIONS_ENABLED === 'true');
-  if (pathname === '/standalone/site-master') return viteEnv.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' && isPlatformAdmin(user);
+  if (pathname.replace(/\/$/, '') === '/standalone/site-master') return viteEnv.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' && isPlatformAdmin(user);
   if (isPlatformAdmin(user)) return true;
   // Navigation only. Verified database role plus explicit state grants decide access.
   if (pathname==='/reliance-retail/mis/oos'&&isOos12Specialist({role:user.rawRole||user.role,business:user.business})) return true;
