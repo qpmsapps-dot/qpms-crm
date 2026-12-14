@@ -16,7 +16,7 @@ async function fixture(t) {
       'select nullif(current_setting(''request.jwt.claim.sub'',true),'''')::uuid';
     create table public.profiles(id uuid primary key,auth_user_id uuid unique,employee_code text,role text,
       business text,is_active boolean,mobile_access_enabled boolean,status text);
-    create table public.retail_mis_assignments(profile_id uuid primary key,auth_user_id uuid,employee_code text,role text,active boolean);
+    create table public.retail_mis_assignments(profile_id uuid primary key,auth_user_id uuid,employee_code text,role text,active boolean,states text[]);
     create table public.fo_attendance (id int primary key);
     create table public.fo_location_logs (id int primary key);
     create table public.fo_travel_expense_claims (id int primary key);
@@ -28,7 +28,7 @@ async function fixture(t) {
   for (const [n,role,active,mobile] of roles) {
     await db.query("insert into public.profiles values ($1,$2,$3,$4,'Reliance Retail',$5,$6,'Active')",
       [id(n),id(n+100),'SYN-'+n,role,active,mobile]);
-    if(n!==6) await db.query('insert into public.retail_mis_assignments values ($1,$2,$3,$4,true)',[id(n),id(n+100),'SYN-'+n,role]);
+    if(n!==6) await db.query("insert into public.retail_mis_assignments values ($1,$2,$3,$4,true,array['AP-1'])",[id(n),id(n+100),'SYN-'+n,role]);
   }
   const role=async n=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[n ? id(n+100) : '']);await db.exec('set role authenticated')};
   const rpc=async (action,{day=null,key=null,points=null}={})=>(await db.query('select public.rpc_mis_my_travel_v1($1,$2,$3,$4) result',
@@ -87,4 +87,22 @@ test('Own-trip start/append/end, GPS gaps, atomic invalid batch, retries, cross-
   await db.query('update qpms_mis_travel.entitlements set enabled=false where profile_id=$1',[id(1)]);
   await role(1);assert.deepEqual(await rpc('status'),{enabled:false});
   await assert.rejects(rpc('history'),{code:'42501'});
+});
+
+test('Verified geographic assignment is required at login and after revocation',async t=>{
+  const {db,role,rpc,grant}=await fixture(t);
+  await grant(2);
+  await role(2);
+  const first=await rpc('start',{key:id(701)});
+  for(const states of [[],['AP'],['AP-1',null],null]){
+    await db.exec('reset role');
+    await db.query('update public.retail_mis_assignments set states=$1 where profile_id=$2',[states,id(2)]);
+    await role(2);
+    assert.deepEqual(await rpc('status'),{enabled:false});
+    await assert.rejects(rpc('end',{day:first.day_id}),{code:'42501'});
+  }
+  await db.exec('reset role');
+  await db.query('update public.retail_mis_assignments set states=$1, active=false where profile_id=$2',[['AP-1'],id(2)]);
+  await role(2);
+  assert.deepEqual(await rpc('status'),{enabled:false});
 });

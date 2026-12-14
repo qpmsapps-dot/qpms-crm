@@ -43,7 +43,9 @@ data, an existing open day, offline sync, and permission withdrawal.
 - Test with one explicitly approved HK MIS and one MEPC MIS user before wider access.
   Users retain their existing role, login, and web entitlements. Only a verified,
   active, assigned Reliance Retail MIS user with Mobile Access enabled and an
-  explicit private pilot grant can use this API. No grants are seeded.
+  explicit private pilot grant can use this API. A state-scoped assignment must
+  still contain explicit, valid states on every request; a blank or ambiguous
+  AP scope cannot be used for admission. No grants are seeded.
 - Review the proposal against the live schema before applying it. Approve an
   employee location notice, raw-point retention limit, and corresponding
   retention job (including purging old closed-day coordinate anchors) before

@@ -100,6 +100,10 @@ begin
   where p.auth_user_id=subject_id and e.enabled and p.is_active is true and p.mobile_access_enabled is true
     and pg_catalog.upper(p.status)='ACTIVE' and p.business='Reliance Retail'
     and p.role in ('MIS_HK','MIS_MEPC','CENTRAL_MIS','MIS_OOS') and a.active is true
+    and case when p.role='CENTRAL_MIS' then cardinality(a.states)=0
+      else cardinality(a.states)>0 and array_position(a.states,null) is null
+        and a.states <@ array['AP-1','AP-2','KA','KL','TG','TN','PY']::text[]
+    end
   for update of e for share of p,a;
   if actor_id is null then
     if p_action='status' then return jsonb_build_object('enabled',false); end if;
