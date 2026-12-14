@@ -1,7 +1,7 @@
 import {trainingReport} from '../../backend/shared/retailTrainingReport.js';
 import {filterTrainingRows} from './trainingView.js';
 
-export const EXPORT_LIMITS = {sessions:500, evidence:2000, photos:80, photoBytes:5*1024*1024, totalPhotoBytes:40*1024*1024};
+export const EXPORT_LIMITS = {sessions:500, evidence:2000, photos:200, photoBytes:5*1024*1024, totalPhotoBytes:60*1024*1024};
 export const notRecorded = value => value === null || value === undefined || value === '' ? 'Not recorded' : value;
 export function indiaMonth(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).formatToParts(now);
@@ -67,7 +67,8 @@ export async function collectTrainingExport({rows,snapshot,request,photos=false,
         if(photos&&['image/jpeg','image/png'].includes(evidence.mime)) {
           if(photoCount>=EXPORT_LIMITS.photos||photoBytes>=EXPORT_LIMITS.totalPhotoBytes) throw Error('photo export size limit reached');
           if(Number(evidence.size)>EXPORT_LIMITS.photoBytes) throw Error('photo exceeds 5 MB export limit');
-          const image=await readPhoto(url,Math.min(EXPORT_LIMITS.photoBytes,EXPORT_LIMITS.totalPhotoBytes-photoBytes));
+          const image=await readPhoto(url,EXPORT_LIMITS.photoBytes);
+          if(photoBytes+image.bytes>EXPORT_LIMITS.totalPhotoBytes)throw Error('photo export size limit reached');
           if(!(image.width>0&&image.height>0)) throw Error('Photo dimensions unavailable');
           evidence.image=image.data;evidence.imageWidth=image.width;evidence.imageHeight=image.height;photoBytes+=image.bytes; photoCount++;
         }
@@ -96,9 +97,29 @@ export async function readTrainingPhoto(url,maxBytes) {
   try {while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes)throw Error('Photo exceeds export limit.');chunks.push(value);}}
   finally {await reader.cancel();}
   const blob=new Blob(chunks,{type:response.headers.get('content-type')});
-  const dimensions=trainingPhotoDimensions(new Uint8Array(await blob.arrayBuffer()));
-  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Photo could not be read.'));reader.readAsDataURL(blob);});
-  return {data,bytes:size,...dimensions};
+  trainingPhotoDimensions(new Uint8Array(await blob.arrayBuffer()));
+  // Compress only the embedded slide copy. Original downloads remain full size.
+  const bitmap=await createImageBitmap(blob);
+  const canvas=document.createElement('canvas');
+  const encode=(quality)=>new Promise((resolve,reject)=>canvas.toBlob(value=>value?.type==='image/jpeg'?resolve(value):reject(Error('Photo could not be encoded.')),'image/jpeg',quality));
+  const paint=(maxSide)=>{
+    const scale=Math.min(1,maxSide/Math.max(bitmap.width,bitmap.height));
+    canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+    canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+    const ctx=canvas.getContext('2d',{alpha:false});
+    if(!ctx)throw Error('Photo encoding is unavailable.');
+    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  };
+  try {
+    paint(1440);
+    let embedded=await encode(.82);
+    if(embedded.size>300*1024)embedded=await encode(.70);
+    if(embedded.size>300*1024){paint(1080);embedded=await encode(.68);}
+    if(embedded.size>300*1024){paint(800);embedded=await encode(.62);}
+    const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Photo could not be read.'));reader.readAsDataURL(embedded);});
+    return {data,bytes:embedded.size,width:canvas.width,height:canvas.height};
+  } finally {bitmap.close();canvas.width=0;canvas.height=0;}
 }
 // Inspect only bounded file headers; avoid decoding full-resolution photos on the UI thread.
 export function trainingPhotoDimensions(bytes) {

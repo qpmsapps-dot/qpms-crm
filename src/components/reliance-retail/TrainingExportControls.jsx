@@ -36,7 +36,12 @@ export default function TrainingExportControls({row,rows=[],snapshot,filter,quer
         filter?.store&&`Store: ${master?.stores?.find(store=>store.id===filter.store)?.store_code||filter.store}`,
         query?.trim()&&`Search: ${query.trim()}`].filter(Boolean);
       await downloadTrainingExport(data,{format,filename:trainingExportFilename({format,month:monthly?month:null,session,...range}),title:row?`${session.trainingClass} Training session`:scoped?'HK Training':'HK & MEPC Training',scope:row?`Session ${session.id}`:`${range.from} to ${range.to} (Asia/Kolkata) | ${scopeLabels.length?scopeLabels.join(' | '):'All authorized records'}`});
-      setMessage(`Download prepared: ${data.sessions.length} verified session(s).${data.historical.length?` ${data.historical.length} historical source row(s) listed separately.`:''}${data.warnings.length?' Warnings: '+data.warnings.join(' '):''}`);
+      if(format==='pptx'){
+        const images=data.sessions.flatMap(session=>session.evidence).filter(e=>['image/jpeg','image/png'].includes(e.mime));
+        const included=images.filter(e=>e.image).length;
+        const omitted=images.length-included;
+        setMessage(`Download prepared: ${included} of ${images.length} uploaded photos included.${omitted?' Some photos could not be included. Try a narrower date range or an individual session.':''}${data.historical.length?' Historical Excel rows have no photos and were excluded.':''}`);
+      }else setMessage(`Download prepared: ${data.sessions.length} verified session(s).${data.historical.length?` ${data.historical.length} historical source row(s) listed separately.`:''}${data.warnings.length?' Warnings: '+data.warnings.join(' '):''}`);
     }catch(e){setError(e.response?.data?.message||e.message||'Training export failed. Please retry.');setMessage('');}
     finally{running.current=false;setBusy(false);}
   }
