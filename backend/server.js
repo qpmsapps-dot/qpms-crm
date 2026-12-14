@@ -494,7 +494,7 @@ if (process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true') {
   if (process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true') {
     app.use('/api/mobile/standalone/tickets', requireSupabaseJwt,
       requireStandaloneMobileTicketAccess({getClient:requireServiceRoleSupabase}),
-      createStandaloneTicketOperationsRouter({getClient:requireServiceRoleSupabase}));
+      createStandaloneTicketOperationsRouter({getClient:requireServiceRoleSupabase,mobile:true}));
   }
 }
 

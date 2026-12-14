@@ -15,11 +15,11 @@ function wrap(handler){
   }
  };
 }
-export function createStandaloneTicketOperationsRouter({getClient}){
+export function createStandaloneTicketOperationsRouter({getClient,mobile=false}){
  const r=express.Router();
  r.use((req,res,next)=>{
   const p=req.profile;
-  if(!uuid.test(p?.id||'')||p.is_active!==true||String(p.status).trim().toLowerCase()!=='active'||p.state!=='TN'||
+  if(!uuid.test(p?.id||'')||p.is_active!==true||String(p.status).trim().toLowerCase()!=='active'||(!mobile&&p.state!=='TN')||
     p.business!=='Standalone'||!['FO','Operations Manager'].includes(p.role)){
     res.set('Cache-Control','private, no-store');
     return res.status(403).json({message:'Standalone ticket access requires an assigned pilot account.'});

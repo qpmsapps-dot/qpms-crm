@@ -5,18 +5,24 @@ const denied = status => Object.assign(new Error('Standalone ticket access denie
 
 export function isStandaloneTicketProfile(profile) {
   return profile?.is_active === true && String(profile.status).trim().toLowerCase() === 'active' &&
-    profile.state === 'TN' && profile.business === 'Standalone' &&
+    profile.business === 'Standalone' &&
     ['FO', 'Operations Manager'].includes(profile.role);
 }
 
 // Only called with a verified profile and fresh, validated mobile-access result.
-// Check the assignments themselves, not the ticket queue (which can be empty).
+// Tab visibility is a role entitlement. Site assignments only scope ticket data and actions.
 export async function standaloneMobileTicketCapability(client, profile, access) {
   if (!isStandaloneTicketProfile(profile) || access.identity.profile_id !== profile.id) return noTickets();
+  const sites = profile.role === 'FO' ? await assignedSites(client, profile) : [];
+  return { can_view: true, can_update: sites.some(row => row.can_update === true) };
+}
+
+async function assignedSites(client, profile) {
+  // The Site Master is a TN pilot. Do not broaden the data scope.
+  if (profile.state !== 'TN') return [];
   const { data, error } = await client.rpc('standalone_actor_sites', { p_actor: profile.id });
   if (error || !Array.isArray(data)) throw denied(503);
-  if (!data.length) return noTickets();
-  return { can_view: true, can_update: profile.role === 'FO' && data.some(row => row.can_update === true) };
+  return data;
 }
 
 export function requireStandaloneMobileTicketAccess({ getClient }) {
@@ -26,8 +32,13 @@ export function requireStandaloneMobileTicketAccess({ getClient }) {
       if (!isStandaloneTicketProfile(req.profile)) throw denied(403);
       const client = getClient();
       const access = await resolveMobileAccessMe(client, req.authUser);
-      const capability = await standaloneMobileTicketCapability(client, req.profile, access);
-      if (!capability.can_view || (req.method === 'POST' && !capability.can_update)) throw denied(403);
+      if (access.identity.profile_id !== req.profile.id) throw denied(403);
+      // Listing is safe without a site: the SQL query joins current assignments.
+      if (!(['GET', 'HEAD'].includes(req.method) && req.path === '/')) {
+        const sites = await assignedSites(client, req.profile);
+        if (!sites.length || (req.method === 'POST' &&
+          (req.profile.role !== 'FO' || !sites.some(row => row.can_update === true)))) throw denied(403);
+      }
     } catch (error) {
       const status = [401, 403].includes(error.status) ? error.status : 503;
       return res.status(status).json({

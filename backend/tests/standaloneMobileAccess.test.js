@@ -40,7 +40,7 @@ test('Standalone access is checked separately for mobile and web, on every reque
   app.use(express.json(), (req, _res, next) => { req.authUser = authUser; req.profile = profile; next(); });
   app.get('/api/mobile-access/me', mobileAccessMeHandler({ getClient, ticketCapability: standaloneMobileTicketCapability }));
   app.use('/api/mobile/standalone/tickets', requireStandaloneMobileTicketAccess({ getClient }),
-    createStandaloneTicketOperationsRouter({ getClient }));
+    createStandaloneTicketOperationsRouter({ getClient, mobile: true }));
   app.use('/api/standalone/tickets', requireStandaloneWebTicketAccess, createStandaloneTicketOperationsRouter({ getClient }));
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   t.after(() => server.close());
@@ -72,8 +72,26 @@ test('Standalone access is checked separately for mobile and web, on every reque
   assert.equal((await call(mobile + accept, 'POST')).status, 403);
   assert.equal((await call(web + accept, 'POST')).status, 403);
   assigned = false;
+  for (const role of ['FO', 'Operations Manager']) {
+    profile.role = role;
+    assert.deepEqual(await discovery(), { can_view: true, can_update: false });
+    const empty = await call(mobile);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), { tickets: [], next: null });
+    assert.equal((await call(mobile + photo)).status, 403);
+    assert.equal((await call(mobile + accept, 'POST')).status, 403);
+  }
+  profile.role = 'FO';
+  profile.state = 'KA';
+  assert.deepEqual(await discovery(), { can_view: true, can_update: false });
+  assert.equal((await call(mobile)).status, 200);
+  assert.equal((await call(mobile + photo)).status, 403);
+  assert.equal((await call(web)).status, 403);
+  profile.state = 'TN';
+  profile.business = 'Reliance Retail';
   assert.deepEqual(await discovery(), { can_view: false, can_update: false });
   assert.equal((await call(mobile)).status, 403);
+  profile.business = 'Standalone';
   assigned = true;
   identityMatches = false;
   assert.deepEqual(await discovery(), { can_view: false, can_update: false });
