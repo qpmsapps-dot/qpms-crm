@@ -246,7 +246,12 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
       throw trainingError(403, 'session_read_forbidden', 'Training session is outside your hierarchy scope.');
     }
   }
-  if (!retailScope && !stateMatches(profile, session.state_snapshot)) {
+  // Match the all-state Retail report for authenticated platform admins reading
+  // completed sessions. Keep hierarchy, client, store, draft and mutation checks.
+  const globalAdminReportRead = !editable
+    && ['ADMIN', 'QPMSADMIN'].includes(canonicalTrainingRole(profile.role))
+    && ['submitted', 'completed'].includes(session.status);
+  if (!retailScope && !globalAdminReportRead && !stateMatches(profile, session.state_snapshot)) {
     throw trainingError(403, 'cross_state_forbidden', 'Training session is outside your state scope.');
   }
   const store = await one(
