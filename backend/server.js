@@ -3,7 +3,7 @@ import { createStandaloneTicketOperationsRouter } from './routes/standaloneTicke
 import { createStandaloneSiteMasterRouter } from './routes/standaloneSiteMasterRoutes.js';
 import { mobileAccessMeHandler } from './routes/mobileAccessMe.js';
 import { requireStandaloneMobileTicketAccess, requireStandaloneWebTicketAccess,
-  standaloneMobileTicketCapability } from './routes/standaloneMobileAccess.js';
+  standaloneMobileTicketCapability, resolveStandaloneMobileAccess } from './routes/standaloneMobileAccess.js';
 import {faultImportIdentity} from './services/faultTrackerPersistence.js';
 import {prepareRetailMisUser,saveRetailMisUser} from './services/retailMisUserManagement.js';
 import {scopedFaultTrackerReport} from './services/faultTrackerStoreScope.js';
@@ -6386,6 +6386,8 @@ app.get('/api/mobile-access/me', requireSupabaseJwt,
     getClient: requireServiceRoleSupabase,
     ticketCapability: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
       process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true' ? standaloneMobileTicketCapability : undefined,
+    resolveAccess: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
+      process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true' ? resolveStandaloneMobileAccess : undefined,
   }));
 
 app.get('/api/profile/me', requireSupabaseJwt, (request, response) => {
