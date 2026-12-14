@@ -82,6 +82,9 @@ test('Own-trip start/append/end, GPS gaps, atomic invalid batch, retries, cross-
   await assert.rejects(rpc('append',{day:first.day_id,points:[pt(805,60000,13.002)]}),{code:'22023'});
   assert.equal(Object.hasOwn(ended,'anchor_lat'),false);
   await db.exec('reset role');
+  assert.deepEqual((await db.query(
+    'select anchor_lat, anchor_lon, anchor_at from qpms_mis_travel.days where id=$1',[first.day_id]
+  )).rows,[{anchor_lat:null,anchor_lon:null,anchor_at:null}]);
   for(const [tbl,n] of [['fo_attendance',7],['fo_location_logs',8],['fo_travel_expense_claims',9]])
     assert.deepEqual((await db.query('select id from public.'+tbl)).rows,[{id:n}]);
   await db.query('update qpms_mis_travel.entitlements set enabled=false where profile_id=$1',[id(1)]);

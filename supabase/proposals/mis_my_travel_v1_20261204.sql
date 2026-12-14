@@ -196,6 +196,10 @@ begin
   if p_action='end' and d.ended_at is null then
     d.end_source := case when d.work_date=work_day then 'user' else 'last_known' end;
     d.ended_at := case when d.work_date=work_day then clock_at else coalesce(d.last_usable_at,d.started_at) end;
+    -- Once closed, history and immutable retries need no coordinate anchor.
+    d.anchor_lat := null;
+    d.anchor_lon := null;
+    d.anchor_at := null;
   end if;
   update qpms_mis_travel.days set
     ended_at=d.ended_at,end_source=d.end_source,measured_m=d.measured_m,point_count=d.point_count,

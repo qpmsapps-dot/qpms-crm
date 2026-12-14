@@ -48,8 +48,10 @@ data, an existing open day, offline sync, and permission withdrawal.
   AP scope cannot be used for admission. No grants are seeded.
 - Review the proposal against the live schema before applying it. Approve an
   employee location notice, raw-point retention limit, and corresponding
-  retention job (including purging old closed-day coordinate anchors) before
-  real-user tracking. No production GPS is collected by this branch.
+  retention job for raw GPS samples before real-user tracking. The database
+  clears the coordinate anchor on End Day while preserving trip totals and
+  identical retry behavior. Raw points still require a bounded retention policy.
+  No production GPS is collected by this branch.
 - Verify Android and iOS permission behaviour as applicable, pause/resume,
   offline batch retries, midnight recovery, and zero or partial coverage with
   synthetic test routes. Confirm one user cannot view another user's day or
