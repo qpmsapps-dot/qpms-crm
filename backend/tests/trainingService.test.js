@@ -4,12 +4,15 @@ import {
   assertTrainingActor,
   canonicalTrainingRole,
   loadTrainingCreateContext,
+  loadAuthorizedTrainingSession,
+  RELIANCE_TRAINING_CLIENT_ID,
   safeTrainingError,
   translateTrainingDatabaseError,
 } from '../services/trainingAccessService.js';
 import {
   TRAINING_EVIDENCE_MAX_BYTES,
   validateTrainingEvidenceInput,
+  createTrainingEvidenceViewUrl,
 } from '../services/trainingEvidenceService.js';
 
 const baseProfile = {
@@ -30,6 +33,7 @@ function fakeClient(tables) {
       const builder = {
         select() { return builder; },
         eq(column, value) { rows = rows.filter((row) => row[column] === value); return builder; },
+        limit: async (size) => ({ data: rows.slice(0, size), error: null }),
         maybeSingle: async () => ({ data: rows[0] || null, error: null }),
       };
       return builder;
@@ -155,4 +159,31 @@ test('safe error response suppresses internal database message', () => {
   assert.equal(result.status, 500);
   assert.equal(result.body.message, 'Training request failed.');
   assert.doesNotMatch(JSON.stringify(result.body), /postgres secret/);
+});
+
+
+test('global Admin can read and sign a submitted Retail session outside their profile state', async () => {
+  const admin = {...baseProfile, employee_code: 'ADMIN1', role: 'Admin', state: 'TN'};
+  const session = {id:'session-1', access_client_id:RELIANCE_TRAINING_CLIENT_ID, access_client_code:'reliance_retail', status:'submitted', state_snapshot:'KA', store_id:'store-1'};
+  const envelope = {id:session.id, activity_type:'training', employee_code:'FO001'};
+  const photo = {id:'photo-1', training_session_id:session.id, metadata:{upload_status:'uploaded'}, storage_bucket:'training-evidence', storage_path:'training/session-1/photo-1/photo.jpg', file_size:12, mime_type:'image/jpeg'};
+  const client = fakeClient({...contextTables(), profiles:[baseProfile], training_sessions:[session], fo_activity_submissions:[envelope], training_evidence:[photo]});
+  let signed = 0;
+  client.storage = {from(bucket) {
+    assert.equal(bucket, 'training-evidence');
+    return {list:async()=>({data:[{name:'photo.jpg',metadata:{size:12,mimetype:'image/jpeg'}}]}),
+      createSignedUrl:async(path)=>{assert.equal(path,photo.storage_path);signed++;return {data:{signedUrl:'https://synthetic.invalid/photo'}};}};
+  }};
+  assert.equal((await loadAuthorizedTrainingSession(client,admin,session.id)).session.id, session.id);
+  assert.equal((await createTrainingEvidenceViewUrl(client,admin,session.id,photo.id)).url,'https://synthetic.invalid/photo');
+  assert.equal(signed,1);
+  await assert.rejects(() => createTrainingEvidenceViewUrl(client,{...baseProfile,state:'TN',designation:'Admin'},session.id,photo.id), {code:'cross_state_forbidden'});
+  await assert.rejects(() => createTrainingEvidenceViewUrl(client,admin,session.id,'unrelated'), {code:'evidence_not_found'});
+  await assert.rejects(() => loadAuthorizedTrainingSession(client,admin,session.id,{editable:true}), {code:'forbidden_role'});
+  session.status='draft';
+  await assert.rejects(() => createTrainingEvidenceViewUrl(client,admin,session.id,photo.id), {code:'cross_state_forbidden'});
+  session.status='submitted';
+  session.access_client_code='other_client';
+  await assert.rejects(() => createTrainingEvidenceViewUrl(client,admin,session.id,photo.id), {code:'cross_business_forbidden'});
+  assert.equal(signed,1);
 });
