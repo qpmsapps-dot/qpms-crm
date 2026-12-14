@@ -1,7 +1,8 @@
 import {trainingReport} from '../../backend/shared/retailTrainingReport.js';
 import {filterTrainingRows} from './trainingView.js';
 
-export const EXPORT_LIMITS = {sessions:500, evidence:2000, photos:200, photoBytes:5*1024*1024, totalPhotoBytes:60*1024*1024};
+export const EXPORT_LIMITS = {sessions:500, evidence:2000, photos:80, photoBytes:5*1024*1024, totalPhotoBytes:40*1024*1024};
+const TRAINING_SLIDE_LIMITS={photos:200,totalPhotoBytes:60*1024*1024};
 export const notRecorded = value => value === null || value === undefined || value === '' ? 'Not recorded' : value;
 export function indiaMonth(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).formatToParts(now);
@@ -47,7 +48,7 @@ function normalizeSession(detail,row,snapshot,evidenceReference) {
     status:session.status,submittedAt:session.submitted_at,attendeeCount,attendees:attendees||[],topics,
     evidence:evidence.map(e=>({id:e.id,topicId:e.training_session_topic_id,type:e.evidence_type,fileName:e.file_name,mime:e.mime_type,size:e.file_size,access:'Not requested',reference:evidenceReference(session.id,e.id)}))};
 }
-export async function collectTrainingExport({rows,snapshot,request,photos=false,readPhoto=readTrainingPhoto,onProgress=()=>{},getDetail,authorizeEvidence,evidenceReference=(id,item)=>`/api/training/sessions/${encodeURIComponent(id)}/evidence/${encodeURIComponent(item)}/view-url`}) {
+export async function collectTrainingExport({rows,snapshot,request,photos=false,readPhoto=readTrainingSlidePhoto,onProgress=()=>{},getDetail,authorizeEvidence,evidenceReference=(id,item)=>`/api/training/sessions/${encodeURIComponent(id)}/evidence/${encodeURIComponent(item)}/view-url`}) {
   const unique=[...new Map(rows.filter(r=>r.source_kind!=='IFMS_EXCEL').map(r=>[r.id,r])).values()];
   if(unique.length>EXPORT_LIMITS.sessions) throw Error(`More than ${EXPORT_LIMITS.sessions} sessions selected. Narrow the month or filters; no records were exported.`);
   const result={sessions:[],historical:rows.filter(r=>r.source_kind==='IFMS_EXCEL'),warnings:[]};
@@ -65,10 +66,10 @@ export async function collectTrainingExport({rows,snapshot,request,photos=false,
         if(!url||new URL(url).protocol!=='https:') throw Error('unavailable');
         evidence.access='Authorized at export; reopen through dashboard';
         if(photos&&['image/jpeg','image/png'].includes(evidence.mime)) {
-          if(photoCount>=EXPORT_LIMITS.photos||photoBytes>=EXPORT_LIMITS.totalPhotoBytes) throw Error('photo export size limit reached');
+          if(photoCount>=TRAINING_SLIDE_LIMITS.photos||photoBytes>=TRAINING_SLIDE_LIMITS.totalPhotoBytes) throw Error('photo export size limit reached');
           if(Number(evidence.size)>EXPORT_LIMITS.photoBytes) throw Error('photo exceeds 5 MB export limit');
           const image=await readPhoto(url,EXPORT_LIMITS.photoBytes);
-          if(photoBytes+image.bytes>EXPORT_LIMITS.totalPhotoBytes)throw Error('photo export size limit reached');
+          if(photoBytes+image.bytes>TRAINING_SLIDE_LIMITS.totalPhotoBytes)throw Error('photo export size limit reached');
           if(!(image.width>0&&image.height>0)) throw Error('Photo dimensions unavailable');
           evidence.image=image.data;evidence.imageWidth=image.width;evidence.imageHeight=image.height;photoBytes+=image.bytes; photoCount++;
         }
@@ -87,7 +88,7 @@ export async function collectTrainingExport({rows,snapshot,request,photos=false,
   if(result.historical.length) result.warnings.push(`${result.historical.length} historical Excel rows are listed separately; they are not verified Training sessions and have no verified evidence.`);
   return result;
 }
-export async function readTrainingPhoto(url,maxBytes) {
+async function fetchTrainingPhoto(url,maxBytes) {
   const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
   if(!response.ok||!['image/jpeg','image/png'].includes(response.headers.get('content-type')?.split(';')[0])) throw Error('Photo download unavailable.');
   if(Number(response.headers.get('content-length'))>maxBytes) {await response.body?.cancel();throw Error('Photo exceeds export limit.');}
@@ -97,7 +98,18 @@ export async function readTrainingPhoto(url,maxBytes) {
   try {while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes)throw Error('Photo exceeds export limit.');chunks.push(value);}}
   finally {await reader.cancel();}
   const blob=new Blob(chunks,{type:response.headers.get('content-type')});
-  trainingPhotoDimensions(new Uint8Array(await blob.arrayBuffer()));
+  const dimensions=trainingPhotoDimensions(new Uint8Array(await blob.arrayBuffer()));
+  return {blob,size,dimensions};
+}
+function photoDataUrl(blob) {
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Photo could not be read.'));reader.readAsDataURL(blob);});
+}
+export async function readTrainingPhoto(url,maxBytes) {
+  const {blob,size,dimensions}=await fetchTrainingPhoto(url,maxBytes);
+  return {data:await photoDataUrl(blob),bytes:size,...dimensions};
+}
+async function readTrainingSlidePhoto(url,maxBytes) {
+  const {blob}=await fetchTrainingPhoto(url,maxBytes);
   // Compress only the embedded slide copy. Original downloads remain full size.
   const bitmap=await createImageBitmap(blob);
   const canvas=document.createElement('canvas');
@@ -117,8 +129,7 @@ export async function readTrainingPhoto(url,maxBytes) {
     if(embedded.size>300*1024)embedded=await encode(.70);
     if(embedded.size>300*1024){paint(1080);embedded=await encode(.68);}
     if(embedded.size>300*1024){paint(800);embedded=await encode(.62);}
-    const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Photo could not be read.'));reader.readAsDataURL(embedded);});
-    return {data,bytes:embedded.size,width:canvas.width,height:canvas.height};
+    return {data:await photoDataUrl(embedded),bytes:embedded.size,width:canvas.width,height:canvas.height};
   } finally {bitmap.close();canvas.width=0;canvas.height=0;}
 }
 // Inspect only bounded file headers; avoid decoding full-resolution photos on the UI thread.
