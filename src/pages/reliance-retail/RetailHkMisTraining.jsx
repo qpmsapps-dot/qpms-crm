@@ -118,6 +118,7 @@ export default function RetailHkMisTraining() {
         ...previous,
         [evidence.id]: url
       }));
+      return request === inspection.current ? url : null;
     } catch (e) {
       if (request === inspection.current) {
         setEvidenceLinks(previous => {
@@ -182,5 +183,5 @@ export default function RetailHkMisTraining() {
                 return <tr key={row.id} className={selected?.id === row.id ? 'dc-selected' : ''}><td>{row.training_date}</td><td><span className={'tv-class tv-' + row.training_class}>{row.training_class}</span></td><td><strong>{row.store?.store_code || 'Not recorded'}</strong></td><td>{row.store?.store_name || 'Not recorded'}</td><td>{row.store?.state || row.state || 'Not recorded'}</td><td>{row.trainer_name || 'Not recorded'}</td><td>{row.topic_count == null ? row.topics_text || 'Unknown' : row.topic_count + ' Topics'}</td><td>{row.attendee_count ?? 'Not recorded'}</td><td><span className={'tv-evidence tv-' + ev.replaceAll(' ', '-')} title={ev}>{ev === 'Available' ? <CheckCircle2 size={15} /> : ev === 'Missing required' ? <TriangleAlert size={15} /> : <Minus size={15} />}<span className="tv-sr">{ev}</span></span></td><td>{<TrainingExportControls row={row} hkReport={hkReport} disabled={busy||!hkReport} snapshot={snapshot}><button aria-label={'View Training evidence for ' + (row.store?.store_code || row.id)} onClick={() => void inspect(row.id, row)}>View</button></TrainingExportControls>}</td></tr>;
               })}</tbody></table></div>{available && !rows.length && <p className="dc-empty">No authorized Training records match these filters.</p>}<ReportPager label="Training records" count={rows.length} page={page} size={size} onPage={setPage} onSize={setSize} /></section>
  <p className="tv-record-extra">HK MIS: authorized HK records and verified evidence only. Attendee details, original evidence filenames, audit trail, and historical ownership are not available in this report.</p></div>
- {selected && <TrainingV2Drawer key={selected.id} record={selected} detail={detail} busy={detailBusy} error={detailError} links={evidenceLinks} linkErrors={linkErrors} onAuthorize={item => void viewEvidence(item)} onRetry={() => void inspect(selected.id, selected)} onClose={closeDetail} />}</section>;
+ {selected && <TrainingV2Drawer key={selected.id} record={selected} detail={detail} busy={detailBusy} error={detailError} links={evidenceLinks} linkErrors={linkErrors} onAuthorize={viewEvidence} onRetry={() => void inspect(selected.id, selected)} onClose={closeDetail} />}</section>;
 }

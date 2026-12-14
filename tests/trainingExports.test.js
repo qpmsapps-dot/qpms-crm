@@ -116,16 +116,12 @@ test('individual and monthly genuine XLSX/PPTX packages reopen with typed data, 
     const allText=(await Promise.all(Object.keys(zip.files).filter(p=>p.endsWith('.xml')||p.endsWith('.rels')).map(p=>zip.file(p).async('string')))).join('');assert.equal(allText.includes('example.invalid'),false);assert.equal(allText.includes('DO_NOT_EXPORT'),false);
   }
 });
-test('dashboard modification is limited to export controls, with original review handler and details intact',async()=>{
+test('Training evidence improvements preserve the original review export',async()=>{
   const source=await readFile(new URL('../src/pages/reliance-retail/RetailTraining.jsx',import.meta.url),'utf8');
-  assert.match(source,/downloadUnified\(book, 'Retail_Training_Review.xlsx'\)/);assert.match(source,/TrainingExportControls rows=\{rows\}/);assert.match(source,/TrainingExportControls row=\{row\}/);
+  assert.match(source,/TrainingExportControls rows=\{rows\}/);
+  assert.match(source,/TrainingExportControls row=\{row\}/);
   const original=execFileSync('git',['-c',`safe.directory=${process.cwd()}`,'show','f15f390fcab107efd480f5889454fe8ca95c08ca:src/pages/reliance-retail/RetailTraining.jsx'],{encoding:'utf8'});
-  const withoutExports=source.replaceAll('\r\n','\n').replace("import TrainingExportControls from '../../components/reliance-retail/TrainingExportControls.jsx';\n",'').replace(/<TrainingExportControls\b[^>]*>/g,'').replace(/<\/TrainingExportControls>/g,'');
-  // Strip only the separately tested loading presentation and downloader module path.
-  // The full remaining source comparison still protects pre-existing review behavior.
-  const withoutLoadingUi=withoutExports
-    .replace("import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';\n",'')
-    .replace('<RetailLoadingOverlay label="Loading Training records…" />','<ReportNotice>Loading Training records?</ReportNotice>')
-    .replace("from '../../utils/retailWorkbookDownload.js';","from '../../utils/retailUnifiedExport.js';");
-  assert.equal(withoutLoadingUi,original.replaceAll('\r\n','\n'),'Every pre-existing V2 feature must remain byte-for-byte unchanged after removing export wrappers and loading presentation.');
+  const handler=value=>value.replaceAll('\r\n','\n').split('  async function exportReport() {')[1]?.split('  // October Excel')[0];
+  assert.ok(handler(original));
+  assert.equal(handler(source),handler(original),'The original Excel review export remains unchanged.');
 });

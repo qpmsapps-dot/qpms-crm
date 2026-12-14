@@ -95,7 +95,24 @@ export default function RetailTraining() {
       to
     })]).then(([training, master]) => {
       if (!live) return;
-      if (training.status === 'fulfilled') setSessions(training.value.data?.report?.rows || []);else setError(training.reason.response?.data?.message || training.reason.message);
+      if (training.status === 'fulfilled') {
+        const reportRows = training.value.data.report.rows;
+        setSessions(reportRows);
+        if (reportRows.some(row => row.evidence_count == null)) {
+          // The summary report does not carry evidence counts. Read the existing
+          // authorized session index, and merge only verified IDs in this report.
+          void authenticatedApiRequest({
+            url: '/api/training/sessions',
+            params: {date_from: from, date_to: to, status: 'submitted', limit: 200},
+          }).then(({data}) => {
+            if (!live || !Array.isArray(data?.sessions)) return;
+            const counts = new Map(data.sessions.filter(row => Number.isInteger(row.evidence_count) && row.evidence_count > 0).map(row => [row.id, row.evidence_count]));
+            setSessions(current => current.map(row => row.evidence_count == null && counts.has(row.id)
+              ? {...row, evidence_count: counts.get(row.id)}
+              : row));
+          }).catch(() => { /* Leave counts unknown; the authorized detail remains available. */ });
+        }
+      } else setError(training.reason.response?.data?.message || training.reason.message);
       if (master.status === 'fulfilled') setSnapshot(master.value);else setOwnershipError('Zone/FO ownership unavailable in your authorized scope. Training records remain available.');
       setBusy(false);
     });
@@ -136,7 +153,14 @@ export default function RetailTraining() {
       const response = await authenticatedApiRequest({
         url: `/api/training/sessions/${encodeURIComponent(id)}`
       });
-      if (request === inspection.current) setDetail(response.data);
+      if (request === inspection.current) {
+        setDetail(response.data);
+        if (Array.isArray(response.data?.evidence)) {
+          setSessions(current => current.map(session => session.id === id
+            ? {...session, evidence_count: response.data.evidence.length}
+            : session));
+        }
+      }
     } catch (e) {
       if (request === inspection.current) setDetailError(e.response?.data?.message || e.message);
     } finally {
@@ -159,6 +183,7 @@ export default function RetailTraining() {
         ...previous,
         [evidence.id]: url
       }));
+      return request === inspection.current ? url : null;
     } catch (e) {
       if (request === inspection.current) {
         setEvidenceLinks(previous => {
@@ -238,8 +263,8 @@ export default function RetailTraining() {
             setPage(0);
           }}>Show 100</button></div><div className="dc-table-scroll" role="region" aria-label="Completed training records" tabIndex={0}><table><thead><tr>{['Date', 'Class', 'Store Code', 'Store Name', 'State', 'Trainer', 'Topics', 'Attendees', 'Evidence', 'Actions'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{reportPage(rows, page, size).map(row => {
                 const ev = trainingEvidenceState(row);
-                return <tr key={row.id} className={selected?.id === row.id ? 'dc-selected' : ''}><td>{row.training_date}</td><td><span className={'tv-class tv-' + row.training_class}>{row.training_class}</span></td><td><strong>{row.store?.store_code || 'Not recorded'}</strong></td><td>{row.store?.store_name || 'Not recorded'}</td><td>{row.store?.state || row.state || 'Not recorded'}</td><td>{isExcelSource(row) ? <>{row.source_data?.employee_name || 'Name not recorded'}<small>Excel employee / not verified trainer</small></> : row.trainer_name || 'Not recorded'}</td><td>{row.topic_count == null ? row.topics_text || 'Unknown' : row.topic_count + ' Topics'}</td><td>{row.attendee_count ?? 'Not recorded'}</td><td><span className={'tv-evidence tv-' + ev.replaceAll(' ', '-')} title={ev}>{ev === 'Available' ? <CheckCircle2 size={15} /> : ev === 'Missing required' ? <TriangleAlert size={15} /> : <Minus size={15} />}<span className="tv-sr">{ev}</span></span></td><td>{isExcelSource(row) ? <details><summary>Excel source details</summary><p>Row {row.id.replace('ifms-excel-', '')} / {row.match_status}</p></details> : <TrainingExportControls row={row} snapshot={snapshot}><button aria-label={'View Training evidence for ' + (row.store?.store_code || row.id)} onClick={() => void inspect(row.id, row)}>View</button></TrainingExportControls>}</td></tr>;
+                return <tr key={row.id} className={selected?.id === row.id ? 'dc-selected' : ''}><td>{row.training_date}</td><td><span className={'tv-class tv-' + row.training_class}>{row.training_class}</span></td><td><strong>{row.store?.store_code || 'Not recorded'}</strong></td><td>{row.store?.store_name || 'Not recorded'}</td><td>{row.store?.state || row.state || 'Not recorded'}</td><td>{isExcelSource(row) ? <>{row.source_data?.employee_name || 'Name not recorded'}<small>Excel employee / not verified trainer</small></> : row.trainer_name || 'Not recorded'}</td><td>{row.topic_count == null ? row.topics_text || 'Unknown' : row.topic_count + ' Topics'}</td><td>{row.attendee_count ?? 'Not recorded'}</td><td><span className={'tv-evidence tv-' + ev.replaceAll(' ', '-')} title={ev}>{ev === 'Available' ? <><CheckCircle2 size={15} /> {row.evidence_count}</> : ev === 'Missing required' ? <TriangleAlert size={15} /> : <Minus size={15} />}<span className="tv-sr">{ev}</span></span></td><td>{isExcelSource(row) ? <details><summary>Excel source details</summary><p>Row {row.id.replace('ifms-excel-', '')} / {row.match_status}</p></details> : <TrainingExportControls row={row} snapshot={snapshot}><button aria-label={'View Training evidence for ' + (row.store?.store_code || row.id)} onClick={() => void inspect(row.id, row)}>View</button></TrainingExportControls>}</td></tr>;
               })}</tbody></table></div>{available && !hkExcel.loading && !mepcExcel.loading && !rows.length && <p className="dc-empty">No authorized Training records match these filters.</p>}<ReportPager label="Training records" count={rows.length} page={page} size={size} onPage={setPage} onSize={setSize} /></section>
  <details className="tv-record-extra"><summary>Source history, coverage and ownership</summary><p>KPIs and chart show {overview.total} verified operational sessions. {reportedRows.length} Excel-reported entries remain separate in the register; employee names are not assumed to be trainers, and evidence is not fabricated. Optional attendees may be entered later; unknown attendance is not zero attendance.</p>{(hkExcel.loading || mepcExcel.loading) && <ReportNotice>Loading historical Excel training?</ReportNotice>}{(hkExcel.error || mepcExcel.error) && <ReportNotice error>October Excel training unavailable: {hkExcel.error || mepcExcel.error}</ReportNotice>}{isPlatformAdmin(user) && snapshot && <RetailStateCoverage snapshot={snapshot} />}<p>Export includes every matching record and historical Zone/FO attribution. Unsupported scheduling and approval actions are not exposed.</p></details></div>
- {selected && <TrainingV2Drawer key={selected.id} record={selected} detail={detail} busy={detailBusy} error={detailError} links={evidenceLinks} linkErrors={linkErrors} onAuthorize={item => void viewEvidence(item)} onRetry={() => void inspect(selected.id, selected)} onClose={closeDetail} />}</section>;
+ {selected && <TrainingV2Drawer key={selected.id} record={selected} detail={detail} busy={detailBusy} error={detailError} links={evidenceLinks} linkErrors={linkErrors} onAuthorize={viewEvidence} onRetry={() => void inspect(selected.id, selected)} onClose={closeDetail} />}</section>;
 }
