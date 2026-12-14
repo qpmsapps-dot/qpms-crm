@@ -98,7 +98,7 @@ test('filenames contain real session identities, store codes and period',()=>{
   assert.equal(trainingExportFilename({format:'xlsx',session:{id:'actual-id',storeCode:'0012',trainingClass:'HK',date:'2026-11-14'}}),'myQPMS_Training_HK_0012_2026-11-14_actual-id.xlsx');
   assert.equal(trainingExportFilename({format:'pptx',month:'2026-11'}),'myQPMS_Training_2026-11.pptx');
 });
-test('individual and monthly genuine XLSX/PPTX packages reopen with typed data, native tables and embedded evidence',async()=>{
+test('individual and monthly Excel keeps detailed tables while PowerPoint contains only labelled photo slides',async()=>{
   const output=pathToFileURL(path.resolve(process.env.TRAINING_EXPORT_OUTPUT_DIR||path.join(os.tmpdir(),'qpms-training-exports-v2-validation'))+path.sep);await mkdir(output,{recursive:true});
   for(const kind of ['individual','monthly']) {
     const rows=kind==='individual'?[row()]:[row(),row('session-mepc','technical_mep')];
@@ -110,11 +110,27 @@ test('individual and monthly genuine XLSX/PPTX packages reopen with typed data, 
     assert.equal(sessions.rowCount,rows.length+1);assert.ok(sessions.getCell('B2').value instanceof Date);assert.equal(sessions.getCell('H2').value,'0012');assert.equal(sessions.getCell('L2').value,'Not recorded');assert.equal(sessions.getCell('O2').value,1);
     if(kind==='monthly'){assert.equal(restored.getWorksheet('Summary').getCell('D3').value,2);assert.equal(restored.getWorksheet('Attendees').getCell('C3').value,'0007');}
     const ppt=await buildTrainingPresentation(data,options),pptx=await ppt.write({outputType:'nodebuffer'});await writeFile(new URL(`SYNTHETIC_${kind}.pptx`,output),pptx);
-    const zip=await JSZip.loadAsync(pptx);assert.ok(zip.file('[Content_Types].xml'));assert.ok(zip.file('ppt/presentation.xml'));const slides=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p));assert.ok(slides.length>=5);
-    const xml=(await Promise.all(slides.map(p=>zip.file(p).async('string')))).join('');assert.match(xml,/Synthetic safety topic/);assert.match(xml,/session-hk/);assert.match(xml,/<a:tbl>/);assert.equal(xml.includes('DO_NOT_EXPORT'),false);
+    const zip=await JSZip.loadAsync(pptx);assert.ok(zip.file('[Content_Types].xml'));assert.ok(zip.file('ppt/presentation.xml'));const slides=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p));assert.equal(slides.length,rows.length);
+    const xml=(await Promise.all(slides.map(p=>zip.file(p).async('string')))).join('');assert.match(xml,/0012 \| 2026-11-14/);assert.doesNotMatch(xml,/Synthetic safety topic|session-hk|<a:tbl>|DO_NOT_EXPORT|myQPMS \|/);
     assert.ok(Object.keys(zip.files).some(p=>/^ppt\/media\/.+\.png$/.test(p)));
     const allText=(await Promise.all(Object.keys(zip.files).filter(p=>p.endsWith('.xml')||p.endsWith('.rels')).map(p=>zip.file(p).async('string')))).join('');assert.equal(allText.includes('example.invalid'),false);assert.equal(allText.includes('DO_NOT_EXPORT'),false);
   }
+});
+test('95 uploaded photos survive the old cutoff and paginate four per slide without filler',async()=>{
+  const d=detail();
+  d.evidence=Array.from({length:95},(_,i)=>({...d.evidence[0],id:`photo-${i}`,file_size:3*1024*1024}));
+  const data=await collectTrainingExport({rows:[row()],photos:true,request:fixtureRequest({'session-hk':d}).request,readPhoto});
+  assert.equal(data.sessions[0].evidence.filter(e=>e.image).length,95);
+  const deck=await buildTrainingPresentation(data);
+  const zip=await JSZip.loadAsync(await deck.write({outputType:'nodebuffer'}));
+  for(let i=1;i<=24;i++){
+    const xml=await zip.file(`ppt/slides/slide${i}.xml`).async('string');
+    assert.deepEqual([...xml.matchAll(/<a:t>([^<]+)<\/a:t>/g)].map(match=>match[1]),['0012 | 2026-11-14']);
+    assert.equal([...xml.matchAll(/<p:pic>/g)].length,i===24?3:4);
+  }
+});
+test('no accessible photos does not produce a misleading text-only PowerPoint',async()=>{
+  await assert.rejects(buildTrainingPresentation({sessions:[{evidence:[{mime:'application/pdf'}]}]}),/No training photos/);
 });
 test('Training evidence improvements preserve the original review export',async()=>{
   const source=await readFile(new URL('../src/pages/reliance-retail/RetailTraining.jsx',import.meta.url),'utf8');

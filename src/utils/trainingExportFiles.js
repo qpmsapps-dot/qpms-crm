@@ -36,51 +36,31 @@ export async function buildTrainingWorkbook(data,{title,scope}) {
   if(data.historical.length) sheet('Historical Excel source',['Source Row ID','Date','Class','State','Store Code','Store Name','Source Employee','Employee Code','Reported Topics','Status','Evidence'],data.historical.map(r=>[r.id,date(r.training_date),r.training_class,text(r.state),text(r.store?.store_code),text(r.store?.store_name),text(r.source_data?.employee_name),text(r.employee_code),text(r.topics_text),text(r.status),'Not provided; unverified source row']));
   return book;
 }
-const BLUE='185AA6',INK='183153';
+const BLUE='185AA6';
 export function containTrainingPhoto(width,height,x,y,w,h) {
   if(!(width>0&&height>0))throw Error('Photo dimensions unavailable');
   const scale=Math.min(w/width,h/height),imageW=width*scale,imageH=height*scale;
   return {x:x+(w-imageW)/2,y:y+(h-imageH)/2,w:imageW,h:imageH};
 }
-export async function buildTrainingPresentation(data,{title,scope}) {
+export async function buildTrainingPresentation(data,{title}={}) {
+  const sessions=[...data.sessions].filter(session=>session.evidence.some(e=>e.image))
+    .sort((a,b)=>text(a.state).localeCompare(text(b.state))||text(a.storeCode).localeCompare(text(b.storeCode))||text(a.date).localeCompare(text(b.date)));
+  if(!sessions.length)throw Error('No training photos could be included. Check that the selected sessions have accessible photo evidence.');
   const {default:PptxGenJS}=await import('pptxgenjs'),pptx=new PptxGenJS();
-  pptx.layout='LAYOUT_WIDE';pptx.author='myQPMS';pptx.subject='Reliance Retail HK & MEPC Training';pptx.title=title;pptx.company='QPMS';pptx.lang='en-IN';
+  pptx.layout='LAYOUT_WIDE';pptx.author='myQPMS';pptx.subject='Reliance Retail Training photographs';pptx.title=title||'Training photographs';pptx.company='QPMS';pptx.lang='en-IN';
   pptx.theme={headFontFace:'Aptos',bodyFontFace:'Aptos',lang:'en-IN'};
-  const slide=(heading)=>{const s=pptx.addSlide();s.background={color:'FFFFFF'};s.addText(heading,{x:.55,y:.35,w:12.2,h:.9,fontSize:30,bold:true,color:BLUE,breakLine:false,margin:0,fit:'resize'});s.addText('myQPMS | Reliance Retail Training',{x:.55,y:7.08,w:11.8,h:.22,fontSize:10,color:'64748B',margin:0});return s;};
-  const lines=(s,items,y=1.55)=>s.addText(items.join('\n'),{x:.6,y,w:12,h:5.15-(y-1.55),fontSize:18,color:INK,breakLine:false,margin:0,paraSpaceAfterPt:10,valign:'top'});
-  const chunks=(items,size)=>Array.from({length:Math.ceil(items.length/size)},(_,i)=>items.slice(i*size,(i+1)*size));
-  const pages=(heading,items)=>{
-    const wrapped=items.flatMap(item=>text(item).match(/.{1,88}(?:\s|$)|.{1,88}/g)||['']);
-    for(const batch of chunks(wrapped,10))lines(slide(heading),batch.map(line=>line.trim()));
-  };
-  pages(title,[scope,`${data.sessions.length} verified sessions`,`${data.sessions.filter(s=>s.trainingClass==='HK').length} HK | ${data.sessions.filter(s=>s.trainingClass==='MEPC').length} MEPC`,...(data.sessions.length?[]:['No submitted sessions match this selection.'])]);
-  for(const batch of chunks(stateTotals(data.sessions),10)) {
-    const s=slide('State-wise Training overview');
-    s.addTable([['State','HK','MEPC','Total'],...batch.map(r=>[r.state,r.hk,r.mepc,r.hk+r.mepc])],{x:.6,y:1.55,w:12,h:4.9,fontSize:18,color:INK,border:{pt:.5,color:'DCE5F1'},rowH:.4,autoPage:false});
-  }
-  const ordered=[...data.sessions].sort((a,b)=>text(a.state).localeCompare(text(b.state))||text(a.storeCode).localeCompare(text(b.storeCode))||text(a.date).localeCompare(text(b.date)));
-  let previousStore;
-  for(const session of ordered) {
-    const storeKey=[session.state,session.storeCode,session.storeName].join('|');
-    if(storeKey!==previousStore){pages(`Store | ${text(session.storeCode)}`,[text(session.storeName),text(session.state),'Store-wise Training report']);previousStore=storeKey;}
-    pages(`${session.trainingClass} Training | ${text(session.storeCode)}`,[`Store: ${text(session.storeName)}`,`Date: ${text(session.date)} | State: ${text(session.state)}`,`Trainer: ${text(session.trainer)} | Employee code: ${text(session.trainerCode)}`,`Attendees: ${text(session.attendeeCount)} | Status: ${session.status}`,`Submitted: ${text(session.submittedAt)}`,`Session: ${session.id}`]);
-    const topicLines=session.topics.map(t=>`${text(t.topic?.module_name||t.topic?.name)}: ${text(t.topic?.topic_description)} — ${t.is_covered===true?'Covered':t.is_covered===false?'Not covered':'Coverage not recorded'}`);
-    pages(`Topics | ${session.trainingClass} | ${text(session.storeCode)}`,topicLines.length?topicLines:['Topics: Not recorded']);
-    pages(`Recorded attendees | ${text(session.storeCode)}`,session.attendees.length?session.attendees.map(a=>`${text(a.employee_name)} | ${text(a.employee_code)} | ${text(a.designation_snapshot)}`):['Attendee details: Not recorded']);
+  for(const session of sessions) {
     const photos=session.evidence.filter(e=>e.image);
-    if(!photos.length){const t=slide(`Photographs | ${text(session.storeCode)}`);lines(t,['No authorized photographs available in this export.','See export warnings for authorization or download failures.']);}
-    for(const batch of chunks(photos,2)) {
-      const t=slide(`Training photographs | ${session.trainingClass} | ${text(session.storeCode)}`);
-      for(const [i,e] of batch.entries()) {
-        const x=.6+i*6.15,w=batch.length===1?12:5.85;
-        try {t.addImage({data:e.image,...containTrainingPhoto(e.imageWidth,e.imageHeight,x,1.6,w,4.5)});}
-        catch {data.warnings.push(`${session.id} / ${e.id}: Photograph could not be decoded for PowerPoint.`);t.addText('Photograph could not be decoded',{x,y:2.8,w:5.8,h:1,fontSize:18,color:INK});}
-        t.addText(text(e.fileName),{x,y:6.25,w,h:.45,fontSize:12,color:INK,margin:0,fit:'resize'});
-        t.addNotes(`Session ${session.id}; evidence ${e.id}; ${e.reference}. Authorized at export; no temporary Storage URL retained.`);
+    for(let offset=0;offset<photos.length;offset+=4) {
+      const slide=pptx.addSlide();
+      slide.background={color:'FFFFFF'};
+      slide.addText(`${text(session.storeCode)} | ${text(session.date)}`,{x:.55,y:.28,w:12.2,h:.55,fontSize:25,bold:true,color:BLUE,margin:0});
+      for(const [index,photo] of photos.slice(offset,offset+4).entries()) {
+        const x=.55+(index%2)*6.23,y=1+Math.floor(index/2)*3.2;
+        slide.addImage({data:photo.image,...containTrainingPhoto(photo.imageWidth,photo.imageHeight,x,y,6,3.02)});
       }
     }
   }
-  pages('Export warnings',data.warnings);
   return pptx;
 }
 export async function downloadTrainingExport(data,{format,filename,...options}) {

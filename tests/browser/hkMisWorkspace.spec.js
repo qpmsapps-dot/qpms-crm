@@ -143,9 +143,9 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
   await expect.poll(()=>requests.some(x=>x.path.endsWith('/mis/hk-training/sessions/training-tn-1'))).toBe(true);
   await page.getByRole('button',{name:'Close Training details'}).click();
   await page.getByRole('button',{name:'More Training export options'}).click();
-  const pptDownload = page.waitForEvent('download');
+  // This Training fixture has no photos: never produce a text-only deck.
   await page.getByRole('button', { name: 'Export PowerPoint — Monthly' }).click();
-  expect((await pptDownload).suggestedFilename()).toMatch(/\.pptx$/);
+  await expect(page.getByRole('alert').filter({hasText:'No training photos could be included'})).toBeVisible();
   await page.goto('/reliance-retail/mis/cleaning');
   await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true, level: 1 })).toBeVisible();
   await page.getByLabel('Cleaning state').selectOption('TN');
