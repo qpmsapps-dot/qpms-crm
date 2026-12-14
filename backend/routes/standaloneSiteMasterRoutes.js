@@ -15,8 +15,8 @@ export function parseStandaloneSite(p={}){
   if(!p||typeof p!=='object'||Array.isArray(p))return null;
   const name=clean(p.name),branch=clean(p.branch),client_contact_name=clean(p.client_contact_name);
   const given=clean(p.client_whatsapp_e164).replace(/[\s-]/g,'');
-  const client_whatsapp_e164=given.startsWith('+91')?given:'+91'+given;
-  if(!safeName(client_contact_name,100)||!/^\+91[6-9][0-9]{9}$/.test(client_whatsapp_e164))return null;
+  const client_whatsapp_e164=given?(given.startsWith('+91')?given:'+91'+given):null;
+  if((client_contact_name||given)&&(!safeName(client_contact_name,100)||!/^\+91[6-9][0-9]{9}$/.test(client_whatsapp_e164)))return null;
   if(!safeName(name,100)||!safeName(branch,80)||excluded.test(name)||p.state!==state)return null;
   if(!uuid.test(p.fo_profile_id||'')||!uuid.test(p.ops_profile_id||'')||p.fo_profile_id===p.ops_profile_id)return null;
   if(!Array.isArray(p.services)||!p.services.length||p.services.length>12)return null;
@@ -26,7 +26,7 @@ export function parseStandaloneSite(p={}){
     if(!safeName(s,40))return null;
     services.set(key,terms.find(t=>t.toLowerCase()===key)||s);
   }
-  return {name,state,branch,client_contact_name,client_whatsapp_e164,services:[...services.values()],fo_profile_id:p.fo_profile_id,ops_profile_id:p.ops_profile_id};
+  return {name,state,branch,client_contact_name:client_contact_name||null,client_whatsapp_e164,services:[...services.values()],fo_profile_id:p.fo_profile_id,ops_profile_id:p.ops_profile_id};
 }
 
 export function createStandaloneSiteMasterRouter({getClient,isAdmin}){

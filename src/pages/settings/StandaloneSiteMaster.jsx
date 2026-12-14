@@ -76,9 +76,9 @@ function SiteForm(){
       <label>Assigned FO<select name="fo" defaultValue="" required className={control}><option value="" disabled>Select Field Officer</option>{fo.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       <label>Assigned Operations Manager<select name="ops" defaultValue="" required className={control}><option value="" disabled>Select Operations Manager</option>{ops.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
      </div>
-     <fieldset><legend className="font-semibold">Client Contact</legend><div className="grid gap-3 sm:grid-cols-2">
-     <label>Client Contact Name<input name="client_name" required maxLength={100} className={control}/></label>
-     <label>Client WhatsApp Number<input name="client_phone" type="tel" placeholder="+91" required maxLength={20} className={control}/></label>
+     <fieldset><legend className="font-semibold">Client Contact (optional for the guest pilot)</legend><div className="grid gap-3 sm:grid-cols-2">
+     <label>Client Contact Name<input name="client_name" maxLength={100} className={control}/></label>
+     <label>Client WhatsApp Number<input name="client_phone" type="tel" placeholder="+91" maxLength={20} className={control}/></label>
      </div></fieldset>
      {(!fo.length||!ops.length)&&<p>Check active Tamil Nadu Standalone staff in User Management before saving.</p>}
      <button disabled={!fo.length||!ops.length||saving} className="min-h-11 rounded-xl bg-blue-700 px-4 font-semibold text-white disabled:opacity-60">{saving?'Saving…':'Save Site'}</button>
@@ -87,7 +87,7 @@ function SiteForm(){
    </form>}
    </dialog>
    <section aria-label="Saved sites" className="space-y-2"><h2 className="text-lg font-bold">Saved Sites</h2>
-   {data.sites.length?data.sites.map(s=><article key={s.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><h3 className="font-semibold">{s.name}</h3><p>Tamil Nadu · {s.branch}</p><p>{s.services.join(', ')}</p><p>FO: {staffName(s.fo_profile_id)} · Ops: {staffName(s.ops_profile_id)}</p>{s.client_contact_name&&<p>{s.client_contact_name} · WhatsApp ending {s.client_whatsapp_last4}</p>}{canQr&&s.client_whatsapp_last4&&<button className="underline" onClick={()=>open(s)}>View QR</button>}</article>):<p>No sites saved yet.</p>}
+   {data.sites.length?data.sites.map(s=><article key={s.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><h3 className="font-semibold">{s.name}</h3><p>Tamil Nadu · {s.branch}</p><p>{s.services.join(', ')}</p><p>FO: {staffName(s.fo_profile_id)} · Ops: {staffName(s.ops_profile_id)}</p>{s.client_contact_name&&<p>{s.client_contact_name} · WhatsApp ending {s.client_whatsapp_last4}</p>}{canQr&&<button className="underline" onClick={()=>open(s)}>View QR</button>}</article>):<p>No sites saved yet.</p>}
    </section></>}
  </div>;
 }

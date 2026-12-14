@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import express from 'express';
+import {createHmac,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import sharp from 'sharp';
-import {sanitizeTicketPhoto,sendStandaloneOtp} from '../routes/standaloneQrTicketRoutes.js';
+import {sanitizeTicketPhoto,sendStandaloneOtp,createStandaloneQrPublicRouter} from '../routes/standaloneQrTicketRoutes.js';
 
 const a='10000000-0000-0000-0000-000000000001',b='10000000-0000-0000-0000-000000000002',c='10000000-0000-0000-0000-000000000003';
 const q='10000000-0000-0000-0000-000000000004',r='10000000-0000-0000-0000-000000000005',sid='10000000-0000-0000-0000-000000000010';
@@ -61,4 +62,46 @@ test('Meta sender sends a copy-code template to configured recipient using a stu
  }});
  assert.equal(body.to,phone.slice(1));
  assert.equal(body.template.components[0].parameters[0].text,officeTestCode);
+});
+
+test('signed one-site guest QR: no OTP, protected storage, idempotent submit and quota',async t=>{
+ const db=new PGlite();t.after(()=>db.close());
+ await db.exec('create role anon; create role authenticated; create role service_role bypassrls; create table public.profiles(id uuid primary key);');
+ await db.query('insert into public.profiles values($1),($2),($3)',[a,b,c]);
+ for(const name of ['standalone_site_master_staging.sql','standalone_qr_tickets_staging.sql','standalone_guest_pilot.sql'])
+  await db.exec(await readFile(new URL('../sql/'+name,import.meta.url),'utf8'));
+ const other=randomUUID();
+ for(const [id,name] of [[sid,'Pilot site'],[other,'Other site']])
+  await db.query("insert into public.standalone_ticket_sites(id,name,state,branch,services,fo_profile_id,ops_profile_id,created_by) values($1,$2,'TN','Chennai',array['HK'],$3,$4,$5)",[id,name,a,b,c]);
+ await db.exec('set role anon');
+ await assert.rejects(db.query('select * from public.standalone_qr_tickets'),{code:'42501'});
+ await assert.rejects(db.query("select public.standalone_submit_guest_ticket($1,$2,'x','HK','issue','x')",[sid,q]),{code:'42501'});
+ await db.exec('reset role; set role service_role');
+ const client={from:()=>({select:()=>({eq:(_key,id)=>({maybeSingle:async()=>({data:(await db.query('select id,name,services,client_whatsapp_e164 from public.standalone_ticket_sites where id=$1',[id])).rows[0]})})})}),
+  async rpc(name,params){try{const a=Object.values(params);return {data:(await db.query('select public.'+name+'('+a.map((_,i)=>'$'+(i+1)).join(',')+') v',a)).rows[0].v};}catch(error){return {error};}}
+ };
+ const origin='https://pilot.example',secret='test-fixture-only'.repeat(4);
+ const env={STANDALONE_PUBLIC_ORIGIN:origin,STANDALONE_QR_SECRET:secret,STANDALONE_GUEST_PILOT_SITE_ID:sid};
+ const app=express();app.use(express.json());app.use('/',createStandaloneQrPublicRouter({getClient:()=>client,env,send:()=>{throw Error('Must not send OTP');}}));
+ const server=await new Promise(ok=>{const s=app.listen(0,'127.0.0.1',()=>ok(s));});t.after(()=>server.close());
+ const token=id=>id+'.'+createHmac('sha256',secret).update('qr:'+id).digest('hex');
+ const call=(id,path='',body,where=origin)=>fetch('http://127.0.0.1:'+server.address().port+'/'+token(id)+path,{method:body?'POST':'GET',headers:{origin:where,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+ assert.deepEqual(await (await call(sid)).json(),{name:'Pilot site',services:['HK'],guest:true});
+ assert.equal((await call(other)).status,404);
+ assert.equal((await call(sid,'/request',{})).status,404);
+ const photo=await sharp({create:{width:20,height:20,channels:3,background:'blue'}}).png().toBuffer();
+ const body={request_id:q,service:'HK',issue:'Pilot issue',photo:'data:image/png;base64,'+photo.toString('base64')};
+ assert.equal((await call(sid,'/guest-ticket',body,'https://wrong.example')).status,403);
+ const first=await call(sid,'/guest-ticket',body);
+ assert.equal(first.status,200);
+ const receipt=(await first.json()).ticket;
+ assert.match(receipt,/^ST-/);
+ assert.equal((await (await call(sid,'/guest-ticket',body)).json()).ticket,receipt);
+ assert.equal((await call(sid,'/guest-ticket',{...body,issue:'changed'})).status,409);
+ for(let i=0;i<4;i++)assert.equal((await call(sid,'/guest-ticket',{...body,request_id:randomUUID()})).status,200);
+ assert.equal((await call(sid,'/guest-ticket',{...body,request_id:randomUUID()})).status,429);
+ assert.equal((await db.query('select count(*)::int as n from public.standalone_qr_tickets where verification_id is null')).rows[0].n,5);
+ assert.equal((await db.query('select count(*)::int as n from public.standalone_otp_challenges')).rows[0].n,0);
+ delete env.STANDALONE_GUEST_PILOT_SITE_ID;
+ assert.equal((await call(sid,'/guest-ticket',body)).status,404);
 });
