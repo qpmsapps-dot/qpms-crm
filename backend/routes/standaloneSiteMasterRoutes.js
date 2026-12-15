@@ -1,13 +1,16 @@
 import express from 'express';
 
-const columns='id,name,state,branch,services,fo_profile_id,ops_profile_id,created_at,client_contact_name,client_whatsapp_e164';
+const columns='id,name,state,branch,services,fo_profile_id,ops_profile_id,created_at,created_by,client_contact_name,client_whatsapp_e164';
 const peopleColumns='id,full_name,display_name,employee_code,role,auth_user_id';
 const state='TN';
 const roles=['FO','Operations Manager'];
 const terms=['HK','Security','Technical'];
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const excluded=/\b(?:pvr|hdfc|jio|croma)\b/i;
-const safeSite=({client_whatsapp_e164,...site})=>({...site,client_whatsapp_last4:client_whatsapp_e164?.slice(-4)||null});
+const safeSite=({client_whatsapp_e164,...site})=>{
+  delete site.created_by;
+  return {...site,client_whatsapp_last4:client_whatsapp_e164?.slice(-4)||null};
+};
 const clean=x=>typeof x==='string'?x.trim().replace(/\s+/g,' '):'';
 const safeName=(s,max)=>s.length>0&&s.length<=max&&!/[\u0000-\u001f\u007f]/.test(s);
 
@@ -29,7 +32,15 @@ export function parseStandaloneSite(p={}){
   return {name,state,branch,client_contact_name:client_contact_name||null,client_whatsapp_e164,services:[...services.values()],fo_profile_id:p.fo_profile_id,ops_profile_id:p.ops_profile_id};
 }
 
-export function createStandaloneSiteMasterRouter({getClient,isAdmin}){
+const ticketColumns='id,reference,service,issue,status,created_at,closed_at,resolution';
+const ticketStatuses=['Open','In Progress','Closed'];
+export function createStandaloneSiteMasterRouter({getClient,isAdmin,env=process.env}){
+  const isPilotOwner=(s,p)=>env.STANDALONE_QR_TICKETS_ENABLED==='true' &&
+    env.STANDALONE_TICKET_OPERATIONS_ENABLED==='true' && uuid.test(env.STANDALONE_GUEST_PILOT_SITE_ID||'') &&
+    uuid.test(p?.id||'') && p?.is_demo!==true && p?.is_demo_read_only!==true &&
+    p?.isDemoReadOnly!==true && p?.read_only!==true && p?.web_access_enabled===true &&
+    s?.id===env.STANDALONE_GUEST_PILOT_SITE_ID && s.created_by===p.id &&
+    s.name==='QPMS' && s.state==='TN' && s.branch==='Chennai';
   const router=express.Router();
   router.use((req,res,next)=>{
     res.set('Cache-Control','no-store');
@@ -40,13 +51,45 @@ export function createStandaloneSiteMasterRouter({getClient,isAdmin}){
   function roster(client){
     return client.from('profiles').select(peopleColumns).eq('business','Standalone').eq('state',state).eq('is_active',true).ilike('status','active').in('role',roles).not('auth_user_id','is',null);
   }
-  router.get('/',async(_req,res)=>{
+  router.get('/',async(req,res)=>{
     try{
       const c=getClient();
       const [people,sites]=await Promise.all([roster(c).order('full_name'),c.from('standalone_ticket_sites').select(columns).order('created_at',{ascending:false}).limit(100)]);
       if(people.error||sites.error)throw Error();
-      return res.json({sites:sites.data.map(safeSite),staff:people.data.map(({id,full_name,display_name,employee_code,role})=>({id,name:display_name||full_name||employee_code,role}))});
+      return res.json({sites:sites.data.map(s=>({...safeSite(s),can_review_pilot:isPilotOwner(s,req.profile)})),staff:people.data.map(({id,full_name,display_name,employee_code,role})=>({id,name:display_name||full_name||employee_code,role}))});
     }catch{return res.status(503).json({message:'Site Master storage is not available.'});}
+  });
+  // Read-only view for the creator of the existing QPMS guest pilot.
+  // No caller-supplied site, profile, or ticket IDs; no contact data or media.
+  router.get('/pilot-tickets',async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const denied=()=>res.status(403).json({message:'This view is available only to the QPMS test site administrator.'});
+    if(!uuid.test(env.STANDALONE_GUEST_PILOT_SITE_ID||'')||
+       env.STANDALONE_QR_TICKETS_ENABLED!=='true'||env.STANDALONE_TICKET_OPERATIONS_ENABLED!=='true')return denied();
+    const {status,before_at,before_id}=req.query;
+    const hasCursor=before_at!==undefined||before_id!==undefined;
+    if(Object.keys(req.query).some(k=>!['status','before_at','before_id'].includes(k))||
+       (status!==undefined&&!ticketStatuses.includes(status))||
+       (hasCursor&&(typeof before_at!=='string'||typeof before_id!=='string'||
+       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(before_at)||!Number.isFinite(Date.parse(before_at))||!uuid.test(before_id))))
+      return res.status(400).json({message:'Choose a valid status and page cursor.'});
+    try{
+      const c=getClient();
+      const {data:site,error}=await c.from('standalone_ticket_sites').select('id,name,state,branch,created_by')
+        .eq('id',env.STANDALONE_GUEST_PILOT_SITE_ID).eq('created_by',req.profile.id).maybeSingle();
+      if(error)throw Error();
+      if(!isPilotOwner(site,req.profile))return denied();
+      let list=c.from('standalone_qr_tickets').select(ticketColumns).eq('site_id',site.id);
+      if(status)list=list.eq('status',status);
+      if(hasCursor)list=list.or(`created_at.lt.${before_at},and(created_at.eq.${before_at},id.lt.${before_id})`);
+      const {data,error:ticketError}=await list.order('created_at',{ascending:false}).order('id',{ascending:false}).limit(26);
+      if(ticketError||!Array.isArray(data))throw Error();
+      const tickets=data.slice(0,25).map(({id,reference,service,issue,status,created_at,closed_at,resolution})=>({
+        id,reference,service,issue,status,created_at,closed_at,resolution,site_name:site.name,branch:site.branch,can_update:false,
+      }));
+      const last=tickets.at(-1);
+      return res.json({tickets,next:data.length>25?{before_at:last.created_at,before_id:last.id}:null});
+    }catch{return res.status(503).json({message:'QPMS test tickets are unavailable. Try again.'});}
   });
   router.post('/',async(req,res)=>{
     const value=parseStandaloneSite(req.body);

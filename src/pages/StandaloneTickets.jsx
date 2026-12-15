@@ -1,28 +1,29 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {ArrowLeft, ArrowRight, Camera, CircleAlert, Inbox, RefreshCw, Search} from 'lucide-react';
-import PageHeader from '../components/PageHeader.jsx';
+import {ArrowLeft, Camera, CheckCircle2, CircleAlert, Eye, Inbox, RefreshCw, Search} from 'lucide-react';
 import {useAuth} from '../context/auth-context.js';
 import {usePageTitle} from '../hooks/usePageTitle.js';
 import {authenticatedApiRequest} from '../services/api.js';
+import './standaloneTickets.css';
 
 const base='/api/standalone/tickets';
 const choices=['Open','In Progress','Closed'];
-const panel='rounded-2xl border border-white bg-[#f1f5fb] p-4 shadow-[0_8px_22px_#263d6212] dark:border-slate-700 dark:bg-slate-900 sm:p-5';
-const field='mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-950 dark:border-slate-600 dark:bg-slate-950 dark:text-white';
-const button='min-h-11 rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800 disabled:opacity-50';
-const secondary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white/70 px-4 py-2 font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-slate-800';
+const panel='st-card';
+const field='st-field';
+const button='st-button st-primary';
+const secondary='st-button st-secondary';
 const message=e=>e?.response?.data?.message || (e?.response?.status===401?'Sign in again to view your tickets.':'Could not complete the request. Please try again.');
 const date=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
 const when=value=>value&&Number.isFinite(Date.parse(value))?date.format(new Date(value))+' IST':'';
 const validPhoto=f=>f?.size>0&&f.size<=5_000_000&&['image/jpeg','image/png','image/webp'].includes(f.type);
 const encode=f=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('The photo could not be read.'));r.readAsDataURL(f);});
 function Status({value}){
- const colour={Open:'bg-amber-100 text-amber-900','In Progress':'bg-blue-100 text-blue-900',Closed:'bg-emerald-100 text-emerald-900'};
- return <span className={'inline-flex rounded-full px-3 py-1 text-xs font-bold '+(colour[value]||'bg-slate-200 text-slate-900')}>{value}</span>;
+ const kind={Open:'open','In Progress':'progress',Closed:'closed'};
+ return <span className={'st-chip st-chip-'+(kind[value]||'closed')}>{value}</span>;
 }
-function Evidence({ticket,kind}){
+function Evidence({ticket,kind,readOnly}){
  const [photo,setPhoto]=useState(''),[error,setError]=useState(false),[retry,setRetry]=useState(0);
  const title=kind==='before'?'Reported photo':'After photo';
+ const label=kind==='before'?(readOnly?'Before · Original Photo':'Original Photo'):(readOnly?'After · Resolution Photo':'After Photo');
  useEffect(()=>{
   const c=new AbortController();
   let objectUrl='';
@@ -33,12 +34,14 @@ function Evidence({ticket,kind}){
   }).catch(()=>{if(!c.signal.aborted)setError(true);});
   return()=>{c.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
  },[ticket,kind,retry]);
- return <figure className="min-w-0 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-   <figcaption className="mb-2 text-sm font-semibold">{title}</figcaption>
-   {photo?<img src={photo} alt={title+' on ticket'} className="max-h-72 w-full rounded-lg object-contain"/>:error?<div><p className="text-sm">Photo couldn’t load.</p><button className={secondary} onClick={()=>{setError(false);setRetry(v=>v+1);}}>Retry photo</button></div>:<p role="status" className="text-sm">Loading photo…</p>}
+ return <figure className="st-evidence">
+  <figcaption>{label}</figcaption>
+  <div className="st-photo-frame">
+   {photo?<img src={photo} alt={title+' on ticket'} className={kind==='after'?'st-after':''}/>:error?<div className="st-photo-message"><p>Photo couldn’t load.</p><button className={secondary} onClick={()=>{setError(false);setRetry(v=>v+1);}}>Retry photo</button></div>:<p role="status" className="st-photo-message">Loading photo…</p>}
+  </div>
  </figure>;
 }
-function TicketDetail({item,refresh,onBack,readOnly}){
+function TicketDetail({item,refresh,onBack,readOnly,pilotAdmin}){
  const titleRef=useRef(null);
  useEffect(()=>{titleRef.current?.focus();},[]);
  const [note,setNote]=useState(''),[file,setFile]=useState(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState('');
@@ -59,53 +62,57 @@ function TicketDetail({item,refresh,onBack,readOnly}){
   }catch(e){setError(e?.message==='The photo could not be read.'?e.message:message(e));}
   finally{pending.current=false;setBusy(false);}
  }
- return <section className="space-y-4" aria-label="Ticket detail">
-  <button type="button" className={secondary} onClick={onBack} disabled={busy}><ArrowLeft size={16} aria-hidden="true"/>Back to queue</button>
-  <header className={panel+' space-y-2'}>
-   <div className="flex flex-wrap items-center gap-2"><h1 ref={titleRef} tabIndex={-1} className="break-all text-2xl font-bold">{item.reference}</h1><Status value={item.status}/><span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-800 dark:bg-slate-700 dark:text-white">{item.service}</span></div>
-   <p className="break-words text-sm text-slate-700 dark:text-slate-200">{[item.site_name,item.branch,when(item.created_at)].filter(Boolean).join(' · ')}</p>
-   {readOnly&&<p className="text-sm font-medium">Read-only · Operations Manager</p>}
+ return <section className="st-stack" aria-label="Ticket detail">
+  <div><button type="button" className={secondary} onClick={onBack} disabled={busy}><ArrowLeft size={18} aria-hidden="true"/>Back to queue</button></div>
+  <header className="st-header">
+   <div>
+    <div className="st-ticket-title"><h1 ref={titleRef} tabIndex={-1}>{item.reference}</h1><Status value={item.status}/><span className="st-chip st-service">{item.service}</span></div>
+    <p>{[item.site_name,item.branch,when(item.created_at)&&'Reported '+when(item.created_at)].filter(Boolean).join(' · ')}</p>
+   </div>
+   {readOnly&&<p className="st-readonly"><Eye size={18} aria-hidden="true"/>Read-only · {pilotAdmin?'QPMS test site':'Operations Manager'}</p>}
   </header>
-  <div className="grid gap-4 lg:grid-cols-2">
-  <section className={panel+' space-y-3'}>
-   <h2 className="font-bold">Reported issue</h2>
-   <p className="whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-slate-200">{item.issue}</p>
-   <Evidence ticket={item.id} kind="before"/>
-  </section>
-  <section className={panel+' min-w-0 space-y-3'} aria-label="Ticket resolution">
-  <h2 className="font-bold">{item.status==='Closed'?'Resolution summary':item.status==='In Progress'?'Resolution update':'Assignment'}</h2>
-  {item.status==='Open'&&<p className="text-sm">{item.can_update?'Review the issue and reported photo before accepting this ticket.':'Waiting for the assigned Field Officer to accept this ticket.'}</p>}
-  {item.status==='In Progress'&&!item.can_update&&<p className="text-sm">Waiting for the Field Officer’s resolution and After photo.</p>}
-  {item.resolution&&<div><h3 className="font-semibold">Resolution note</h3><p className="whitespace-pre-wrap break-words text-sm">{item.resolution}</p>{when(item.closed_at)&&<p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Closed {when(item.closed_at)}</p>}</div>}
-  {item.has_after_photo&&<Evidence ticket={item.id} kind="after"/>}
-  {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{error}</p>}
-  {result&&<p role="status" className="font-medium text-emerald-800 dark:text-emerald-300">{result}</p>}
-  {item.can_update&&item.status==='Open'&&<button type="button" className={button} disabled={busy} onClick={()=>send('accept')}>{busy?'Accepting…':'Accept ticket'}</button>}
-  {item.can_update&&item.status==='In Progress'&&<form onSubmit={e=>{e.preventDefault();send('close');}}>
-   <fieldset disabled={busy} className="space-y-3">
-    <legend className="font-bold">Close ticket</legend>
-    <label className="block text-sm font-semibold">Resolution note<textarea className={field} value={note} onChange={e=>setNote(e.target.value)} required maxLength={500} rows={3}/></label>
-    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
-     <p className="text-sm font-semibold">After photo · required</p>
-     {preview&&<div className="my-2 flex items-center gap-3"><img src={preview} alt="Selected After photo" className="h-16 w-16 rounded-lg object-cover"/><span className="break-all text-sm">{file?.name}</span></div>}
-     <input ref={input} className="sr-only" aria-label="After photo file" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0];if(!f)return;if(!validPhoto(f)){setError('Choose a JPEG, PNG or WebP photo up to 5 MB.');e.target.value='';return;}setError('');selectPhoto(f);e.target.value='';}}/>
-     <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={secondary} onClick={()=>input.current?.click()}><Camera size={16} aria-hidden="true"/>{file?'Replace After photo':'Add After photo'}</button>
-      {file&&<button type="button" className={secondary} onClick={()=>{selectPhoto(null);if(input.current)input.current.value='';}}>Remove</button>}
-     </div>
+  <div className="st-detail-grid">
+   <section className="st-card st-detail-card">
+    <div className="st-card-heading"><h2>Reported Issue</h2>{readOnly&&<span className="st-mono">{when(item.created_at)}</span>}</div>
+    <p className="st-issue">{item.issue}</p>
+    {!pilotAdmin&&<Evidence ticket={item.id} kind="before" readOnly={readOnly}/>}
+   </section>
+   <section className="st-card st-detail-card" aria-label="Ticket resolution">
+    <div className={'st-card-heading'+(item.status==='Open'&&item.can_update?' st-heading-plain':'')}>
+     <h2>{item.status==='Closed'?(readOnly?'Resolution Summary':<><CheckCircle2 aria-hidden="true" size={20} className="st-success"/>Ticket Closed</>):item.status==='In Progress'?'Resolution Update':item.can_update?'Accept Assignment':'Assignment'}</h2>
+     {item.status==='Closed'&&when(item.closed_at)&&<span className="st-mono">{readOnly?'Closed ':''}{when(item.closed_at)}</span>}
+     {item.status==='In Progress'&&item.can_update&&<span>Required to close</span>}
     </div>
-    <button className={button} disabled={busy||!file||!note.trim()}>{busy?'Closing…':'Close ticket'}</button>
-   </fieldset>
-  </form>}
-  </section>
+    {item.status==='Open'&&<p>{item.can_update?'Review the reported issue and original photo. Accept this ticket to start work and unlock resolution upload.':'Waiting for the assigned Field Officer to accept this ticket.'}</p>}
+    {item.status==='In Progress'&&!item.can_update&&<p>Waiting for the Field Officer’s resolution and After photo.</p>}
+    {item.resolution&&<div className="st-resolution"><h3>{readOnly?'Resolution Note':'Saved Resolution Note'}</h3><p className="st-inset">{item.resolution}</p></div>}
+    {!pilotAdmin&&item.has_after_photo&&<Evidence ticket={item.id} kind="after" readOnly={readOnly}/>}
+    {error&&<div role="alert" className="st-error small"><CircleAlert size={18} aria-hidden="true"/><p>{error}</p></div>}
+    {result&&<p role="status" className="st-success">{result}</p>}
+    {item.can_update&&item.status==='Open'&&<div className="st-buttons"><button type="button" className={button} disabled={busy} onClick={()=>send('accept')}><CheckCircle2 size={18} aria-hidden="true"/>{busy?'Accepting…':'Accept Ticket'}</button></div>}
+    {item.can_update&&item.status==='In Progress'&&<form onSubmit={e=>{e.preventDefault();send('close');}}>
+     <fieldset disabled={busy} className="st-detail-form">
+      <legend className="sr-only">Close ticket</legend>
+      <label><span>Resolution Note <span aria-hidden="true" className="st-required">*</span></span><textarea className={field} value={note} placeholder="Describe the corrective action taken..." onChange={e=>setNote(e.target.value)} required maxLength={500} rows={3}/></label>
+      <div className="st-resolution">
+       <p>After Photo <span aria-hidden="true" className="st-required">*</span></p>
+       <input ref={input} className="sr-only" aria-label="After photo file" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0];if(!f)return;if(!validPhoto(f)){setError('Choose a JPEG, PNG or WebP photo up to 5 MB.');e.target.value='';return;}setError('');selectPhoto(f);e.target.value='';}}/>
+       {preview?<div className="st-selected st-inset"><img src={preview} alt="Selected After photo"/><div><strong>{file?.name}</strong><p>Ready to upload</p></div><div className="st-photo-actions"><button type="button" className={secondary} onClick={()=>input.current?.click()}>Replace</button><button type="button" className={secondary+' st-required'} onClick={()=>{selectPhoto(null);if(input.current)input.current.value='';}}>Remove</button></div></div>
+       :<button type="button" className="st-upload st-inset" onClick={()=>input.current?.click()}><span><Camera size={22} aria-hidden="true"/></span><strong>Add After Photo</strong><small>Capture from camera or choose an image from gallery</small></button>}
+      </div>
+      <div className="st-buttons"><button className={button} disabled={busy||!file||!note.trim()}><CheckCircle2 size={18} aria-hidden="true"/>{busy?'Closing…':'Close Ticket'}</button></div>
+     </fieldset>
+    </form>}
+   </section>
   </div>
  </section>;
 }
-export default function StandaloneTickets(){
- usePageTitle('Standalone Tickets');
+export default function StandaloneTickets({pilotAdmin=false}){
+ usePageTitle(pilotAdmin?'QPMS Test Tickets':'Standalone Tickets');
  const {user}=useAuth();
- return <TicketWorkspace key={user?.profileId||'no-profile'} readOnly={user?.rawRole==='Operations Manager'}/>;
+ return <TicketWorkspace key={user?.profileId||'no-profile'} pilotAdmin={pilotAdmin} readOnly={pilotAdmin||user?.rawRole==='Operations Manager'}/>;
 }
-function TicketWorkspace({readOnly}){
+function TicketWorkspace({readOnly,pilotAdmin}){
  const [rows,setRows]=useState([]),[cursor,setCursor]=useState(null),[status,setStatus]=useState(''),[query,setQuery]=useState(''),[loading,setLoading]=useState(true),[error,setError]=useState(''),[open,setOpen]=useState(null);
  const request=useRef(null);
  const load=useCallback(async(filter,after=null)=>{
@@ -113,14 +120,14 @@ function TicketWorkspace({readOnly}){
   const c=new AbortController();request.current=c;
   setLoading(true);setError('');
   try{
-   const r=await authenticatedApiRequest({url:base,params:{status:filter||undefined,...(after||{})},signal:c.signal});
+   const r=await authenticatedApiRequest({url:pilotAdmin?'/api/standalone/site-master/pilot-tickets':base,params:{status:filter||undefined,...(after||{})},signal:c.signal});
    if(c.signal.aborted)return;
    if(!Array.isArray(r.data?.tickets))throw Error('Missing ticket list');
    setRows(old=>after?[...new Map([...old,...r.data.tickets].map(x=>[x.id,x])).values()]:r.data.tickets);
    setCursor(r.data.next||null);
   }catch(e){if(!c.signal.aborted){setError(message(e));if(!after||[401,403].includes(e?.response?.status)){setRows([]);setCursor(null);setOpen(null);}}}
   finally{if(!c.signal.aborted)setLoading(false);}
- },[]);
+ },[pilotAdmin]);
  useEffect(()=>{
   const timer=setTimeout(()=>load(''),0);
   return()=>{clearTimeout(timer);request.current?.abort();};
@@ -143,44 +150,39 @@ function TicketWorkspace({readOnly}){
   if(status===value)return;
   setRows([]);setCursor(null);setStatus(value);load(value);
  }
- return <div className="space-y-4 rounded-2xl bg-[#e8eef7] p-2 text-slate-900 dark:bg-slate-950 dark:text-slate-100 sm:p-5">
-  {selected ? <TicketDetail key={selected.id} item={readOnly?{...selected,can_update:false}:selected} refresh={updated} onBack={back} readOnly={readOnly}/> : <section ref={queueFocus} tabIndex={-1} className="space-y-4" aria-label="Ticket queue">
-  <PageHeader title="Standalone Tickets" description={readOnly?'Review tickets and photos for your assigned sites. This view is read-only.':'Review and resolve tickets for your assigned sites.'} actions={<button className={secondary} disabled={loading} onClick={refreshQueue}><RefreshCw size={16} aria-hidden="true"/>Refresh</button>}/>
-  <div className={panel}>
-   <div className="flex flex-wrap items-center justify-between gap-3">
-    <div role="group" aria-label="Status" className="flex flex-wrap gap-1 rounded-2xl bg-slate-200/85 p-1 dark:bg-slate-800">
-     {['',...choices].map(value=><button type="button" key={value} onClick={()=>changeFilter(value)} aria-pressed={value===status} className={'min-h-11 rounded-xl px-3 py-2 text-sm font-semibold '+(value===status?'bg-blue-700 text-white shadow-sm':'text-slate-700 hover:bg-white/70 dark:text-slate-200 dark:hover:bg-slate-700')}>{value||'All statuses'}</button>)}
+ return <div className="st-workspace">
+  {selected ? <TicketDetail key={selected.id} item={readOnly?{...selected,can_update:false}:selected} refresh={updated} onBack={back} readOnly={readOnly} pilotAdmin={pilotAdmin}/> : <section ref={queueFocus} tabIndex={-1} className="st-stack" aria-label="Ticket queue">
+   <header className="st-header">
+    <div><h1>Standalone Tickets</h1><p>{pilotAdmin?'Submitted tickets for the QPMS test site. This view is read-only.':readOnly?'Assigned standalone site tickets for your active sites. This view is read-only.':'Assigned standalone site tickets for your active sites.'}</p></div>
+    <button type="button" className={secondary} disabled={loading} onClick={refreshQueue}><RefreshCw size={18} aria-hidden="true"/>Refresh</button>
+   </header>
+   <div className={panel+' st-filters'}>
+    <div role="group" aria-label="Filter by status" className="st-filter-chips">
+     {['',...choices].map(value=><button type="button" key={value} onClick={()=>changeFilter(value)} aria-pressed={value===status} className="st-filter">{value||'All statuses'}</button>)}
     </div>
-    <label className="relative block w-full max-w-sm">
-     <span className="sr-only">Search loaded tickets</span>
-     <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 text-slate-500 dark:text-slate-400"/>
-     <input className={field+' !mt-0 min-h-11 !pl-10'} type="search" placeholder="Search loaded tickets" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <label className="st-search">
+     <span className="sr-only">Search loaded tickets by reference, site, branch, or service</span>
+     <Search size={18} aria-hidden="true"/>
+     <input className={field} type="search" placeholder="Search reference, site, branch, or service..." value={query} onChange={e=>setQuery(e.target.value)}/>
     </label>
    </div>
-  </div>
-  {error&&<div role="alert" className={panel+' flex flex-wrap items-center gap-3'}><CircleAlert size={20} aria-hidden="true"/><p>{error}</p><button className={secondary} onClick={refreshQueue}>Retry</button></div>}
-  {loading&&<p role="status" className={panel+' text-sm'}>Loading tickets…</p>}
-  {!loading&&!error&&!filtered.length&&<div className={panel+' flex flex-col items-center gap-3 py-8 text-center'}><Inbox size={26} aria-hidden="true"/><p>{q?'No matches in the loaded tickets.':'No assigned tickets match this status.'}</p>{(q||status)&&<button className={secondary} onClick={()=>{setQuery('');changeFilter('');}}>Clear filters</button>}</div>}
-  {!!filtered.length&&<div className="overflow-hidden rounded-2xl border border-white bg-[#f1f5fb] shadow-sm dark:border-slate-700 dark:bg-slate-900">
-   <div aria-hidden="true" className="hidden grid-cols-[1.1fr_1.3fr_.8fr_1fr_1.4fr_1fr_1.25rem] gap-3 bg-slate-200/85 px-4 py-3 text-sm font-semibold dark:bg-slate-800 xl:grid">
-    <span>Ticket ref</span><span>Site</span><span>Service</span><span>Branch</span><span>Date &amp; time (IST)</span><span>Status</span><span/>
-   </div>
-   <ul className="divide-y divide-slate-200 dark:divide-slate-700">
-   {filtered.map(t=><li key={t.id}>
-    <button type="button" data-ticket={t.id} onClick={()=>setOpen(t.id)} className="grid min-h-14 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700 dark:hover:bg-slate-800 xl:grid-cols-[1.1fr_1.3fr_.8fr_1fr_1.4fr_1fr_1.25rem] xl:gap-3">
-     <span className="row-start-1 break-all font-bold">{t.reference}</span>
-     <span className="col-start-1 row-start-2 break-words font-medium xl:col-auto xl:row-auto">{t.site_name}</span>
-     <span className="hidden break-words xl:block">{t.service}</span>
-     <span className="hidden break-words xl:block">{t.branch}</span>
-     <span className="hidden text-slate-600 dark:text-slate-300 xl:block">{when(t.created_at)}</span>
-     <span className="col-span-2 row-start-3 text-xs text-slate-600 dark:text-slate-300 xl:hidden">{[t.service,t.branch,when(t.created_at)].filter(Boolean).join(' · ')}</span>
-     <span className="col-start-2 row-start-1 xl:col-auto xl:row-auto"><Status value={t.status}/></span>
-     <ArrowRight size={16} aria-hidden="true" className="col-start-2 row-start-2 justify-self-end text-blue-800 dark:text-blue-200 xl:col-auto xl:row-auto"/>
-    </button>
-   </li>)}
-   </ul>
-  </div>}
-  {cursor&&<button type="button" className={secondary} disabled={loading} onClick={()=>load(status,cursor)}>Load more</button>}
+   {error&&<section role="alert" className={panel+' st-queue-state'}><span className="st-state-icon st-error"><CircleAlert size={24} aria-hidden="true"/></span><div><h2>Unable to load tickets</h2><p>{error}</p></div><button className={button} onClick={refreshQueue}><RefreshCw size={18} aria-hidden="true"/>Retry</button></section>}
+   {loading&&<section role="status" aria-label="Loading tickets" className={panel+' st-skeleton'}><span className="sr-only">Loading tickets…</span>{[0,1,2,3].map(index=><div key={index} aria-hidden="true"/>)}</section>}
+   {!loading&&!error&&!filtered.length&&<section className={panel+' st-queue-state'}><span className="st-state-icon st-inset"><Inbox size={24} aria-hidden="true"/></span><div><h2>No matching tickets</h2><p>{q?'No matches in the loaded tickets.':pilotAdmin?'No QPMS test tickets match this status.':'No assigned tickets match this status.'}</p></div>{(q||status)&&<button className={secondary} onClick={()=>{setQuery('');changeFilter('');}}>Clear filters</button>}</section>}
+   {!!filtered.length&&<div className={panel+' st-table-card'}>
+    <table className="st-table">
+     <thead><tr><th scope="col">Ticket Ref</th><th scope="col">Site</th><th scope="col">Service</th><th scope="col">Branch</th><th scope="col">Date &amp; Time (IST)</th><th scope="col">Status</th></tr></thead>
+     <tbody>{filtered.map(t=><tr key={t.id} onClick={()=>setOpen(t.id)}>
+      <td><button type="button" data-ticket={t.id} className="st-ref" onClick={e=>{e.stopPropagation();setOpen(t.id);}}>{t.reference}</button></td>
+      <td className="st-site">{t.site_name}<span className="st-mobile-facts">{[t.service,t.branch,when(t.created_at)].filter(Boolean).join(' · ')}</span></td>
+      <td className="st-table-service"><span className="st-chip st-service">{t.service}</span></td>
+      <td className="st-table-branch">{t.branch}</td>
+      <td className="st-table-date st-mono">{when(t.created_at)}</td>
+      <td className="st-table-status"><Status value={t.status}/></td>
+     </tr>)}</tbody>
+    </table>
+   </div>}
+   {cursor&&<div className="st-load-more"><button type="button" className={secondary} disabled={loading} onClick={()=>load(status,cursor)}>Load more</button></div>}
   </section>}
  </div>;
 }

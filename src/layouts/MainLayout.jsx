@@ -35,15 +35,16 @@ export default function MainLayout() {
   }
 
   const operationsWorkspace = ['/fo-activities', '/reliance-retail/operations'].includes(location.pathname.replace(/\/$/, ''));
+  const standaloneTicketsWorkspace = ['/standalone/tickets', '/standalone/qpms-test-tickets'].includes(location.pathname.replace(/\/$/, ''));
   const usesWideWorkspace = operationsWorkspace || ['/fo-activities', '/dashboard', '/existing-business', '/tickets', '/hospital-ticketing', '/store-master', '/operations/hospital-feedback'].some((path) => location.pathname.startsWith(path));
 
   return (
-    <div className={`min-h-screen bg-slate-50 transition-colors dark:bg-slate-950 ${theme === 'dark' ? 'dark' : ''}`}>
+    <div className={`min-h-screen ${standaloneTicketsWorkspace ? 'bg-[#e6ecf4] dark:bg-[#11131b]' : 'bg-slate-50 dark:bg-slate-950'} transition-colors ${theme === 'dark' ? 'dark' : ''}`}>
       <div className="flex min-h-screen">
         <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} collapsed={operationsWorkspace && operationsNavCollapsed} onToggleCollapse={operationsWorkspace ? () => setOperationsNavCollapsed(value => !value) : undefined} />
         <div className="min-w-0 flex-1">
           <Navbar onMenuClick={() => setSidebarOpen(true)} theme={theme} compact={operationsWorkspace} onThemeToggle={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))} />
-          <main className={operationsWorkspace ? 'ops-main w-full px-3 py-3 sm:px-4 lg:px-5' : usesWideWorkspace ? 'w-full px-3 py-4 sm:px-4 lg:px-5 xl:px-6' : 'mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-6 lg:px-8'}>
+          <main className={operationsWorkspace ? 'ops-main w-full px-3 py-3 sm:px-4 lg:px-5' : standaloneTicketsWorkspace ? 'mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 lg:p-8' : usesWideWorkspace ? 'w-full px-3 py-4 sm:px-4 lg:px-5 xl:px-6' : 'mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-6 lg:px-8'}>
             {isDemoUser(user) ? (
               <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 shadow-sm">
                 <span className="mr-2 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-amber-800">
