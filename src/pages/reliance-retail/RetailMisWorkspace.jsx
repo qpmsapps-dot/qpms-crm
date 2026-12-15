@@ -15,6 +15,7 @@ const RetailDashboard = lazy(() => import('./RetailDashboard.jsx'));
 const RetailHkMisWorkspace = lazy(() => import('./RetailHkMisWorkspace.jsx'));
 const RetailHkStoreMaster = lazy(() => import('./RetailHkStoreMaster.jsx'));
 const RetailHkMisTraining = lazy(() => import('./RetailHkMisTraining.jsx'));
+const FaultTracker = lazy(() => import('../FaultTracker.jsx'));
 const RetailScopedDeepCleaning = lazy(() => import('./RetailScopedDeepCleaning.jsx'));
 
 const titles={'dashboard':'Retail Dashboard',stores:'Store Master','attendance-hk':'HK M-Here Attendance','attendance-mepc':'MEPC M-Here Attendance',cleaning:'Deep Cleaning',pest:'Pest Control','training-hk':'HK Training','training-mepc':'MEPC Training',fault:'Fault Tracker',maintenance:'CM/PM',thermography:'Thermography',oos:'OOS Tracker',imports:'MIS Imports'};
@@ -29,6 +30,7 @@ export default function RetailMisWorkspace() {
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='stores')return <RetailHkStoreMaster/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='cleaning')return <HkDeepCleaningEntry key={user?.profileId||user?.id}/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='training-hk')return <RetailHkMisTraining key={user?.profileId||user?.id}/>;
+ if((user?.rawRole||user?.role)==='MIS_MEPC'&&module==='fault')return <FaultTracker key={user?.profileId||user?.id} retailScope mepcMis/>;
  if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} state={location.state} replace/>;
  return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace/>;
 }

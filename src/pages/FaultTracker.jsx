@@ -33,6 +33,7 @@ import {
 } from 'recharts';
 import * as XLSX from 'xlsx';
 import {AGEING_REGIONS,AGEING_SHEET_NAMES,ageingRegion,ageingTableColumns,ageingDetailTickets,ageingTicketExportRows,buildAgeingReports,ageingExportRows} from '../utils/faultTrackerAgeing.js';
+import {mepcFaultDashboardRows} from '../utils/mepcFaultDashboard.js';
 import {scopedFaultExportRows} from '../utils/faultTrackerExport.js';
 import {verifiedWeeklyCompletions,RETAIL_FAULT_STAGES} from '../../backend/shared/retailFaultWorkflow.js';
 import { useAuth } from '../context/auth-context.js';
@@ -100,6 +101,8 @@ function hkPcStateDisplayLabel(state) {
 }
 
 const ifmsStages = RETAIL_FAULT_STAGES;
+// The existing scoped MIS update RPC supports this subset of the report stages.
+const misUpdateStages = ifmsStages.filter(stage=>!['Pest Control','HK','Work Completed - Call Yet to Close'].includes(stage));
 
 const pcSummaryRows = [
   'Total Fault Raised',
@@ -1497,7 +1500,7 @@ function FaultClosedBetweenDumps({summary}) {
   </section>;
 }
 
-export default function FaultTracker({ retailScope = false }) {
+export default function FaultTracker({ retailScope = false, mepcMis = false }) {
   usePageTitle('Fault Tracker');
   const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
@@ -1511,6 +1514,9 @@ export default function FaultTracker({ retailScope = false }) {
   const [includeInactiveStores,setIncludeInactiveStores]=useState(false);
   const [editingTicket, setEditingTicket] = useState(null);
   const [draftStage, setDraftStage] = useState('');
+  const [mepcStates, setMepcStates] = useState([]);
+  const [mepcSnapshots, setMepcSnapshots] = useState([]);
+  const [draftReason, setDraftReason] = useState('');
   const [draftRemarks, setDraftRemarks] = useState('');
   const [manualViewMode, setManualViewMode] = useState('');
   const [ticketPage, setTicketPage] = useState(1);
@@ -1519,13 +1525,13 @@ export default function FaultTracker({ retailScope = false }) {
 
   const userId = user?.id || '';
   const demoReadOnly = isReadOnlyUser(user);
-  const canSwitchView = isAdminDeveloperUser(user);
-  const canImport = !retailScope && isAdminDeveloperUser(user);
+  const canSwitchView = !mepcMis && isAdminDeveloperUser(user);
+  const canImport = !mepcMis && !retailScope && isAdminDeveloperUser(user);
   const isStateRestricted = isCoordinatorMisUser(user) && !canSwitchView;
   const mappedUserState = useMemo(() => groupedStateFromUser(user), [user]);
-  const viewMode = canSwitchView ? (manualViewMode || defaultFaultTrackerView(user)) : defaultFaultTrackerView(user);
-  const pcState = isStateRestricted ? mappedUserState : filters.groupedState;
-  const pcStateLabel = pcState ? stateLongLabel(pcState) : 'All States';
+  const viewMode = mepcMis ? 'Project Coordinator / MIS View' : canSwitchView ? (manualViewMode || defaultFaultTrackerView(user)) : defaultFaultTrackerView(user);
+  const pcState = mepcMis && mepcStates.length === 1 ? mepcStates[0] : isStateRestricted ? mappedUserState : filters.groupedState;
+  const pcStateLabel = pcState ? stateLongLabel(pcState) : mepcMis ? 'Assigned states' : 'All States';
   const stateMappingMissing = isStateRestricted && !mappedUserState;
   const pcStateTickets = useMemo(() => {
     if (stateMappingMissing) return [];
@@ -1558,6 +1564,19 @@ export default function FaultTracker({ retailScope = false }) {
     setIsFaultTrackerLoading(true);
     setImportError('');
     try {
+      if (mepcMis) {
+        const {result: access} = await faultTrackerApiRequest({url:'/api/reliance-retail/mis/access'});
+        if (access?.role !== 'MIS_MEPC' || access.active !== true || !access.states?.length) {
+          throw Error('Active MEPC MIS assignment required.');
+        }
+        const {result: report} = await faultTrackerApiRequest({url:'/api/reliance-retail/mis/report/fault',params:{view:'coordinator'}});
+        const scoped = mepcFaultDashboardRows(report, access);
+        setMepcSnapshots(Array.isArray(report.source_snapshots)?report.source_snapshots:[]);
+        setMepcStates(scoped.states);
+        setTickets(scoped.rows.map(ticketFromDatabaseRow));
+        setTicketPage(1);
+        return true;
+      }
       const result = await faultTrackerApiRequest({
         method: 'GET',
         url: '/api/fault-tracker/tickets',
@@ -1577,6 +1596,8 @@ export default function FaultTracker({ retailScope = false }) {
       return true;
     } catch (error) {
       setTickets([]);
+      setMepcStates([]);
+      setMepcSnapshots([]);
       setActiveImportBatch(null);
       setReconciliation(null);
       setClosedBetweenDumps(null);
@@ -1585,7 +1606,7 @@ export default function FaultTracker({ retailScope = false }) {
     } finally {
       setIsFaultTrackerLoading(false);
     }
-  }, [retailScope,includeInactiveStores]);
+  }, [retailScope,includeInactiveStores,mepcMis]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -1643,6 +1664,7 @@ export default function FaultTracker({ retailScope = false }) {
     setEditingTicket({...ticket,requestId:crypto.randomUUID()});
     setDraftStage(ticket.ifmsStage || ifmsStages[0]);
     setDraftRemarks(ticket.remarks || '');
+    setDraftReason('');
   }
 
   async function saveUpdate() {
@@ -1650,10 +1672,12 @@ export default function FaultTracker({ retailScope = false }) {
       setImportError(demoReadOnlyMessage);
       return;
     }
-    if(updateBusy||!editingTicket?.canUpdate)return;
+    if(updateBusy||!editingTicket?.canUpdate||(mepcMis&&(draftReason.trim().length<3||!misUpdateStages.includes(draftStage))))return;
     setUpdateBusy(true);setImportError('');
     try{
-      await faultTrackerApiRequest({method:'PATCH',url:`/api/fault-tracker/tickets/${encodeURIComponent(editingTicket.id)}`,data:{stage:draftStage,remarks:draftRemarks,expected_updated_at:editingTicket.version,import_batch_id:editingTicket.importBatchId,request_id:editingTicket.requestId}});
+      if(mepcMis){
+        await faultTrackerApiRequest({method:'POST',url:'/api/reliance-retail/mis/command/fault',data:{action:'UPDATE',data:{id:editingTicket.id,stage:draftStage,remarks:draftRemarks,reason:draftReason.trim(),expected_updated_at:editingTicket.version,request_id:editingTicket.requestId}}});
+      }else await faultTrackerApiRequest({method:'PATCH',url:`/api/fault-tracker/tickets/${encodeURIComponent(editingTicket.id)}`,data:{stage:draftStage,remarks:draftRemarks,expected_updated_at:editingTicket.version,import_batch_id:editingTicket.importBatchId,request_id:editingTicket.requestId}});
       const refreshed=await loadFaultTrackerTickets({import_batch_id:editingTicket.importBatchId,latest:false});
       if(refreshed)setEditingTicket(null);
       else setImportError('Update saved, but the saved record could not be reloaded. Refresh and reopen before making another change.');
@@ -1691,7 +1715,7 @@ export default function FaultTracker({ retailScope = false }) {
 
       <FaultStoreReconciliation summary={canSwitchView?reconciliation:null}/>
       {(importMessage || importError) ? (
-        <div className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${
+        <div role={importError?'alert':'status'} className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${
           importError ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'
         }`}>
           {importError || importMessage}
@@ -1699,7 +1723,7 @@ export default function FaultTracker({ retailScope = false }) {
       ) : null}
 
       {isFaultTrackerLoading ? (
-        <RetailLoadingOverlay label="Loading saved Reliance Retail IFMS dump…" />
+        <RetailLoadingOverlay label={mepcMis?"Loading assigned IFMS tickets…":"Loading saved Reliance Retail IFMS dump…"} />
       ) : null}
 
       <FaultClosedBetweenDumps summary={closedBetweenDumps} />
@@ -1710,6 +1734,13 @@ export default function FaultTracker({ retailScope = false }) {
         </div>
       ) : null}
 
+      {mepcMis&&mepcSnapshots.length>0&&(
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-500">
+          <p>Latest available IFMS upload for each assigned state:</p>
+          {mepcSnapshots.map(snapshot=><p key={snapshot.state}>{snapshot.state} · {formatDateTime(snapshot.imported_at)} · {snapshot.original_file_name}</p>)}
+        </div>
+      )}
+
       {stateMappingMissing ? (
         <EmptyState
           title="State mapping not configured for your profile. Please contact Admin."
@@ -1717,10 +1748,10 @@ export default function FaultTracker({ retailScope = false }) {
         />
       ) : null}
 
-      {!stateMappingMissing && !tickets.length ? (
+      {!stateMappingMissing && !tickets.length && (!mepcMis || (!isFaultTrackerLoading && !importError && mepcStates.length>0)) ? (
         <EmptyState
-          title="Upload the daily dump to view Reliance Retail IFMS tickets."
-          message={canImport ? 'Import the Pending Tickets Excel dump. The latest saved dump will reload after refresh.' : 'No saved dump is available yet. Admin / Developer import is required.'}
+          title={mepcMis?"No Fault Tracker tickets in your assigned states.":"Upload the daily dump to view Reliance Retail IFMS tickets."}
+          message={mepcMis ? 'New tickets will appear here once they are available.' : canImport ? 'Import the Pending Tickets Excel dump. The latest saved dump will reload after refresh.' : 'No saved dump is available yet. Admin / Developer import is required.'}
         />
       ) : null}
 
@@ -1733,13 +1764,13 @@ export default function FaultTracker({ retailScope = false }) {
               <Info className="h-3.5 w-3.5 text-slate-400" />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3">
-              <p className="text-xs font-semibold text-slate-500">{isStateRestricted ? 'All values are for your state only.' : 'Admin / Developer testing view.'}</p>
+              <p className="text-xs font-semibold text-slate-500">{mepcMis ? 'Only tickets from your assigned states are included.' : isStateRestricted ? 'All values are for your state only.' : 'Admin / Developer testing view.'}</p>
               <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-black text-blue-700">State: {pcStateLabel}</span>
             </div>
           </div>
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>Last refreshed: {lastRefreshed}</span>
-            <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Refresh">
+            <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Refresh" disabled={mepcMis&&isFaultTrackerLoading} onClick={mepcMis?()=>void loadFaultTrackerTickets():undefined}>
               <RefreshCw className="h-4 w-4" />
             </button>
           </div>
@@ -1796,7 +1827,7 @@ export default function FaultTracker({ retailScope = false }) {
         </div>
 
         <div className="flex justify-end border-t border-slate-100 px-5 py-3">
-          <label className="mr-auto flex items-center gap-2 text-xs"><input type="checkbox" checked={includeInactiveStores} onChange={event=>setIncludeInactiveStores(event.target.checked)}/>Include inactive stores (read-only history)</label>
+          {!mepcMis&&<label className="mr-auto flex items-center gap-2 text-xs"><input type="checkbox" checked={includeInactiveStores} onChange={event=>setIncludeInactiveStores(event.target.checked)}/>Include inactive stores (read-only history)</label>}
           <button type="button" onClick={()=>exportScopedFaults(pcFilteredTickets)} className="mr-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold">Export scoped tickets</button>
           <button
             type="button"
@@ -1849,8 +1880,8 @@ export default function FaultTracker({ retailScope = false }) {
 
         <div className="border-b border-slate-200 bg-white px-5 py-3">
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-7">
-            {canSwitchView ? (
-              <SelectFilter label="State" value={filters.groupedState} onChange={(value) => setFilter('groupedState', value)} options={stateFilterOptions} />
+            {canSwitchView || (mepcMis && mepcStates.length>1) ? (
+              <SelectFilter label="State" value={filters.groupedState} onChange={(value) => setFilter('groupedState', value)} options={mepcMis?mepcStates.map(value=>({value,label:stateDisplayLabel(value)})):stateFilterOptions} />
             ) : (
               <label className="space-y-1.5">
                 <span className="text-[11px] font-black text-slate-500">State</span>
@@ -1961,22 +1992,23 @@ export default function FaultTracker({ retailScope = false }) {
               <label className="space-y-1.5">
                 <span className="text-xs font-black uppercase tracking-wide text-slate-500">IFMS Stage</span>
                 <select aria-label="Update IFMS stage" value={draftStage} onChange={(event) => setDraftStage(event.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-800 outline-none focus:border-qpms-500 focus:ring-4 focus:ring-qpms-100">
-                  {ifmsStages.map((stage) => <option key={stage} value={stage}>{stage}</option>)}
+                  {(mepcMis?[...new Set([editingTicket.ifmsStage,...misUpdateStages].filter(Boolean))]:ifmsStages).map((stage) => <option key={stage} value={stage} disabled={mepcMis&&!misUpdateStages.includes(stage)}>{stage}</option>)}
                 </select>
               </label>
               <label className="space-y-1.5">
                 <span className="text-xs font-black uppercase tracking-wide text-slate-500">Remarks</span>
                 <textarea aria-label="Update remarks" value={draftRemarks} onChange={(event) => setDraftRemarks(event.target.value)} rows={5} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-qpms-500 focus:ring-4 focus:ring-qpms-100" />
               </label>
+              {mepcMis&&<label className="block space-y-1.5"><span className="text-xs font-black uppercase tracking-wide text-slate-500">Reason for update</span><input aria-label="Reason for update" value={draftReason} onChange={event=>setDraftReason(event.target.value)} maxLength={2000} className="h-11 w-full rounded-xl border border-slate-200 px-3" /></label>}
               <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 Save records the authorized update and history. Imported source fields are retained.
               </div>
               {importError&&<p role="alert">{importError}</p>}
-              <section aria-label="Saved ticket history"><h3>Saved history</h3>{(editingTicket.verifiedUpdates||[]).map(e=><p key={e.id}>{e.created_at} · {e.previous_stage} → {e.new_stage} · {e.updated_by_employee_code} · {e.remarks}</p>)}</section>
+              {(!mepcMis||editingTicket.verifiedUpdates)&&<section aria-label="Saved ticket history"><h3>Saved history</h3>{(editingTicket.verifiedUpdates||[]).map(e=><p key={e.id}>{e.created_at} · {e.previous_stage} → {e.new_stage} · {e.updated_by_employee_code} · {e.remarks}</p>)}</section>}
               <div className="flex justify-end gap-2">
                 <button onClick={() => setEditingTicket(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-black text-slate-600 hover:bg-slate-50">Cancel</button>
-                <button disabled={updateBusy} onClick={()=>void saveUpdate()} className="rounded-xl bg-qpms-600 px-4 py-2.5 text-sm font-black text-white hover:bg-qpms-700">{updateBusy?'Saving…':'Save'}</button>
+                <button disabled={updateBusy||(mepcMis&&(draftReason.trim().length<3||!misUpdateStages.includes(draftStage)))} onClick={()=>void saveUpdate()} className="rounded-xl bg-qpms-600 px-4 py-2.5 text-sm font-black text-white hover:bg-qpms-700">{updateBusy?'Saving…':'Save'}</button>
               </div>
             </div>
           </aside>
