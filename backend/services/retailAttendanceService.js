@@ -6,7 +6,7 @@ import { hydrateAttendanceExceptionTimes } from './retailAttendanceExceptionSour
 import { acquireAttendancePreviewSlot, parseAttendanceWorkbookStreaming } from './retailAttendanceXlsx.js';
 import {compactPreviewSummary,encodeAttendanceSource,decodeAttendanceSource,previewDatabase} from './retailAttendancePreviewAudit.js';
 import { retailAccess, assertRetailAccess } from './relianceRetailManagementService.js';
-import { ATTENDANCE_MAX_FILE_BYTES, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, indiaToday } from '../shared/retailAttendance.js';
+import { ATTENDANCE_MAX_FILE_BYTES, GOODS_RECEIVING, isGoodsReceiving, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, indiaToday } from '../shared/retailAttendance.js';
 import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
 import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,usesMonthlyAop} from '../shared/retailAttendanceReporting.js';
 export {uploadedAttendanceCutoff} from '../shared/retailAttendanceReporting.js';
@@ -102,16 +102,22 @@ export function parseAttendanceWorkbook(bytes, filename) {
   return { sheet: sheets[0], headers: grid[0], rows };
 }
 
+function uploadAttendanceClass(row) {
+  // Keep the agreed historical cutover: pre-December Goods Receiving remains audit-only.
+  if(isGoodsReceiving(row.class)&&String(row.attendance_date??'')<'2026-12-01') throw Error('Goods Receiving starts with December 2026 attendance.');
+  return attendanceClass(row.class);
+}
+
 export function validateAttendanceRows(rows, stores) {
   const masters = new Map();
   for (const store of stores) { const code = storeKey(store.store_code); if (masters.has(code)) throw attendanceError(409, 'Duplicate normalized Retail Store Master code.'); masters.set(code, store); }
   const keys = new Map(); const duplicates = new Set();
-  for (const r of rows) { try { attendanceClass(r.class); } catch { continue; } const key = `${storeKey(r.employee_code)}:${storeKey(r.store_code)}:${r.attendance_date}`; if (keys.has(key)) duplicates.add(key); keys.set(key, true); }
+  for (const r of rows) { try { uploadAttendanceClass(r); } catch { continue; } const key = `${storeKey(r.employee_code)}:${storeKey(r.store_code)}:${r.attendance_date}`; if (keys.has(key)) duplicates.add(key); keys.set(key, true); }
   const valid = []; const rejected = []; const excluded = [];
   for (const row of rows) {
     const errors = [];
     if (String(row.class ?? '').trim()) {
-      try { attendanceClass(row.class); } catch {
+      try { uploadAttendanceClass(row); } catch {
         excluded.push({source_row: row.source_row, employee_code: storeKey(row.employee_code), store_code: storeKey(row.store_code), attendance_date: String(row.attendance_date ?? ''), original_class: String(row.class), reasons: ['Excluded class; retained as source evidence, not an HK/MEPC attendance credit.']});
         continue;
       }
@@ -121,14 +127,14 @@ export function validateAttendanceRows(rows, stores) {
     if (!storeKey(row.employee_code)) errors.push('Missing Employee Code');
     if (!String(row.employee_name ?? '').trim()) errors.push('Missing Employee Name');
     let kind; let credit;
-    try { kind = attendanceClass(row.class); } catch (e) { errors.push(e.message); }
+    try { kind = uploadAttendanceClass(row); } catch (e) { errors.push(e.message); }
     try { credit = attendanceCredit(row.original_status); } catch (e) { errors.push(e.message); }
     try { validDate(row.attendance_date); } catch (e) { errors.push(e.message); }
     if (typeof row.attendance_date === 'string' && row.attendance_date > indiaToday()) errors.push('Future Attendance Date');
     if (duplicates.has(`${storeKey(row.employee_code)}:${storeKey(row.store_code)}:${row.attendance_date}`)) errors.push('Duplicate Employee / Site / Attendance Date');
     if (errors.length) rejected.push({ source_row: row.source_row, employee_code: storeKey(row.employee_code), store_code: storeKey(row.store_code), attendance_date: String(row.attendance_date ?? ''), original_class: String(row.class ?? ''), original_status: String(row.original_status ?? ''), reasons: errors });
     else valid.push({ source_row: row.source_row, employee_code: storeKey(row.employee_code), employee_name: String(row.employee_name).trim(), retail_store_id: store.id, store_code: store.store_code,
-      class: kind, original_status: String(row.original_status), credit, attendance_date: row.attendance_date,
+      class: kind, ...(isGoodsReceiving(row.class) ? { attendance_subclass: GOODS_RECEIVING } : {}), original_status: String(row.original_status), credit, attendance_date: row.attendance_date,
       ...(row.time_source ? { time_source: row.time_source } : {}) });
   }
   const totals = new Map();
@@ -171,7 +177,7 @@ export async function previewRetailAttendance(client, profile, bytes, filename, 
   const stores = await step('store_master',()=>scopedStores(client, profile,'',query=>previewDatabase(query,'store_master',context.signal)));
   if(retailMisRole(profile?.role)){
     const kinds=profile._retailMisModule==='imports'?['HK','MEPC']:[profile._retailMisModule==='attendance-hk'?'HK':'MEPC'];
-    if(parsed.rows.some(r=>{try{return !kinds.includes(attendanceClass(r.class))||!stores.some(s=>storeKey(s.store_code)===storeKey(r.store_code));}catch{return true;}}))throw attendanceError(403,'Whole upload rejected: every row must belong to the assigned attendance class and canonical state scope.');
+    if(parsed.rows.some(r=>{try{return !kinds.includes(uploadAttendanceClass(r))||!stores.some(s=>storeKey(s.store_code)===storeKey(r.store_code));}catch{return true;}}))throw attendanceError(403,'Whole upload rejected: every row must belong to the assigned attendance class and canonical state scope.');
   }
   const result = await step('validation',()=>validateAttendanceRows(parsed.rows, stores));
   Object.assign(countsLog,{source_rows:parsed.rows.length,valid_rows:result.valid.length,rejected_rows:result.rejected.length,excluded_rows:result.excluded.length});
@@ -254,7 +260,7 @@ export async function retailAttendanceEmployees(client, profile, input) {
   if (!store) throw attendanceError(403, 'Store is outside your authorized scope.');
   const date = validDate(input.date);
   const page = Math.max(0, Number.parseInt(input.page, 10) || 0);
-  const rows = await data(client.from('retail_employee_daily_attendance').select('employee_code,employee_name,store_code_snapshot,class,attendance_date,original_status,credit')
+  const rows = await data(client.from('retail_employee_daily_attendance').select('employee_code,employee_name,store_code_snapshot,class,attendance_subclass,attendance_date,original_status,credit')
     .eq('retail_store_id', input.store_id).eq('attendance_date', date).is('superseded_at', null).order('employee_code').range(page * 100, page * 100 + 100));
   return rows.map(row => ({ ...row, reporting_state: reportingState(store.state), original_geographic_state: store.state }));
 }

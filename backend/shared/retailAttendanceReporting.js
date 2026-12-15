@@ -159,6 +159,20 @@ export function authorizedAttendanceSummary({stores,coverageStores=stores,catalo
  }
  summary.aop_scope_note=november?'Complete authorized reporting geography; November Central MIS state AOP.':usesMonthlyAop(cutoff)?'Approved store-level AOP applies to the full reporting month and carries forward until replaced. Missing approved AOP remains N/A.':'Approved store-level AOP only. Full-state targets require complete geographic and store scope; missing approved AOP remains N/A.';
  if(allowStateBaseline&&usesMonthlyAop(cutoff))applyStateBaseline(summary,{stores,coverageStores,catalogStores,authorizedStates,rows,budgets:applicable,cutoff,view,classes});
+ if(classes.includes('HK')&&rows.some(r=>Object.hasOwn(r,'goods_receiving_actual'))){
+  const credits=new Map();
+  for(const r of rows){
+   if(r.class!=='HK'||r.attendance_date>cutoff||r.attendance_date<(view==='daily'?cutoff:cutoff.slice(0,7)+'-01'))continue;
+   credits.set(r.retail_store_id,(credits.get(r.retail_store_id)||0)+Number(r.goods_receiving_actual||0));
+  }
+  const stateCredits=new Map();
+  for(const store of summary.stores){
+   store.goods_receiving_actual=credits.get(store.id)||0;
+   stateCredits.set(store.state,(stateCredits.get(store.state)||0)+store.goods_receiving_actual);
+  }
+  for(const state of summary.states)state.goods_receiving_actual=stateCredits.get(state.state)||0;
+  summary.total.goods_receiving_actual=[...credits.values()].reduce((sum,n)=>sum+n,0);
+ }
  return summary;
 }
 

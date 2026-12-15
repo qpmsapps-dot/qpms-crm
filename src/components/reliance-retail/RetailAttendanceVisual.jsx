@@ -97,13 +97,17 @@ export function RetailAttendanceSummary({report,onState,onExport}){
  const rows=[...(report.states||[])].sort((a,b)=>STATE_OPTIONS.indexOf(a.state)-STATE_OPTIONS.indexOf(b.state));
  const total=report.total||{};
  const hkOnly=report.scope==='hk-mis';
- const col=hkOnly?(detailed?[['state','State'],['hk_aop','HK AOP'],['hk_actual','HK actual'],['hk_target','HK target'],['hk_pct','HK %']]:[['state','State'],['hk_actual','Digital attendance'],['hk_target','AOP man-days'],['hk_pct','Attendance %']]):detailed?[
+ const baseColumns=hkOnly?(detailed?[['state','State'],['hk_aop','HK AOP'],['hk_actual','HK actual'],['hk_target','HK target'],['hk_pct','HK %']]:[['state','State'],['hk_actual','Digital attendance'],['hk_target','AOP man-days'],['hk_pct','Attendance %']]):detailed?[
   ['state','State'],['hk_aop','HK AOP'],['mepc_aop','MEPC AOP'],['total_aop','Total AOP'],
   ['hk_actual','HK actual'],['mepc_actual','MEPC actual'],['total_actual','Total actual'],
   ['hk_pct','HK %'],['mepc_pct','MEPC %'],['overall_pct','Overall %']
  ]:[
   ['state','State'],['total_actual','Digital attendance'],['total_target','AOP man-days'],['overall_pct','Attendance %']
  ];
+ const col=total.goods_receiving_actual==null?baseColumns:baseColumns.flatMap(column=>
+  ['hk_actual','total_actual'].includes(column[0]) &&
+  column[0]===(hkOnly||detailed?'hk_actual':'total_actual')
+    ?[column,['goods_receiving_actual','Goods Receiving (included in HK)']]:[column]);
  const cell=(row,key)=>{
   if(key==='state')return row.state==='Grand Total'?row.state:<button type="button"
    className="rr-attendance-state-link" onClick={()=>onState?.(row.state)}>{row.state}</button>;

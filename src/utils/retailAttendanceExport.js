@@ -4,7 +4,11 @@ export const attendanceColumns = [
   ['hk_target', 'HK target'], ['mepc_target', 'MEPC target'], ['total_target', 'Total target'],
   ['hk_pct', 'HK %'], ['mepc_pct', 'MEPC %'], ['overall_pct', 'Overall %'],
 ];
-export const attendanceColumnsFor = report=>report?.scope==='hk-mis'?attendanceColumns.filter(([key])=>key==='state'||key.startsWith('hk_')):attendanceColumns;
+export const attendanceColumnsFor = report=>{
+  const columns=report?.scope==='hk-mis'?attendanceColumns.filter(([key])=>key==='state'||key.startsWith('hk_')):attendanceColumns;
+  return report?.total?.goods_receiving_actual==null?columns:columns.flatMap(column=>column[0]==='hk_actual'
+    ?[column,['goods_receiving_actual','Goods Receiving (included in HK)']]:[column]);
+};
 export function attendanceAopCoverage(report, state) {
   if (report?.state_aop_source === 'nov_2026_central_mis_temporary') {
     const states = (report.states || []).filter(row => !state || row.state === state);
