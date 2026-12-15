@@ -28,7 +28,32 @@ export async function retailOperationsSource(client,profile,kind,input={}) {
 }
 export async function retailOperationsReport(client,profile,kind,input={}) {
   const {source,month}=await retailOperationsSource(client,profile,kind,input);
-  return kind==='maintenance'?maintenanceReport(source,month,input):thermographyReport(source,month,input);
+  if(kind!=='maintenance')return thermographyReport(source,month,input);
+  const report=maintenanceReport(source,month,input);
+  if(month!=='2026-12')return report;
+  // Read only after the existing provider has checked access and returned the
+  // authorized store cohort. Never use the submitted list to expand the cohort.
+  const cm=report.modules.cm;
+  let data;
+  try{
+    const result=await client.from('retail_december_2026_cm_team_confirmations')
+      .select('retail_store_id,confirmed_as_of').limit(1000);
+    if(result.error||!Array.isArray(result.data))throw Error('Team confirmation lookup unavailable');
+    data=result.data;
+  }catch{
+    cm.team_confirmation_available=false;
+    return report;
+  }
+  const scoped=new Set(cm.stores.map(store=>store.id));
+  const dates=new Map(data.filter(row=>scoped.has(row.retail_store_id)&&row.confirmed_as_of==='2026-12-15')
+    .map(row=>[row.retail_store_id,row.confirmed_as_of]));
+  cm.team_confirmation_available=true;
+  for(const store of cm.stores)store.team_confirmed_as_of=dates.get(store.id)??null;
+  const counts=new Map();
+  for(const store of cm.stores)if(store.team_confirmed_as_of)counts.set(store.reporting_state,(counts.get(store.reporting_state)||0)+1);
+  for(const row of cm.rows)row.team_confirmed=counts.get(row.state)||0;
+  cm.total.team_confirmed=dates.size;
+  return report;
 }
 export async function completeRetailMaintenance(client,profile,input) {
   access(profile,'maintenance');
