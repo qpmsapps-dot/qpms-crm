@@ -60,7 +60,7 @@ test('MEPC MIS sidebar opens the coordinator layout with AP-1-only export and sc
  expect(calls.find(call=>call.action==='UPDATE')?.data).toMatchObject({id:'fixture-0',stage:'IOT',reason:'Client confirmed',expected_updated_at:version});
  expect(calls.some(call=>Array.isArray(call)&&call[1].startsWith('/api/fault-tracker'))).toBe(false);
  revoke();
- await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await page.reload();
  await expect(page.getByRole('alert')).toHaveText('Active MEPC MIS assignment required.');
  await expect(page.getByText('AP1-IN-SCOPE')).toHaveCount(0);
 });
