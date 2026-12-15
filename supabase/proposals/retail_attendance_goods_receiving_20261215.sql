@@ -3,7 +3,7 @@
 begin;
 alter table public.retail_employee_daily_attendance add column attendance_subclass text;
 alter table public.retail_employee_daily_attendance add constraint retail_attendance_goods_receiving_is_hk
-  check (attendance_subclass is null or (attendance_subclass='GOODS_RECEIVING' and class='HK'));
+  check (attendance_subclass is null or (attendance_subclass='GOODS_RECEIVING' and class='HK' and attendance_date>=date '2026-12-01'));
 
 CREATE OR REPLACE FUNCTION public.rpc_commit_retail_attendance_upload(p_batch uuid, p_actor uuid, p_replace boolean DEFAULT false, p_reason text DEFAULT NULL::text, p_preview_key text DEFAULT NULL::text)
  RETURNS uuid

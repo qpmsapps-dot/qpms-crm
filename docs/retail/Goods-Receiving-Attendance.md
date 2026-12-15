@@ -3,7 +3,8 @@
 Goods Receiving is a separately labelled attendance class under HK. Persist it as
 `HK / GOODS_RECEIVING`: existing HK state/role checks, status credits, daily caps,
 AOP targets and MEPC behaviour are unchanged. Reports and Excel show a subset
-column, not a third number to add to the overall total.
+column, not a third number to add to the overall total. The class is credited
+only for attendance dates starting 1 December 2026.
 
 ## Release gate
 

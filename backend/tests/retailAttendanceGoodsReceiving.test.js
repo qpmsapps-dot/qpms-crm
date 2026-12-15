@@ -15,6 +15,7 @@ const goods={employee_code:'E1',employee_name:'Synthetic',store_code:'S1',attend
 test('imports Goods Receiving under HK, without changing MEPC or daily credit rules',()=>{
  const out=validateAttendanceRows([goods,{...goods,employee_code:'E2',class:'MEPC',source_row:3}], [store]);
  assert.equal(out.valid[0].class,'HK');assert.equal(out.valid[0].attendance_subclass,'GOODS_RECEIVING');assert.equal(out.valid[0].credit,.5);
+ assert.equal(validateAttendanceRows([{...goods,attendance_date:'2026-11-21'}],[store]).excluded.length,1);
  assert.equal(out.valid[1].class,'MEPC');assert.equal(out.valid[1].attendance_subclass,undefined);
  assert.equal(validateAttendanceRows([goods,{...goods,source_row:3,class:'House Keeping'}],[store]).rejected.length,2);
 });
