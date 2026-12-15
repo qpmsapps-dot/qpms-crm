@@ -27,6 +27,19 @@ export function previousPeriod(from, to) {
 export function scopedStores(report, scope = {}) {
   return (report?.stores || []).filter(s => (!scope.state || reportingState(s.state) === scope.state) && (!scope.store || s.id === scope.store));
 }
+export const DECEMBER_CM_CONFIRMATION_DATE = '2026-12-15';
+export const CM_TEAM_CONFIRMED_LABEL = 'CM team-confirmed as of 15 Dec';
+export function showDecemberCmConfirmations(from, to) {
+  return from === '2026-12-01' && typeof to === 'string'
+    && to.startsWith('2026-12-') && to >= DECEMBER_CM_CONFIRMATION_DATE;
+}
+export function decemberCmTeamConfirmed(report, maintenance, scope = {}) {
+  if (!showDecemberCmConfirmations(report?.from, report?.to)
+    || maintenance?.team_confirmation_available !== true || !Array.isArray(maintenance.stores)) return null;
+  const authorized = new Set(scopedStores(report, scope).map(s => s.id));
+  return new Set(maintenance.stores.filter(store => authorized.has(store.id)
+    && store.team_confirmed_as_of === DECEMBER_CM_CONFIRMATION_DATE).map(store => store.id)).size;
+}
 export function scopedActivity(rows, report, scope = {}) {
   return rows.flatMap(row => {
     const store = canonicalActivityStore(report?.stores || [], row);
