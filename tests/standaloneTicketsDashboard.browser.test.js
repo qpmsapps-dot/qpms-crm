@@ -108,9 +108,14 @@ test('dashboard browser: filters, FO accepts and closes with photo, Ops Manager 
   assert.equal(await page.getByRole('button',{name:'Accept ticket'}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Close Ticket'}).count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  let pilotReads=0;
+  let pilotReads=0, pilotPhotos=0;
   await page.route('**/api/standalone/site-master/pilot-tickets**',r=>{
-   assert.equal(r.request().method(),'GET');pilotReads++;
+   assert.equal(r.request().method(),'GET');
+   if(r.request().url().includes('/photo/')){
+    pilotPhotos++;
+    return r.fulfill({body:png,contentType:'image/jpeg'});
+   }
+   pilotReads++;
    return r.fulfill({json:{tickets:[{...ticket,site_name:'QPMS'}],next:null}});
   });
   await page.goto(url+'?role=Admin');
@@ -121,7 +126,9 @@ test('dashboard browser: filters, FO accepts and closes with photo, Ops Manager 
   assert.equal(pilotReads,1);
   assert.equal(await page.getByRole('button',{name:'Accept ticket'}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Close Ticket'}).count(),0);
-  assert.equal(await page.getByAltText(/photo on ticket/i).count(),0);
+  await page.getByAltText('Reported photo on ticket').waitFor();
+  await page.getByAltText('After photo on ticket').waitFor();
+  assert.equal(pilotPhotos,2);
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();await server.close();}
 });

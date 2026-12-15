@@ -48,6 +48,15 @@ export function createStandaloneSiteMasterRouter({getClient,isAdmin,env=process.
     if(p?.is_active!==true||clean(p.status).toLowerCase()!=='active'||!isAdmin(p))return res.status(403).json({message:'Site Master requires a platform admin.'});
     next();
   });
+  const configuredPilot=()=>env.STANDALONE_QR_TICKETS_ENABLED==='true' &&
+    env.STANDALONE_TICKET_OPERATIONS_ENABLED==='true' && uuid.test(env.STANDALONE_GUEST_PILOT_SITE_ID||'');
+  async function pilotSiteFor(client,profile){
+    if(!configuredPilot()||!uuid.test(profile?.id||''))return null;
+    const {data,error}=await client.from('standalone_ticket_sites').select('id,name,state,branch,created_by')
+      .eq('id',env.STANDALONE_GUEST_PILOT_SITE_ID).eq('created_by',profile.id).maybeSingle();
+    if(error)throw Error();
+    return isPilotOwner(data,profile)?data:null;
+  }
   function roster(client){
     return client.from('profiles').select(peopleColumns).eq('business','Standalone').eq('state',state).eq('is_active',true).ilike('status','active').in('role',roles).not('auth_user_id','is',null);
   }
@@ -60,12 +69,11 @@ export function createStandaloneSiteMasterRouter({getClient,isAdmin,env=process.
     }catch{return res.status(503).json({message:'Site Master storage is not available.'});}
   });
   // Read-only view for the creator of the existing QPMS guest pilot.
-  // No caller-supplied site, profile, or ticket IDs; no contact data or media.
+  // List entries never include contact data or image bytes.
   router.get('/pilot-tickets',async(req,res)=>{
     res.set('Cache-Control','private, no-store');
     const denied=()=>res.status(403).json({message:'This view is available only to the QPMS test site administrator.'});
-    if(!uuid.test(env.STANDALONE_GUEST_PILOT_SITE_ID||'')||
-       env.STANDALONE_QR_TICKETS_ENABLED!=='true'||env.STANDALONE_TICKET_OPERATIONS_ENABLED!=='true')return denied();
+    if(!configuredPilot())return denied();
     const {status,before_at,before_id}=req.query;
     const hasCursor=before_at!==undefined||before_id!==undefined;
     if(Object.keys(req.query).some(k=>!['status','before_at','before_id'].includes(k))||
@@ -75,21 +83,41 @@ export function createStandaloneSiteMasterRouter({getClient,isAdmin,env=process.
       return res.status(400).json({message:'Choose a valid status and page cursor.'});
     try{
       const c=getClient();
-      const {data:site,error}=await c.from('standalone_ticket_sites').select('id,name,state,branch,created_by')
-        .eq('id',env.STANDALONE_GUEST_PILOT_SITE_ID).eq('created_by',req.profile.id).maybeSingle();
-      if(error)throw Error();
-      if(!isPilotOwner(site,req.profile))return denied();
+      const site=await pilotSiteFor(c,req.profile);
+      if(!site)return denied();
       let list=c.from('standalone_qr_tickets').select(ticketColumns).eq('site_id',site.id);
       if(status)list=list.eq('status',status);
       if(hasCursor)list=list.or(`created_at.lt.${before_at},and(created_at.eq.${before_at},id.lt.${before_id})`);
       const {data,error:ticketError}=await list.order('created_at',{ascending:false}).order('id',{ascending:false}).limit(26);
       if(ticketError||!Array.isArray(data))throw Error();
       const tickets=data.slice(0,25).map(({id,reference,service,issue,status,created_at,closed_at,resolution})=>({
-        id,reference,service,issue,status,created_at,closed_at,resolution,site_name:site.name,branch:site.branch,can_update:false,
+        id,reference,service,issue,status,created_at,closed_at,resolution,site_name:site.name,branch:site.branch,has_after_photo:status==='Closed',can_update:false,
       }));
       const last=tickets.at(-1);
       return res.json({tickets,next:data.length>25?{before_at:last.created_at,before_id:last.id}:null});
     }catch{return res.status(503).json({message:'QPMS test tickets are unavailable. Try again.'});}
+  });
+  router.get('/pilot-tickets/:id/photo/:kind',async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    res.set('X-Content-Type-Options','nosniff');
+    const missing=()=>res.status(404).json({message:'Photo not found.'});
+    if(!configuredPilot())return res.status(403).json({message:'This view is available only to the QPMS test site administrator.'});
+    const {id,kind}=req.params;
+    if(!uuid.test(id)||!['before','after'].includes(kind))return missing();
+    try{
+      const c=getClient(),site=await pilotSiteFor(c,req.profile);
+      if(!site)return res.status(403).json({message:'This view is available only to the QPMS test site administrator.'});
+      const column=kind==='before'?'photo_jpeg':'after_photo_jpeg';
+      let query=c.from('standalone_qr_tickets').select(column).eq('site_id',site.id).eq('id',id);
+      if(kind==='after')query=query.eq('status','Closed');
+      const {data,error}=await query.maybeSingle();
+      if(error)throw Error();
+      const hex=data?.[column];
+      if(typeof hex!=='string'||hex.length>3000002||!/^\\x(?:[a-f0-9]{2})+$/i.test(hex))return missing();
+      const image=Buffer.from(hex.slice(2),'hex');
+      if(image.length<4||image[0]!==0xff||image[1]!==0xd8||image[2]!==0xff)return missing();
+      return res.type('image/jpeg').send(image);
+    }catch{return res.status(503).json({message:'Photo is temporarily unavailable. Try again.'});}
   });
   router.post('/',async(req,res)=>{
     const value=parseStandaloneSite(req.body);
