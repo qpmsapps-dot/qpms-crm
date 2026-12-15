@@ -28,17 +28,32 @@ export function scopedStores(report, scope = {}) {
   return (report?.stores || []).filter(s => (!scope.state || reportingState(s.state) === scope.state) && (!scope.store || s.id === scope.store));
 }
 export const DECEMBER_CM_CONFIRMATION_DATE = '2026-12-15';
-export const CM_TEAM_CONFIRMED_LABEL = 'CM team-confirmed as of 15 Dec';
 export function showDecemberCmConfirmations(from, to) {
   return from === '2026-12-01' && typeof to === 'string'
     && to.startsWith('2026-12-') && to >= DECEMBER_CM_CONFIRMATION_DATE;
 }
-export function decemberCmTeamConfirmed(report, maintenance, scope = {}) {
-  if (!showDecemberCmConfirmations(report?.from, report?.to)
-    || maintenance?.team_confirmation_available !== true || !Array.isArray(maintenance.stores)) return null;
-  const authorized = new Set(scopedStores(report, scope).map(s => s.id));
-  return new Set(maintenance.stores.filter(store => authorized.has(store.id)
-    && store.team_confirmed_as_of === DECEMBER_CM_CONFIRMATION_DATE).map(store => store.id)).size;
+export function withDecemberCmCompleted(report, maintenance) {
+  const cm = report?.modules?.cm;
+  if (!showDecemberCmConfirmations(report?.from, report?.to) || cm?.status !== 'ready'
+    || !Array.isArray(cm.stores) || !Array.isArray(cm.rows)
+    || maintenance?.team_confirmation_available !== true || !Array.isArray(maintenance.stores)) return report;
+  const authorized = new Set(scopedStores(report).map(s => s.id));
+  const confirmed = new Set(maintenance.stores.filter(s =>
+    s.team_confirmed_as_of === DECEMBER_CM_CONFIRMATION_DATE && authorized.has(s.id)).map(s => s.id));
+  const additions = new Map();
+  for (const s of cm.stores) {
+    if (s.completed === false && confirmed.delete(s.id)) {
+      const state = reportingState(s.reporting_state || s.state);
+      additions.set(state, (additions.get(state) || 0) + 1);
+    }
+  }
+  const rows = cm.rows.map(row => {
+    const count = additions.get(reportingState(row.state)) || 0;
+    if (!count || !valid(row.completed) || !valid(row.eligible) || row.completed + count > row.eligible) return row;
+    const completed = row.completed + count;
+    return { ...row, completed, remaining: row.eligible - completed };
+  });
+  return { ...report, modules: { ...report.modules, cm: { ...cm, rows, includes_bulk_confirmation: true } } };
 }
 export function scopedActivity(rows, report, scope = {}) {
   return rows.flatMap(row => {

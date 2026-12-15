@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moduleMetric, executiveReport, previousPeriod, comparison, sameInventory, reportExceptions, executiveConclusion, scopedActivity, decemberCmTeamConfirmed } from '../src/utils/retailExecutiveReport.js';
+import { moduleMetric, executiveReport, previousPeriod, comparison, sameInventory, reportExceptions, executiveConclusion, scopedActivity, withDecemberCmCompleted } from '../src/utils/retailExecutiveReport.js';
 
 const attendance = { state: 'TN', hk_actual: 8, hk_target: 10, mepc_actual: 2, mepc_target: 2, total_actual: 10, total_target: 12, complete: true };
 function report() { return { from: '2026-11-01', to: '2026-11-09', stores: [{ id: 's1', state: 'TN', store_code: 'S1' }, { id: 's2', state: 'PY', store_code: 'S2' }], modules: {
@@ -179,19 +179,26 @@ test('November CM management confirmation is a separate aggregate from recorded 
   assert.equal(moduleMetric(r,'cm').managementConfirmed,undefined);
 });
 
-test('December CM confirmations are separate, deduplicated, scoped, and tied to the confirmation date', () => {
+test('December CM adds confirmed stores once without altering recorded calls, PM or other periods', () => {
   const r = { ...report(), from: '2026-12-01', to: '2026-12-15' };
   r.stores.push({ id: 'ap1', state: 'AP-1' }, { id: 'ap2', state: 'AP-2' });
-  const items = ['s1', 's2', 's2', 'ap1', 'outside'].map(id => ({ id, team_confirmed_as_of: '2026-12-15' }));
-  const cm = { team_confirmation_available: true, stores: items };
-  assert.equal(decemberCmTeamConfirmed(r, cm), 3);
-  assert.equal(decemberCmTeamConfirmed(r, cm, { state: 'TN' }), 2);
-  assert.equal(decemberCmTeamConfirmed(r, cm, { state: 'AP-1' }), 1);
-  assert.equal(decemberCmTeamConfirmed(r, cm, { state: 'AP-2' }), 0);
-  assert.equal(decemberCmTeamConfirmed(r, cm, { store: 's2' }), 1);
-  assert.equal(decemberCmTeamConfirmed({ ...r, to: '2026-12-14' }, cm), null);
-  assert.equal(decemberCmTeamConfirmed({ ...r, from: '2027-01-01', to: '2027-01-15' }, cm), null);
-  assert.equal(decemberCmTeamConfirmed(r, { ...cm, team_confirmation_available: false }), null);
-  assert.equal(moduleMetric(r, 'cm').counts.Completed, 8);
-  assert.equal(moduleMetric(r, 'cm').value, 80);
+  r.modules.cm.rows = [{state:'TN',eligible:2,completed:1,remaining:1},
+    {state:'AP-1',eligible:1,completed:0,remaining:1},{state:'AP-2',eligible:1,completed:0,remaining:1}];
+  r.modules.cm.stores = [{id:'s1',state:'TN',completed:true},{id:'s2',state:'PY',completed:false},
+    {id:'ap1',state:'AP-1',completed:false},{id:'ap2',state:'AP-2',completed:false},{id:'outside',state:'TN',completed:false}];
+  const cm = { team_confirmation_available: true, stores: ['s1', 's2', 's2', 'ap1', 'outside'].map(id => ({ id, team_confirmed_as_of: '2026-12-15' })) };
+  const result = withDecemberCmCompleted(r, cm);
+  assert.equal(moduleMetric(result, 'cm').counts.Completed, 3);
+  assert.equal(moduleMetric(result, 'cm').counts.Remaining, 1);
+  assert.equal(moduleMetric(result, 'cm').value, 75);
+  assert.equal(moduleMetric(result, 'cm', {state:'TN'}).value, 100);
+  assert.equal(moduleMetric(result, 'cm', {state:'AP-2'}).counts.Completed, 0);
+  assert.equal(moduleMetric(r, 'cm').counts.Completed, 1);
+  assert.equal(result.modules.cm.stores, r.modules.cm.stores);
+  assert.equal(result.modules.pm, r.modules.pm);
+  const early = {...r,to:'2026-12-14'};
+  const january = {...r,from:'2027-01-01',to:'2027-01-15'};
+  assert.equal(withDecemberCmCompleted(early, cm), early);
+  assert.equal(withDecemberCmCompleted(january, cm), january);
+  assert.equal(withDecemberCmCompleted(r, {...cm,team_confirmation_available:false}), r);
 });
