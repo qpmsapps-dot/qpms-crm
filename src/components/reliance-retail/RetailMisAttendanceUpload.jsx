@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ATTENDANCE_MAX_FILE_BYTES } from '../../../backend/shared/retailAttendance.js';
+import { ATTENDANCE_MAX_FILE_BYTES, attendanceClassLabel } from '../../../backend/shared/retailAttendance.js';
 import { attendancePendingKey, readPendingAttendance, savePendingAttendance, checkAttendanceCommit, submitAttendanceOnce } from '../../utils/retailAttendanceCommit.js';
 
 export default function RetailMisAttendanceUpload({ request, module, actor, disabled, onCommitted }) {
@@ -62,7 +62,7 @@ export default function RetailMisAttendanceUpload({ request, module, actor, disa
     {notice && <p role="status" className="my-2">{notice}</p>}{error && <p role="alert" className="my-2 text-red-800">{error}</p>}
     {pending && <p className="my-2">Batch: {pending.id} <button disabled={busy || disabled} onClick={check}>Check attendance batch status</button></p>}
     {preview && <><p>{preview.valid_rows} valid; {preview.rejected_rows} rejected. {affected.toLocaleString('en-IN')} affected records in the complete correction snapshot. Original workbook/source audit is retained.</p>
-      <div className="overflow-auto"><table><thead><tr>{['Store Code','Employee','Date','Class','Status','Credit'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{(preview.preview || []).map((r, i) => <tr key={i}>{[r.store_code,r.employee_code,r.attendance_date,r.class,r.original_status,r.credit].map((v, n) => <td key={n}>{v}</td>)}</tr>)}</tbody></table></div>
+      <div className="overflow-auto"><table><thead><tr>{['Store Code','Employee','Date','Class','Status','Credit'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{(preview.preview || []).map((r, i) => <tr key={i}>{[r.store_code,r.employee_code,r.attendance_date,attendanceClassLabel(r),r.original_status,r.credit].map((v, n) => <td key={n}>{v}</td>)}</tr>)}</tbody></table></div>
       <label className="block"><input type="checkbox" disabled={busy || uncertain} checked={replace} onChange={e => setReplace(e.target.checked)}/>This is an explicit correction of existing rows</label>
       <label className="block">Correction reason<input disabled={busy || uncertain} value={reason} maxLength={500} onChange={e => setReason(e.target.value)}/></label>
       <label className="block"><input type="checkbox" disabled={busy || uncertain} checked={confirm} onChange={e => setConfirm(e.target.checked)}/>I reviewed the upload and any corrections.</label>

@@ -19,11 +19,16 @@ export function attendanceCredit(value) {
   if (!Object.hasOwn(STATUS_CREDITS, key)) throw new Error(`Unknown Attendance Status: ${value ?? ''}`);
   return STATUS_CREDITS[key];
 }
+export const GOODS_RECEIVING = 'GOODS_RECEIVING';
+export const isGoodsReceiving = value => storeKey(value).replace(/\s+/g, ' ') === 'GOODS RECEIVING';
+export const attendanceClassLabel = row => row.attendance_subclass === GOODS_RECEIVING ? 'Goods Receiving'
+  : row.class === 'HK' ? 'House Keeping' : row.class;
+
 export function attendanceClass(value) {
   const key = storeKey(value).replace(/\s+/g, ' ');
-  if (key === 'HOUSE KEEPING') return 'HK';
+  if (key === 'HOUSE KEEPING' || isGoodsReceiving(key)) return 'HK';
   if (key === 'MEPC') return 'MEPC';
-  throw new Error('Missing or unknown Class; expected House Keeping or MEPC.');
+  throw new Error('Missing or unknown Class; expected House Keeping, Goods Receiving or MEPC.');
 }
 export function validDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value)) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) ||

@@ -17,7 +17,7 @@ const row={employee_code:'E1',employee_name:'Synthetic employee',store_code:'S1'
 function workbook(rows){const b=XLSX.utils.book_new();XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet([['EP No','EP Name','Site Code','Att. Date','Att. Status','Class','Source evidence'],...rows]),'Attend Status Temp Report');return XLSX.write(b,{type:'buffer',bookType:'xlsx'});}
 
 test('Phase 1: excluded classes do not block valid rows, multi-site daily cap and duplicate conflicts retain provenance',()=>{
-  const out=validateAttendanceRows([row,{...row,class:'Goods Receiving',source_row:3}],stores);
+  const out=validateAttendanceRows([row,{...row,class:'Unrelated service',source_row:3}],stores);
   assert.equal(out.valid.length,1);assert.equal(out.excluded.length,1);assert.equal(out.rejected.length,0);
   const halves=validateAttendanceRows([{...row,original_status:'HD'},{...row,store_code:'S2',source_row:3,original_status:'H-HD'}],stores);
   assert.equal(halves.valid.length,2);assert.equal(halves.valid.reduce((n,r)=>n+r.credit,0),1);
@@ -63,11 +63,12 @@ test('Phase 1 real isolated PostgreSQL: upload, preview, import, report, correct
     sql(`create role anon;create role authenticated;create role service_role bypassrls;create table public.profiles(id uuid primary key,role text,designation text,department text,is_active boolean);create table public.reliance_retail_store_master(id uuid primary key,store_code text,store_name text,state text,status text);grant select on public.profiles,public.reliance_retail_store_master to service_role;insert into public.profiles values('${admin.id}','ADMIN',null,null,true);`);
     for(const s of stores)sql(`insert into public.reliance_retail_store_master values(${Object.values(s).map(quote).join(',')});`);
     sql(readFileSync(new URL('../../supabase/migrations_2_0/232_reliance_retail_uploaded_attendance.sql',import.meta.url),'utf8'));
+    sql(readFileSync(new URL('../../supabase/proposals/retail_attendance_goods_receiving_20261215.sql',import.meta.url),'utf8'));
     const snapshotProposal=readFileSync(new URL('../../supabase/proposals/retail_attendance_correction_commit_20261124.sql',import.meta.url),'utf8');
     sql(snapshotProposal.slice(snapshotProposal.indexOf('create or replace function public.rpc_retail_attendance_conflict_snapshot'),snapshotProposal.indexOf('create or replace function public.rpc_retail_mis_attendance_commit')));
     let initial;
     await t.test('real service preview retains every source row; all valid dates imported despite excluded/unmatched rows',async()=>{
-      const bytes=workbook([['E1','Synthetic employee','S1','2026-09-28','P','House Keeping','keep me'],['E2','Synthetic employee','S2','2026-09-29','HD','MEPC','PY evidence'],['G1','Excluded','S1','2026-09-28','P','Goods Receiving','excluded raw'],['U1','Unknown','UNKNOWN','2026-09-29','P','MEPC','unmatched raw']]);
+      const bytes=workbook([['E1','Synthetic employee','S1','2026-09-28','P','House Keeping','keep me'],['E2','Synthetic employee','S2','2026-09-29','HD','MEPC','PY evidence'],['G1','Excluded','S1','2026-09-28','P','Unrelated service','excluded raw'],['U1','Unknown','UNKNOWN','2026-09-29','P','MEPC','unmatched raw']]);
       initial=await previewRetailAttendance(client,admin,bytes,'multi-date.xlsx');assert.equal(initial.can_commit,true);assert.equal(initial.valid_rows,2);assert.equal(initial.excluded_rows,1);assert.equal(initial.rejected_rows,1);assert.deepEqual(initial.dates,['2026-09-28','2026-09-29']);
       await commitRetailAttendance(client,admin,{id:initial.id,replace:false,reason:'',preview_key:initial.preview_key});
       assert.equal(records('select * from public.retail_employee_daily_attendance').length,2);
@@ -76,7 +77,7 @@ test('Phase 1 real isolated PostgreSQL: upload, preview, import, report, correct
       await assert.rejects(()=>retailAttendanceHistory(client,{id:'00000000-0000-4000-8000-000000000099',role:'HK MIS',business:'Reliance Retail',state:'TN'},{}),{statusCode:403});
     });
     await t.test('latest imported date, PY geographic preservation, AOP N/A and export reconciliation',async()=>{
-      const report=await retailAttendanceReport(client,admin,{view:'daily'});assert.equal(report.cutoff,'2026-09-29');assert.equal(report.total.total_actual,.5);assert.equal(report.employee_counts.unique_employees,1);assert.equal(report.employee_counts.employee_days,1);assert.equal(report.total.overall_pct,null);assert.equal(report.total.shortfall,null);assert.equal(report.stores.find(s=>s.store_code==='S2').source_state,'PY');assert.equal(report.states[0].state,'TN');assert.equal(attendanceExportRows(report,'consolidated')[1][6],.5);
+      const report=await retailAttendanceReport(client,admin,{view:'daily'});assert.equal(report.cutoff,'2026-09-29');assert.equal(report.total.total_actual,.5);assert.equal(report.employee_counts.unique_employees,1);assert.equal(report.employee_counts.employee_days,1);assert.equal(report.total.overall_pct,null);assert.equal(report.total.shortfall,null);assert.equal(report.stores.find(s=>s.store_code==='S2').source_state,'PY');assert.equal(report.states[0].state,'TN');assert.equal(attendanceExportRows(report,'consolidated')[1][attendanceExportRows(report,'consolidated')[0].indexOf('Total actual')],.5);
     });
     await t.test('half-day multi-site attendance totals 1; direct over-credit is refused by PostgreSQL',async()=>{
       const p=await previewRetailAttendance(client,admin,workbook([['SPLIT','Split','S1','2026-09-29','HD','House Keeping','first half'],['SPLIT','Split','S2','2026-09-29','HD','House Keeping','second half']]),'split.xlsx');assert.equal(p.valid_rows,2);assert.equal(p.affected_records.length,0);await commitRetailAttendance(client,admin,{id:p.id,replace:false,preview_key:p.preview_key});assert.equal(Number(records("select sum(credit) as n from public.retail_employee_daily_attendance where employee_code='SPLIT' and superseded_at is null")[0].n),1);const report=await retailAttendanceReport(client,admin,{view:'daily'});assert.equal(report.employee_counts.employee_days,2);assert.equal(report.total.total_actual,1.5);
@@ -111,9 +112,10 @@ test('Phase 1 real isolated PostgreSQL: upload, preview, import, report, correct
       const archived=JSON.parse(readFileSync(new URL('../../artifacts/retail-attendance-aop-review-20261022/read-only-source.json',import.meta.url),'utf8')).reliance_retail_store_master;
       sql('insert into public.reliance_retail_store_master(id,store_code,store_name,state,status) values '+archived.map(s=>'('+[s.id,s.store_code,s.store_name,s.state,s.status].map(quote).join(',')+')').join(',')+';');
       const bytes=readFileSync(new URL('../../artifacts/reliance-attendance-reference/attendance-sample.xlsx',import.meta.url));
-      const preview=await previewRetailAttendance(client,admin,bytes,'october-reference.xlsx');assert.equal(preview.valid_rows,7100);assert.equal(preview.rejected_rows,260);assert.equal(preview.excluded_rows,20);assert.equal(preview.dates.length,20);
+      const model=validateAttendanceRows(parseAttendanceWorkbook(bytes,'october-reference.xlsx').rows,archived);
+      const preview=await previewRetailAttendance(client,admin,bytes,'october-reference.xlsx');assert.equal(preview.valid_rows,model.valid.length);assert.equal(preview.rejected_rows,model.rejected.length);assert.equal(preview.excluded_rows,model.excluded.length);assert.equal(preview.dates.length,20);
       await commitRetailAttendance(client,admin,{id:preview.id,replace:false,preview_key:preview.preview_key});
-      assert.equal(Number(records("select count(*) as n from public.retail_employee_daily_attendance where batch_id='"+preview.id+"'")[0].n),7100);
+      assert.equal(Number(records("select count(*) as n from public.retail_employee_daily_attendance where batch_id='"+preview.id+"'")[0].n),model.valid.length);
       const report=await retailAttendanceReport(client,admin,{view:'daily'});assert.equal(report.cutoff,'2026-10-20');assert.equal(report.total.overall_pct,null);assert.equal(report.total.shortfall,null);
       const ledger=records("select sum(credit) as n from public.retail_employee_daily_attendance where superseded_at is null and attendance_date='2026-10-20'");assert.equal(report.total.total_actual,Number(ledger[0].n));
     });
@@ -129,7 +131,7 @@ test('Phase 1 real isolated PostgreSQL: upload, preview, import, report, correct
         const response=await fetch(base+'/preview',{method:'POST',headers:{...headers,'content-type':'application/octet-stream','x-file-name':'http-fixture.xlsx'},body:bytes});assert.equal(response.status,200);const p=(await response.json()).preview;assert.equal(p.can_commit,true);
         const commit=await fetch(base+'/commit',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({id:p.id,preview_key:p.preview_key,replace:false})});assert.equal(commit.status,200);
         const report=(await(await fetch(base+'/summary?cutoff=2026-09-29&view=daily',{headers})).json()).report;
-        const total=Number(records("select sum(credit) as n from public.retail_employee_daily_attendance where attendance_date='2026-09-29' and superseded_at is null")[0].n);assert.equal(report.total.total_actual,total);assert.equal(attendanceExportRows(report,'consolidated')[1][6],total);
+        const total=Number(records("select sum(credit) as n from public.retail_employee_daily_attendance where attendance_date='2026-09-29' and superseded_at is null")[0].n);assert.equal(report.total.total_actual,total);assert.equal(attendanceExportRows(report,'consolidated')[1][attendanceExportRows(report,'consolidated')[0].indexOf('Total actual')],total);
         const history=(await(await fetch(base+'/history?id='+p.id,{headers})).json()).history;assert.equal(history.status,'committed');assert.equal(history.raw_source.rows[0].raw_cells[6],'full HTTP flow');
         const retry=await fetch(base+'/commit',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({id:p.id,preview_key:p.preview_key,replace:false})});assert.equal(retry.status,200);assert.equal(records("select * from public.retail_employee_daily_attendance where employee_code='HTTP'").length,1);
         if(process.env.RETAIL_ATTENDANCE_BROWSER==='1') {
@@ -146,7 +148,7 @@ test('Phase 1 real isolated PostgreSQL: upload, preview, import, report, correct
             await page.waitForFunction(()=>globalThis.document.querySelector('input[aria-label="Attendance cutoff date"]')?.value==='2026-10-21');await page.getByRole('tab',{name:'Daily View'}).click();
             await page.getByRole('heading',{name:'Daily Attendance (2026-10-21)',exact:true}).waitFor();
             const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export',exact:true}).click();const download=await downloadPromise;
-            const ExcelJS=(await import('exceljs')).default;const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await download.path());assert.equal(exported.getWorksheet('Attendance').lastRow.getCell(7).value,1);
+            const ExcelJS=(await import('exceljs')).default;const exported=new ExcelJS.Workbook();await exported.xlsx.readFile(await download.path());const sheet=exported.getWorksheet('Attendance');let totalCol;sheet.eachRow(r=>r.eachCell((c,i)=>{if(c.value==='Total actual')totalCol=i; }));assert.ok(totalCol);assert.equal(sheet.lastRow.getCell(totalCol).value,1);
             assert.equal(records("select credit from public.retail_employee_daily_attendance where employee_code='BROWSER' and superseded_at is null")[0].credit,1);
             await page.screenshot({path:'artifacts/retail-attendance-phase1-20261028/real-postgres-browser.png',fullPage:true});
             console.log('REAL_BROWSER_POSTGRES_FLOW=PASS; saved credit=1; latest date=2026-10-21; exported total=1');

@@ -14,7 +14,7 @@ function source(cutoff, view, state, partial = false) {
   return {...summarizeAttendance({stores,attendance,aop,cutoff,view,state}),trend,
    can_upload:true,available_states:['KN','TN'],latest_imported_date:cutoff,trend_latest_imported_date:cutoff};
 }
-async function seed(page, { partial = false, empty = false, fail = false, delay = 0, cutoffGap = false, holdSummary = false } = {}) {
+async function seed(page, { partial = false, empty = false, fail = false, delay = 0, cutoffGap = false, holdSummary = false, goodsReceiving = false } = {}) {
   let releaseSummary;const summaryGate=holdSummary?new Promise(resolve=>{releaseSummary=resolve;}):null;
   await page.addInitScript(()=>{
     localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic-admin',profileId:'synthetic-profile',name:'Local Test Admin',role:'Admin',rawRole:'Admin',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
@@ -33,6 +33,11 @@ async function seed(page, { partial = false, empty = false, fail = false, delay 
       let report=source(url.searchParams.get('cutoff') || '2026-10-20',url.searchParams.get('view'),url.searchParams.get('state')||'',partial);
       if(cutoffGap){const requested=url.searchParams.get('cutoff')||'2026-11-30',daily=url.searchParams.get('view')==='daily';report={...source(daily?requested:'2026-11-29',daily?'daily':'mtd',url.searchParams.get('state')||'',daily),requested_cutoff:requested,attendance_cutoff:'2026-11-29',latest_imported_date:'2026-11-29'};}
       if(empty){report={...summarizeAttendance({stores:[],attendance:[],aop:[],cutoff:url.searchParams.get('cutoff') || '2026-10-20',view:url.searchParams.get('view')}),can_upload:true,available_states:[],latest_imported_date:null};}
+      if(goodsReceiving){
+        report.requested_cutoff='2026-12-12';
+        report.total.goods_receiving_actual=1.5;
+        for(const row of [...report.states,...report.stores])row.goods_receiving_actual=row.state==='TN'?1.5:0;
+      }
       return route.fulfill({json:{report}});
     }
     if(url.pathname.endsWith('/attendance/preview')) return route.fulfill({json:{preview:{id:'preview',preview_key:'key',total_rows:2,valid_rows:1,rejected_rows:1,rejected:[{source_row:3,store_code:'UNKNOWN',reasons:['Unknown Reliance Retail Store Code']}],affected_records:[],dates:['2026-10-20'],preview:[],can_commit:false}}});
@@ -181,4 +186,18 @@ test('requested and uploaded dates remain distinct in the UI, daily selection an
  await page.getByRole('tab',{name:'Daily View'}).click();
  await expect(page.getByLabel('Attendance cutoff date')).toHaveValue('2026-11-30');
  await expect(page.getByText(/Incomplete attendance or AOP coverage/)).toBeVisible();
+});
+
+test('Goods Receiving is labelled as included in HK in Attendance and Excel',async({page})=>{
+  await seed(page,{goodsReceiving:true});
+  const stateSummary=page.getByRole('region',{name:'State-wise Summary'});
+  await expect(stateSummary.getByRole('columnheader',{name:'Goods Receiving (included in HK)'})).toBeVisible();
+  await expect(stateSummary.getByRole('row').filter({hasText:'Grand Total'})).toContainText('1.5');
+  const dl=page.waitForEvent('download');await stateSummary.getByRole('button',{name:'Export',exact:true}).click();
+  const excel=await import('exceljs');const book=new excel.default.Workbook();
+  await book.xlsx.readFile(await (await dl).path());
+  const sheet=book.getWorksheet('Attendance');
+  let col;sheet.eachRow(row=>row.eachCell((cell,i)=>{if(cell.value==='Goods Receiving (included in HK)')col=i;}));
+  expect(col).toBeDefined();
+  expect(sheet.lastRow.getCell(col).value).toBe(1.5);
 });

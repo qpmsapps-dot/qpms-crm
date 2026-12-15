@@ -6,7 +6,7 @@ import { hydrateAttendanceExceptionTimes } from './retailAttendanceExceptionSour
 import { acquireAttendancePreviewSlot, parseAttendanceWorkbookStreaming } from './retailAttendanceXlsx.js';
 import {compactPreviewSummary,encodeAttendanceSource,decodeAttendanceSource,previewDatabase} from './retailAttendancePreviewAudit.js';
 import { retailAccess, assertRetailAccess } from './relianceRetailManagementService.js';
-import { ATTENDANCE_MAX_FILE_BYTES, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, indiaToday } from '../shared/retailAttendance.js';
+import { ATTENDANCE_MAX_FILE_BYTES, GOODS_RECEIVING, isGoodsReceiving, attendanceClass, attendanceCredit, validDate, stateLabel, reportingState, STATE_OPTIONS, storeKey, indiaToday } from '../shared/retailAttendance.js';
 import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
 import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,usesMonthlyAop} from '../shared/retailAttendanceReporting.js';
 export {uploadedAttendanceCutoff} from '../shared/retailAttendanceReporting.js';
@@ -128,7 +128,7 @@ export function validateAttendanceRows(rows, stores) {
     if (duplicates.has(`${storeKey(row.employee_code)}:${storeKey(row.store_code)}:${row.attendance_date}`)) errors.push('Duplicate Employee / Site / Attendance Date');
     if (errors.length) rejected.push({ source_row: row.source_row, employee_code: storeKey(row.employee_code), store_code: storeKey(row.store_code), attendance_date: String(row.attendance_date ?? ''), original_class: String(row.class ?? ''), original_status: String(row.original_status ?? ''), reasons: errors });
     else valid.push({ source_row: row.source_row, employee_code: storeKey(row.employee_code), employee_name: String(row.employee_name).trim(), retail_store_id: store.id, store_code: store.store_code,
-      class: kind, original_status: String(row.original_status), credit, attendance_date: row.attendance_date,
+      class: kind, ...(isGoodsReceiving(row.class) ? { attendance_subclass: GOODS_RECEIVING } : {}), original_status: String(row.original_status), credit, attendance_date: row.attendance_date,
       ...(row.time_source ? { time_source: row.time_source } : {}) });
   }
   const totals = new Map();
@@ -254,7 +254,7 @@ export async function retailAttendanceEmployees(client, profile, input) {
   if (!store) throw attendanceError(403, 'Store is outside your authorized scope.');
   const date = validDate(input.date);
   const page = Math.max(0, Number.parseInt(input.page, 10) || 0);
-  const rows = await data(client.from('retail_employee_daily_attendance').select('employee_code,employee_name,store_code_snapshot,class,attendance_date,original_status,credit')
+  const rows = await data(client.from('retail_employee_daily_attendance').select('employee_code,employee_name,store_code_snapshot,class,attendance_subclass,attendance_date,original_status,credit')
     .eq('retail_store_id', input.store_id).eq('attendance_date', date).is('superseded_at', null).order('employee_code').range(page * 100, page * 100 + 100));
   return rows.map(row => ({ ...row, reporting_state: reportingState(store.state), original_geographic_state: store.state }));
 }
