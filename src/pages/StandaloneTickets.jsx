@@ -6,6 +6,7 @@ import {authenticatedApiRequest} from '../services/api.js';
 import './standaloneTickets.css';
 
 const base='/api/standalone/tickets';
+const pilotBase='/api/standalone/site-master/pilot-tickets';
 const choices=['Open','In Progress','Closed'];
 const panel='st-card';
 const field='st-field';
@@ -20,20 +21,20 @@ function Status({value}){
  const kind={Open:'open','In Progress':'progress',Closed:'closed'};
  return <span className={'st-chip st-chip-'+(kind[value]||'closed')}>{value}</span>;
 }
-function Evidence({ticket,kind,readOnly}){
+function Evidence({ticket,kind,readOnly,pilotAdmin}){
  const [photo,setPhoto]=useState(''),[error,setError]=useState(false),[retry,setRetry]=useState(0);
  const title=kind==='before'?'Reported photo':'After photo';
  const label=kind==='before'?(readOnly?'Before · Original Photo':'Original Photo'):(readOnly?'After · Resolution Photo':'After Photo');
  useEffect(()=>{
   const c=new AbortController();
   let objectUrl='';
-  authenticatedApiRequest({url:base+'/'+ticket+'/photo/'+kind,responseType:'blob',signal:c.signal}).then(r=>{
+  authenticatedApiRequest({url:(pilotAdmin?pilotBase:base)+'/'+ticket+'/photo/'+kind,responseType:'blob',signal:c.signal}).then(r=>{
    if(c.signal.aborted)return;
    if(!r.data?.size||r.data.type!=='image/jpeg')throw Error('Invalid photo response');
    objectUrl=URL.createObjectURL(r.data);setPhoto(objectUrl);
   }).catch(()=>{if(!c.signal.aborted)setError(true);});
   return()=>{c.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
- },[ticket,kind,retry]);
+ },[ticket,kind,pilotAdmin,retry]);
  return <figure className="st-evidence">
   <figcaption>{label}</figcaption>
   <div className="st-photo-frame">
@@ -75,7 +76,7 @@ function TicketDetail({item,refresh,onBack,readOnly,pilotAdmin}){
    <section className="st-card st-detail-card">
     <div className="st-card-heading"><h2>Reported Issue</h2>{readOnly&&<span className="st-mono">{when(item.created_at)}</span>}</div>
     <p className="st-issue">{item.issue}</p>
-    {!pilotAdmin&&<Evidence ticket={item.id} kind="before" readOnly={readOnly}/>}
+    <Evidence ticket={item.id} kind="before" readOnly={readOnly} pilotAdmin={pilotAdmin}/>
    </section>
    <section className="st-card st-detail-card" aria-label="Ticket resolution">
     <div className={'st-card-heading'+(item.status==='Open'&&item.can_update?' st-heading-plain':'')}>
@@ -86,7 +87,7 @@ function TicketDetail({item,refresh,onBack,readOnly,pilotAdmin}){
     {item.status==='Open'&&<p>{item.can_update?'Review the reported issue and original photo. Accept this ticket to start work and unlock resolution upload.':'Waiting for the assigned Field Officer to accept this ticket.'}</p>}
     {item.status==='In Progress'&&!item.can_update&&<p>Waiting for the Field Officer’s resolution and After photo.</p>}
     {item.resolution&&<div className="st-resolution"><h3>{readOnly?'Resolution Note':'Saved Resolution Note'}</h3><p className="st-inset">{item.resolution}</p></div>}
-    {!pilotAdmin&&item.has_after_photo&&<Evidence ticket={item.id} kind="after" readOnly={readOnly}/>}
+    {item.has_after_photo&&<Evidence ticket={item.id} kind="after" readOnly={readOnly} pilotAdmin={pilotAdmin}/>}
     {error&&<div role="alert" className="st-error small"><CircleAlert size={18} aria-hidden="true"/><p>{error}</p></div>}
     {result&&<p role="status" className="st-success">{result}</p>}
     {item.can_update&&item.status==='Open'&&<div className="st-buttons"><button type="button" className={button} disabled={busy} onClick={()=>send('accept')}><CheckCircle2 size={18} aria-hidden="true"/>{busy?'Accepting…':'Accept Ticket'}</button></div>}
@@ -120,7 +121,7 @@ function TicketWorkspace({readOnly,pilotAdmin}){
   const c=new AbortController();request.current=c;
   setLoading(true);setError('');
   try{
-   const r=await authenticatedApiRequest({url:pilotAdmin?'/api/standalone/site-master/pilot-tickets':base,params:{status:filter||undefined,...(after||{})},signal:c.signal});
+   const r=await authenticatedApiRequest({url:pilotAdmin?pilotBase:base,params:{status:filter||undefined,...(after||{})},signal:c.signal});
    if(c.signal.aborted)return;
    if(!Array.isArray(r.data?.tickets))throw Error('Missing ticket list');
    setRows(old=>after?[...new Map([...old,...r.data.tickets].map(x=>[x.id,x])).values()]:r.data.tickets);
