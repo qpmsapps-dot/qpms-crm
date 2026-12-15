@@ -49,10 +49,11 @@ function RetailOperationsTracker({kind}) {
  const selected=report?.stores.find(s=>s.id===form.store_id);
  const module=report?.modules?.[callKind.toLowerCase()];
  const excel=useRetailExcelRows(maintenance?'cmpm':'thermography',month==='2026-10',month);
+ const completedForReport=r=>r.completed===true||Boolean(r.team_confirmed_as_of);
  const reported=excelOperationsRows(excel.rows,maintenance?callKind:'THERMOGRAPHY',{state,store,query});
  const unsearchedExcel=excelOperationsRows(excel.rows,maintenance?callKind:'THERMOGRAPHY',{state,store});
  const rows=[...(maintenance?module?.stores||[]:report?.rows||[]),...reported]
-  .filter(r=>matchesReportQuery([r.store_code||r.store?.store_code,r.store_name||r.store?.store_name,r.status,r.reporting_state],query));
+  .filter(r=>matchesReportQuery([r.store_code||r.store?.store_code,r.store_name||r.store?.store_name,(maintenance&&!isExcelSource(r)?completedForReport(r)?'Completed':'Pending':r.status),r.reporting_state],query));
  const visible=reportPage(rows,page,size);
  const window=module?.window;
  const canComplete=Boolean(selected?.can_save&&selected.status==='Active'&&window?.open);
@@ -70,10 +71,10 @@ function RetailOperationsTracker({kind}) {
    const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook();
    const states=book.addWorksheet('State summary');
    states.addRow(['Reporting month',month,'State',state||'All authorized states','Store',store||'All authorized stores']);
-   if(maintenance){const confirmations=report.modules.cm.team_confirmation_available===true;states.addRow(['State','CM applicable','CM completed','CM pending','PM applicable','PM completed','PM pending',...(confirmations?['CM team-confirmed (separate from recorded calls)']:[])]);for(const cm of report.modules.cm.rows){const pm=report.modules.pm.rows.find(r=>r.state===cm.state);states.addRow([cm.state,cm.eligible,cm.completed,cm.remaining,pm?.eligible,pm?.completed,pm?.remaining,...(confirmations?[cm.team_confirmed]:[])]);}}
+   if(maintenance){states.addRow(['State','CM applicable','CM completed','CM pending','PM applicable','PM completed','PM pending']);for(const cm of report.modules.cm.rows){const pm=report.modules.pm.rows.find(r=>r.state===cm.state);const completed=report.modules.cm.stores.filter(r=>r.reporting_state===cm.state&&completedForReport(r)).length;states.addRow([cm.state,cm.eligible,completed,cm.eligible-completed,pm?.eligible,pm?.completed,pm?.remaining]);}}
    else{states.addRow(['State','Scheduled','Completed awaiting approval','Client Approved','Approval overdue','Approved late']);report.states.forEach(r=>states.addRow([r.state,r.scheduled,r.awaiting,r.approved,r.overdue,r.approved_late]));}
    const details=book.addWorksheet('Store details');
-   if(maintenance){const confirmations=report.modules.cm.team_confirmation_available===true;details.addRow(['Kind','Store Code','Store Name','State','Status','Call count','Completed on','Completed at','Completed by','Source','Evidence verified',...(confirmations?['Team-confirmed as of (not date completed)']:[])]);for(const k of ['cm','pm'])report.modules[k].stores.filter(r=>matchesReportQuery([r.store_code,r.store_name,r.reporting_state],query)).forEach(r=>details.addRow([k.toUpperCase(),r.store_code,r.store_name,r.reporting_state,r.completed?'Completed':'Pending',r.call_count,r.completed_on,r.completed_at,r.completed_by,'Operational','See audit',...(confirmations?[r.team_confirmed_as_of??null]:[])]));}
+   if(maintenance){const confirmations=report.modules.cm.team_confirmation_available===true;details.addRow(['Kind','Store Code','Store Name','State','Status','Call count','Completed on','Completed at','Completed by','Source','Evidence verified',...(confirmations?['Confirmation date (not completion date)']:[])]);for(const k of ['cm','pm'])report.modules[k].stores.filter(r=>matchesReportQuery([r.store_code,r.store_name,r.reporting_state],query)).forEach(r=>details.addRow([k.toUpperCase(),r.store_code,r.store_name,r.reporting_state,completedForReport(r)?'Completed':'Pending',r.call_count,r.completed_on,r.completed_at,r.completed_by,r.completed?'Operational':r.team_confirmed_as_of?'Bulk confirmation':'Operational',r.completed?'See audit':null,...(confirmations?[r.team_confirmed_as_of??null]:[])]));}
    else{details.addRow(['Reference','Store Code','Store Name','State','Scheduled date','Status','Completed on','Approval due','Approved on','Approval overdue','Approved late','Source','Evidence verified']);rows.forEach(r=>details.addRow([r.id,r.store.store_code,r.store.store_name,r.reporting_state,r.scheduled_date,r.status,r.completed_on,r.approval_due_on,r.approved_on,r.approval_overdue?'Yes':'No',r.approved_late?'Yes':'No',isExcelSource(r)?'October Excel':'Operational',isExcelSource(r)?'No':'See audit']));}
    const audit=book.addWorksheet('Audit history');audit.addRow(['At','Action','Record','Actor','Before','After']);report.events.forEach(e=>audit.addRow([e.created_at,e.action,e.entity_id,e.actor_profile_id,JSON.stringify(e.before_state),JSON.stringify(e.after_state)]));
    await downloadUnified(book,`Retail_${maintenance?'CM_PM':'Thermography'}_${month}.xlsx`);
@@ -81,10 +82,9 @@ function RetailOperationsTracker({kind}) {
  }
  // October Excel rows are source-reported, not canonical verified call logs.
  const performanceSource=unsearchedExcel.length?unsearchedExcel:maintenance?(module?.stores||[]):(report?.rows||[]);
- const statePerformance=summarizeReportedOperations(performanceSource);
- const sourceLabel=unsearchedExcel.length?'October Excel-reported rows':'Recorded operational rows';
+ const statePerformance=summarizeReportedOperations(maintenance&&!unsearchedExcel.length?performanceSource.map(r=>({...r,completed:completedForReport(r)})):performanceSource);
+ const sourceLabel=unsearchedExcel.length?'October Excel-reported rows':module?.team_confirmation_available===true?'Recorded calls and bulk-confirmed completions':'Recorded operational rows';
  const confirmationSummary=maintenance&&callKind==='CM'&&month==='2026-12'?module:null;
- const confirmationStates=(confirmationSummary?.rows??[]).filter(r=>r.team_confirmed>0).map(r=>`${REPORTING_STATES.find(s=>s.code===r.state)?.label||r.state}: ${r.team_confirmed}`);
  return <section className={`retail-report ${maintenance ? "retail-maintenance-report" : "retail-thermography-report"}`}>
   <ReportHeader title={title} description={maintenance?'Record completed CM and PM calls and review monthly progress.':'Schedule inspections, record completion and track client approval within 10 calendar days.'}>
    <button disabled={!report||busy||saving} onClick={openEntry}>{maintenance?'Record CM/PM Call':'Schedule Thermography'}</button>
@@ -116,8 +116,7 @@ function RetailOperationsTracker({kind}) {
      {key:'pending',label:'Pending'},
      {key:'percentage',label:maintenance?'Completion %':'Submission %',rate:true}]}
     note={`${sourceLabel}. ${maintenance?'CM and PM windows remain separate; repeated source rows are preserved.':'Excel report submission does not constitute client approval.'} ${unsearchedExcel.length?'Live records are not added twice to these source totals.':''} Existing verified audit remains authoritative.`}/>
-   {confirmationSummary?.team_confirmation_available===false&&<ReportNotice error>December CM team confirmations are temporarily unavailable. Recorded calls and completion dates are unchanged.</ReportNotice>}
-   {confirmationSummary?.team_confirmation_available===true&&confirmationSummary.total.team_confirmed>0&&<ReportNotice><strong>{confirmationSummary.total.team_confirmed} stores team-confirmed as of 15 Dec.</strong> {confirmationStates.join(' · ')}. These confirmations are separate from recorded Done totals and do not set a completion date.</ReportNotice>}
+   {confirmationSummary?.team_confirmation_available===false&&<ReportNotice error>December CM bulk confirmations are temporarily unavailable. Recorded calls and completion dates are unchanged.</ReportNotice>}
    <form ref={entry} onSubmit={prepare} className="retail-report-filters" aria-label={`${title} entry`}>
     <label>Store Code<select required aria-label={`${title} entry Store Code`} value={form.store_id} onChange={e=>{setConfirmation(null);setForm({...emptyForm(),store_id:e.target.value});}}><option value="">Select authorized store</option>{report.stores.filter(s=>s.can_save&&s.status==='Active').map(s=><option key={s.id} value={s.id}>{s.store_code} · {s.store_name}</option>)}</select></label>
     {!maintenance&&<label>Scheduled Date<input required aria-label="Thermography Scheduled Date" type="date" value={form.scheduled_date} onChange={e=>setForm(f=>({...f,scheduled_date:e.target.value,request_id:crypto.randomUUID()}))}/></label>}
@@ -127,7 +126,7 @@ function RetailOperationsTracker({kind}) {
    <section className="retail-report-panel retail-report-table" aria-label={`${title} store details`}><table><thead><tr>{(maintenance?['Store Code','Store Name','State','Status','Call logs','Completed on','History']:['Store Code','Store Name','Scheduled','Status','Completed','Approval due','Approved','Overdue history','Actions']).map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.id}>
     <td>{r.store_code||r.store?.store_code}</td><td>{r.store_name||r.store?.store_name}</td>
     {maintenance?<><td>{REPORTING_STATES.find(s=>s.code===r.reporting_state)?.label||r.reporting_state}</td>
-    <td>{isExcelSource(r)?r.status:r.completed?'Completed':r.team_confirmed_as_of?'Team-confirmed as of 15 Dec':'Pending'}{!r.completed&&r.team_confirmed_as_of&&<p className="retail-report-description">No recorded completion date</p>}{r.completed&&r.team_confirmed_as_of&&<p className="retail-report-description">Also team-confirmed as of 15 Dec</p>}{isExcelSource(r)&&<p className="retail-report-description">October Excel · unverified</p>}</td>
+    <td>{isExcelSource(r)?r.status:completedForReport(r)?'Completed':'Pending'}{!r.completed&&r.team_confirmed_as_of&&<p className="retail-report-description">No recorded completion date</p>}{isExcelSource(r)&&<p className="retail-report-description">October Excel · unverified</p>}</td>
     <td>{isExcelSource(r)?'Not verified':r.call_count||0}</td><td>{r.completed_on||'—'}</td>
     <td>{isExcelSource(r)?<span title="Source is not an immutable call log">Excel-reported only</span>:r.call_logs?.length>0&&<button onClick={()=>setHistory(r.call_logs.map(c=>c.id))}>View {r.call_count} call log{r.call_count===1?'':'s'}</button>}</td></>:
     <><td>{r.scheduled_date}</td><td>{r.status}{isExcelSource(r)&&<p className="retail-report-description">October Excel · unverified</p>}</td>
