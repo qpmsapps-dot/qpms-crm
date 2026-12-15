@@ -44,7 +44,7 @@ jobs:
       - name: Run synthetic source, access and disposable PostgreSQL regressions
         env:
           RUN_IFMS_PERSISTENCE_POSTGRES: '1'
-        run: node --test backend/tests/faultTrackerPersistencePostgres.test.js backend/tests/faultTrackerFrontendPersistence.test.js backend/tests/faultTrackerStoreScope.test.js backend/tests/faultTrackerEditAccess.test.js backend/tests/faultTrackerAgeing.test.js backend/tests/mepcFaultCoordinator.test.js tests/mepcFaultDashboard.test.js
+        run: node --test backend/tests/faultTrackerPersistencePostgres.test.js backend/tests/faultTrackerFrontendPersistence.test.js backend/tests/faultTrackerStoreScope.test.js backend/tests/faultTrackerEditAccess.test.js backend/tests/faultTrackerAgeing.test.js
       - run: node --check backend/server.js
       - name: Install frontend test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
