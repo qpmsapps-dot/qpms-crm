@@ -42,6 +42,7 @@ import {
 } from '../utils/authRoles.js';
 import { isDemoUser } from '../utils/demoAccess.js';
 import { useHospitalTicketAccess } from '../hooks/useHospitalTicketAccess.js';
+import { standalonePilotTicketsPath, useStandalonePilotTicketsAccess } from '../hooks/useStandalonePilotTicketsAccess.js';
 import Logo from './Logo.jsx';
 
 const TEMPORARILY_HIDDEN_NAV_ROUTES = new Set([
@@ -282,6 +283,7 @@ function navLabelForRole(item, user) {
 export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCollapse }) {
   const { user } = useAuth();
   const hospitalAccess = useHospitalTicketAccess();
+  const pilotTicketsAccess = useStandalonePilotTicketsAccess(user);
   const location = useLocation();
   const currentTarget = `${location.pathname}${location.search}`;
   const executiveViewer = isManagement(user) || isFinanceLeadership(user);
@@ -346,7 +348,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     : authorizedNavGroups;
   const standaloneItems = !retailWorkspace && !isDemoUser(user) ? [
     { label: 'Site Master', to: '/standalone/site-master', icon: Store },
-    { label: 'Tickets', to: '/standalone/tickets', icon: ClipboardList },
+    { label: 'Tickets', to: pilotTicketsAccess ? standalonePilotTicketsPath : '/standalone/tickets', icon: ClipboardList },
   ].filter(item => canAccessNavRoute(user, item.to)) : [];
   const workspaceNavGroups = standaloneItems.length ? [
     ...navGroups.slice(0, 1),
