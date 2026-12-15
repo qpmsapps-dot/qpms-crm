@@ -54,6 +54,9 @@ test('QPMS pilot Admin list is private, read-only, creator-only and fixed to the
   assert.equal((await fetch(url+'?'+cur)).status,200);
   assert.match(cursorFilter,/\.012345\+00:00/);
   assert.equal((await fetch(url+'?status=Closed')).status,200);
+  const check=await fetch(url,{method:'HEAD'});
+  assert.equal(check.status,200);
+  assert.equal(await check.text(),'');
   const previous=reads;
   for(const q of ['?site_id='+anotherSite,'?status=unknown','?before_id='+cursor,
    '?before_at=2026-12-15T08%3A19%3A21.012345%2B00%3A00%2Cfoo&before_id='+cursor]){
@@ -62,6 +65,8 @@ test('QPMS pilot Admin list is private, read-only, creator-only and fixed to the
   for(p of [null,{...actor,id:nonOwner},{...actor,role:'FO'},{...actor,is_active:false},{...actor,read_only:true},{...actor,web_access_enabled:false}]){
    assert.equal((await fetch(url)).status,403);
   }
+  p={...actor,id:nonOwner};
+  assert.equal((await fetch(url,{method:'HEAD'})).status,403);
   p=actor;
   assert.equal((await fetch(url,{method:'POST'})).status,404);
   assert.equal((await fetch(url+'/'+cursor+'/accept',{method:'POST'})).status,404);
