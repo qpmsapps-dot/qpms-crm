@@ -7,7 +7,7 @@ import { authenticatedApiRequest } from '../../services/api.js';
 import { usePageTitle } from '../../hooks/usePageTitle.js';
 import { indiaToday, reportingState } from '../../../backend/shared/retailAttendance.js';
 import { reportingPeriod } from './ifmsDashboardModel.js';
-import { EXECUTIVE_MODULES, EXECUTIVE_STATES, stateName, number, executiveReport, isNovemberCleaningTargetSummary } from '../../utils/retailExecutiveReport.js';
+import { EXECUTIVE_MODULES, EXECUTIVE_STATES, stateName, number, executiveReport, isNovemberCleaningTargetSummary, showDecemberCmConfirmations, decemberCmTeamConfirmed, CM_TEAM_CONFIRMED_LABEL } from '../../utils/retailExecutiveReport.js';
 import { MetricFacts, ModuleLink, ReportBoundary } from '../../components/reliance-retail/ExecutiveReportUi.jsx';
 import { StateBars } from '../../components/reliance-retail/ExecutiveCharts.jsx';
 import { loadHkDashboard } from '../../utils/retailHkDashboard.js';
@@ -36,7 +36,12 @@ export default function RetailDashboard({ hkMis = false } = {}) {
   const data = loaded?.key === requestKey ? loaded.current : null;
   const busy = loaded?.key !== requestKey && !error;
   const scope = useMemo(() => ({ month, from: period.start, to, state, store, ...(hkMis ? { hkMis: true } : {}) }), [month, period.start, to, state, store, hkMis]);
+  const [cmConfirmation, setCmConfirmation] = useState(null);
+  const showCmConfirmation = !hkMis && showDecemberCmConfirmations(period.start, to);
+  const cmConfirmationKey = requestKey + ':' + refresh;
   const canOpen = useCallback(route => canAccessRoute(user, route), [user]);
+  const cmConfirmationData = cmConfirmation?.key === cmConfirmationKey && cmConfirmation?.user === user
+    && canOpen('/reliance-retail/cmpm') ? cmConfirmation.module : null;
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const listener = () => setReduced(media.matches); media.addEventListener('change', listener);
@@ -62,6 +67,21 @@ export default function RetailDashboard({ hkMis = false } = {}) {
     return () => { live = false; controller.abort(); };
   }, [requestKey, period.start, to, refresh, hkMis]);
   useEffect(() => {
+    if (!showCmConfirmation || !canOpen('/reliance-retail/cmpm')) return;
+    const controller = new AbortController();
+    authenticatedApiRequest({ url: '/api/reliance-retail/operations/maintenance', params: { month }, signal: controller.signal })
+      .then(r => {
+        if (controller.signal.aborted) return;
+        const result = r.data?.result, cm = result?.modules?.cm;
+        const module = result?.month === month && cm?.team_confirmation_available === true && Array.isArray(cm.stores)
+          ? { team_confirmation_available: true, stores: cm.stores.map(({ id, team_confirmed_as_of }) => ({ id, team_confirmed_as_of })) } : null;
+        setCmConfirmation({ key: cmConfirmationKey, user, module });
+      }).catch(() => {
+        if (!controller.signal.aborted) setCmConfirmation({ key: cmConfirmationKey, user, module: null });
+      });
+    return () => controller.abort();
+  }, [showCmConfirmation, cmConfirmationKey, month, canOpen, user]);
+  useEffect(() => {
     if (!data || restored.current) return;
     const target = Number.isFinite(scroll.current) ? Math.max(0, scroll.current) : 0;
     let observer, timer;
@@ -85,6 +105,8 @@ export default function RetailDashboard({ hkMis = false } = {}) {
   const model = useMemo(() => executiveReport(data, scope), [data, scope]);
   const attendance = model.modules.attendance;
   const cm = model.modules.cm;
+  const confirmedFor = reportScope => decemberCmTeamConfirmed(data, cmConfirmationData, reportScope);
+  const cmTeamConfirmed = confirmedFor(scope);
   const novemberCleaningSummary = isNovemberCleaningTargetSummary(data, scope);
   const hkModules = [
     { id: 'attendance', title: 'HK Attendance', route: '/reliance-retail/mis/attendance-hk', note: 'HK credits / applicable mandays' },
@@ -105,6 +127,9 @@ export default function RetailDashboard({ hkMis = false } = {}) {
         const value = row.modules[m.id];
         sheet.addRow([m.title, (hkMis ? regionLabel(row.state) : stateName(row.state)), data.from, m.id === 'attendance' ? data.modules.attendance?.attendance_cutoff ?? 'No uploads for the selected month' : data.to, value.managementConfirmed ? 'Management attestation' : 'Operational', m.note, value.value, m.id === 'attendance' ? `Selected reporting date: ${data.to}. ${value.reason || ''}` : value.reason || (m.id === 'training' ? 'Training has no target denominator.' : '')]);
         for (const [key, count] of Object.entries(value.counts)) sheet.addRow([m.title, (hkMis ? regionLabel(row.state) : stateName(row.state)), data.from, m.id === 'attendance' ? data.modules.attendance?.attendance_cutoff ?? 'No uploads for the selected month' : data.to, value.managementConfirmed && key.startsWith('Management-confirmed') ? 'Management attestation' : 'Operational', key, count]);
+        if (m.id === 'cm' && showCmConfirmation) sheet.addRow([m.title, regionLabel(row.state), data.from, data.to,
+          'State team confirmation', CM_TEAM_CONFIRMED_LABEL, confirmedFor({ ...scope, state: row.state }),
+          'Separate from recorded completions; 15 Dec is the confirmation date, not the work date.']);
       }
       if (!hkMis) {
       const historical = book.addWorksheet('Historical Excel separate');
@@ -131,7 +156,7 @@ export default function RetailDashboard({ hkMis = false } = {}) {
     { id: 'attendance', title: hkMis ? 'HK Attendance' : 'Attendance', Icon: Activity, color: '#2563eb', metrics: hkMis ? [['HK', attendance.hk, '%']] : [['HK', attendance.hk, '%'], ['MEPC', attendance.mepc, '%']], facts: attendance.counts },
     { id: 'cleaning', title: 'Deep Cleaning', Icon: Sparkles, color: '#059669', metrics: [['Submitted reports', model.modules.cleaning.value, '']], facts: model.modules.cleaning.counts },
     { id: 'training', title: hkMis ? 'HK Training' : 'Training', Icon: GraduationCap, color: '#7c3aed', metrics: [['Sessions', model.modules.training.value, '']], facts: model.modules.training.counts },
-    { id: 'cm', title: 'CM/PM', Icon: Wrench, color: '#0891b2', metrics: [[cm.managementConfirmed ? 'CM · Management confirmed' : 'CM', cm.value, '%'], ['PM', model.modules.pm.value, '%']], facts: { ...(cm.managementConfirmed ? { 'CM confirmed completed': cm.counts['Management-confirmed completed'], 'CM confirmed remaining': cm.counts['Management-confirmed remaining'], 'CM recorded completed': cm.counts['Recorded completed'], 'CM remaining to record': cm.counts['Remaining to record'] } : { 'CM completed': cm.counts.Completed, 'CM remaining': cm.counts.Remaining }), 'PM completed': model.modules.pm.counts.Completed, 'PM remaining': model.modules.pm.counts.Remaining } },
+    { id: 'cm', title: 'CM/PM', Icon: Wrench, color: '#0891b2', metrics: [[cm.managementConfirmed ? 'CM · Management confirmed' : 'CM', cm.value, '%'], ['PM', model.modules.pm.value, '%']], facts: { ...(cm.managementConfirmed ? { 'CM confirmed completed': cm.counts['Management-confirmed completed'], 'CM confirmed remaining': cm.counts['Management-confirmed remaining'], 'CM recorded completed': cm.counts['Recorded completed'], 'CM remaining to record': cm.counts['Remaining to record'] } : { 'CM completed': cm.counts.Completed, 'CM remaining': cm.counts.Remaining }), ...(showCmConfirmation ? { [CM_TEAM_CONFIRMED_LABEL]: cmTeamConfirmed } : {}), 'PM completed': model.modules.pm.counts.Completed, 'PM remaining': model.modules.pm.counts.Remaining } },
     { id: 'thermography', title: 'Thermography', Icon: ScanLine, color: '#d97706', metrics: [['Client approved', model.modules.thermography.value, '']], facts: model.modules.thermography.counts },
   ].filter(g => !hkMis || modules.some(m => m.id === g.id));
   const value = (v, unit = '') => number(v) + (Number.isFinite(v) ? unit : '');
@@ -139,7 +164,7 @@ export default function RetailDashboard({ hkMis = false } = {}) {
     { title: 'Attendance', fields: [['HK %', m => value(m.attendance.hk, '%')], ...(!hkMis ? [['MEPC %', m => value(m.attendance.mepc, '%')]] : [])] },
     { title: 'Deep Cleaning', fields: [['Scheduled', m => value(m.cleaning.counts.Scheduled)], ['Submitted', m => value(m.cleaning.value)], [novemberCleaningSummary ? 'Target balance' : 'Pending', m => value(m.cleaning.counts[novemberCleaningSummary ? 'Target balance' : 'Pending'])]] },
     { title: 'Training', fields: [['HK', m => value(m.training.counts['HK sessions'])], ...(!hkMis ? [['MEPC', m => value(m.training.counts['MEPC sessions'])]] : [])] },
-    { title: 'CM/PM', fields: [['CM %', m => value(m.cm.value, '%') + (m.cm.managementConfirmed ? '*' : '')], ['PM %', m => value(m.pm.value, '%')]] },
+    { title: 'CM/PM', fields: [['CM %', m => value(m.cm.value, '%') + (m.cm.managementConfirmed ? '*' : '')], ['PM %', m => value(m.pm.value, '%')], ...(showCmConfirmation ? [['CM team-confirmed', (_m, region) => value(confirmedFor({ ...scope, state: region }))]] : [])] },
     { title: 'Thermography', fields: [['Scheduled', m => value(m.thermography.counts.Scheduled)], ['Approved', m => value(m.thermography.value)], ['Awaiting', m => value(m.thermography.counts['Awaiting approval'])]] },
   ].filter((_, index) => !hkMis || index < 3);
   const currentModule = modules.find(m => m.id === selected);
@@ -152,7 +177,7 @@ export default function RetailDashboard({ hkMis = false } = {}) {
     <p className="er-scope-note">{period.start} to {to || 'upcoming'} · {regionLabel(state) || 'All authorized states'}</p>{store && !hkMis && <p role="status" className="er-alert">Store filter active. State-only metrics are unavailable at store level; open the module report for details.</p>}
     {busy && <RetailLoadingOverlay label="Loading authorized reports…" />}{error && <p role="alert" className="er-alert">Reports unavailable: {error}</p>}{exportError && <p role="alert">{exportError}</p>}
     <section aria-label="Monthly KPI summary" className="rc-kpis">{groups.map(g => <article className={'er-card rc-kpi er-kpi-' + g.id} key={g.id} style={{ '--rc-accent': g.color }}><h2><g.Icon size={17} />{g.title}</h2><div className="rc-values">{g.metrics.map(([label, v, unit]) => <div key={label}><strong aria-label={value(v, unit)}>{value(v, unit)}</strong><small>{label}</small></div>)}</div><MetricFacts counts={g.facts} />{g.id === 'attendance' && data?.modules?.attendance && !store && <p className="er-note">Attendance updated through: {data.modules.attendance.attendance_cutoff || 'No uploads for the selected month'}</p>}<div className="rc-link">{g.id === 'cm' ? <><span className="rc-cm-link"><ModuleLink module={EXECUTIVE_MODULES.find(m => m.id === 'cm')} allowed={canOpen('/reliance-retail/cmpm')} scope={scope}>View CM</ModuleLink></span><span className="er-kpi-pm"><ModuleLink module={EXECUTIVE_MODULES.find(m => m.id === 'pm')} allowed={canOpen('/reliance-retail/cmpm')} scope={scope}>View PM</ModuleLink></span></> : link(modules.find(m => m.id === g.id))}</div></article>)}</section>
-    <section className="er-card rc-section" aria-label="Consolidated state-wise performance"><h2>Consolidated State-wise Performance</h2><div className="er-table-scroll"><table><thead><tr><th rowSpan="2">Region</th><th rowSpan="2">Authorized stores</th>{columns.map(c => <th key={c.title} colSpan={c.fields.length}>{c.title}</th>)}</tr><tr>{columns.flatMap(c => c.fields.map(([label]) => <th key={c.title + label}>{label}</th>))}</tr></thead><tbody>{visibleStates.map(r => <tr key={r.state}><th><button className="er-state-button" onClick={() => { setState(s => s === r.state ? '' : r.state); setStore(''); }}>{regionLabel(r.state)}</button></th><td>{data ? r.stores : 'N/A'}</td>{columns.flatMap(c => c.fields.map(([label, fn]) => <td key={c.title + label}>{fn(r.modules)}</td>))}</tr>)}<tr className="rc-total"><th>{state ? regionLabel(state) + ' total' : hkMis ? 'Assigned regions total' : 'Authorized South Total'}</th><td>{data ? model.stores.length : 'N/A'}</td>{columns.flatMap(c => c.fields.map(([label, fn]) => <td key={c.title + label}>{fn(model.modules)}</td>))}</tr></tbody></table></div><p className="er-note">N/A = unavailable or incomplete coverage. {novemberCleaningSummary ? 'November target balance = scheduled target minus submitted reports, including independent reports. Actual schedule pending is shown separately in the Deep Cleaning summary.' : 'Cleaning submissions may be independent.'} {!hkMis && 'Thermography approvals reflect current recorded status.'} {(cm.managementConfirmed || visibleStates.some(r=>r.modules.cm.managementConfirmed)) && ' * November CM: management-confirmed, not individual recorded calls.'}</p></section>
+    <section className="er-card rc-section" aria-label="Consolidated state-wise performance"><h2>Consolidated State-wise Performance</h2><div className="er-table-scroll"><table><thead><tr><th rowSpan="2">Region</th><th rowSpan="2">Authorized stores</th>{columns.map(c => <th key={c.title} colSpan={c.fields.length}>{c.title}</th>)}</tr><tr>{columns.flatMap(c => c.fields.map(([label]) => <th key={c.title + label}>{label}</th>))}</tr></thead><tbody>{visibleStates.map(r => <tr key={r.state}><th><button className="er-state-button" onClick={() => { setState(s => s === r.state ? '' : r.state); setStore(''); }}>{regionLabel(r.state)}</button></th><td>{data ? r.stores : 'N/A'}</td>{columns.flatMap(c => c.fields.map(([label, fn]) => <td key={c.title + label}>{fn(r.modules, r.state)}</td>))}</tr>)}<tr className="rc-total"><th>{state ? regionLabel(state) + ' total' : hkMis ? 'Assigned regions total' : 'Authorized South Total'}</th><td>{data ? model.stores.length : 'N/A'}</td>{columns.flatMap(c => c.fields.map(([label, fn]) => <td key={c.title + label}>{fn(model.modules, state)}</td>))}</tr></tbody></table></div><p className="er-note">N/A = unavailable or incomplete coverage. {novemberCleaningSummary ? 'November target balance = scheduled target minus submitted reports, including independent reports. Actual schedule pending is shown separately in the Deep Cleaning summary.' : 'Cleaning submissions may be independent.'} {!hkMis && 'Thermography approvals reflect current recorded status.'} {(cm.managementConfirmed || visibleStates.some(r=>r.modules.cm.managementConfirmed)) && ' * November CM: management-confirmed, not individual recorded calls.'} {showCmConfirmation && 'December CM team confirmations are as of 15 Dec and separate from recorded CM completions.'}</p></section>
     <section className="er-card rc-section" aria-label="Module performance"><div className="er-tabs" role="tablist" aria-label="Detailed performance modules">{groups.map(g => <button key={g.id} role="tab" id={'rc-tab-' + g.id} aria-controls="rc-panel" aria-selected={selected === g.id} onClick={() => setSelected(g.id)}>{g.title}</button>)}</div><div id="rc-panel" role="tabpanel" aria-labelledby={'rc-tab-' + selected}><ReportBoundary key={requestKey + state + selected + refresh}><div className="er-two">{selected === 'attendance' ? <><div className="er-subcard"><ExecutiveAttendanceTrend hkMis={hkMis} scopedTrend={data?.modules.attendance?.trend} scopedCutoff={data?.modules.attendance?.attendance_cutoff} geographicStates={selectedGeoStates.join(',')} cutoff={to} state={state} store={store} refresh={refresh} metric={attendanceClass} onMetric={setAttendanceClass} attendance={attendance} reduced={reduced} /></div>{chart('attendance', 'State-wise attendance')}</> : selected === 'cm' ? <>{chart('cm', (cm.managementConfirmed || visibleStates.some(r=>r.modules.cm.managementConfirmed)) ? 'CM · Management confirmed*' : 'CM · 1–15')}{chart('pm', 'PM · 16–month end')}</> : <>{chart(selected, currentModule.title + ' by state')}<div className="er-subcard"><h3>{currentModule.title} summary</h3><MetricFacts counts={model.modules[selected].counts} /><p className="er-note">{model.modules[selected].reason}</p></div></>}</div></ReportBoundary></div></section>
   </div>;
 }
