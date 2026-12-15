@@ -17,7 +17,7 @@ test('Standalone dashboard navigation adds no permissions',()=>{
 });
 
 test('live flags: only the relevant Standalone links are visible for each role',async()=>{
- const flags=['VITE_STANDALONE_SITE_MASTER_ENABLED','VITE_STANDALONE_TICKET_OPERATIONS_ENABLED'];
+ const flags=['VITE_STANDALONE_SITE_MASTER_ENABLED','VITE_STANDALONE_TICKET_OPERATIONS_ENABLED','VITE_STANDALONE_QR_TICKETS_ENABLED'];
  const original=flags.map(key=>process.env[key]);
  for(const key of flags)process.env[key]='true';
  let server;
@@ -27,6 +27,8 @@ test('live flags: only the relevant Standalone links are visible for each role',
   const admin={...user,rawRole:'QPMS Admin'};
   assert.equal(canNavigate(admin,'/standalone/site-master'),true);
   assert.equal(canNavigate(admin,'/standalone/tickets'),false);
+  assert.equal(canNavigate(admin,'/standalone/qpms-test-tickets'),true);
+  assert.equal(canNavigate(user,'/standalone/qpms-test-tickets'),false);
   assert.equal(canNavigate(user,'/standalone/site-master'),false);
   assert.equal(canNavigate(user,'/standalone/tickets'),true);
   assert.equal(canNavigate({...user,rawRole:'Operations Manager'},'/standalone/tickets'),true);
@@ -39,7 +41,7 @@ test('live flags: only the relevant Standalone links are visible for each role',
 
 test('dashboard browser: filters, FO accepts and closes with photo, Ops Manager stays read-only',{timeout:90000},async()=>{
  process.env.VITE_API_URL='http://127.0.0.1:4999';
- const entry=`import React from 'react'; import {createRoot} from 'react-dom/client'; import Page from '/src/pages/StandaloneTickets.jsx'; import {AuthContext} from '/src/context/auth-context.js'; import '/src/index.css'; const role=new URLSearchParams(location.search).get('role')||'FO'; createRoot(document.getElementById('root')).render(React.createElement(AuthContext.Provider,{value:{user:{profileId:role,rawRole:role}}},React.createElement(Page)));`;
+ const entry=`import React from 'react'; import {createRoot} from 'react-dom/client'; import Page from '/src/pages/StandaloneTickets.jsx'; import {AuthContext} from '/src/context/auth-context.js'; import '/src/index.css'; const role=new URLSearchParams(location.search).get('role')||'FO'; createRoot(document.getElementById('root')).render(React.createElement(AuthContext.Provider,{value:{user:{profileId:role,rawRole:role}}},React.createElement(Page,{pilotAdmin:role==='Admin'})));`;
  const server=await createServer({cacheDir:'/tmp/qpms-standalone-tickets-browser',plugins:[{name:'standalone-dashboard-fixture',resolveId(x){if(x==='virtual:standalone-dashboard-fixture')return '\0standalone-dashboard-fixture';},load(x){if(x==='\0standalone-dashboard-fixture')return entry;},configureServer(s){s.middlewares.use('/__standalone_dashboard_fixture',async(_req,res)=>{res.setHeader('Content-Type','text/html');res.end(await s.transformIndexHtml('/__standalone_dashboard_fixture','<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@id/__x00__standalone-dashboard-fixture"></script></body></html>'));});}}],server:{host:'127.0.0.1',port:0},logLevel:'error'});
  await server.listen();
  let browser;
@@ -72,13 +74,13 @@ test('dashboard browser: filters, FO accepts and closes with photo, Ops Manager 
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.getByRole('button',{name:'Accept ticket'}).click();
   await page.getByRole('textbox',{name:'Resolution note'}).fill('Cleanup done');
-  assert.equal(await page.getByRole('button',{name:'Close ticket',exact:true}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Close Ticket',exact:true}).isDisabled(),true);
   await page.getByLabel('After photo file').setInputFiles({name:'after.png',mimeType:'image/png',buffer:png});
-  await page.getByRole('button',{name:'Close ticket',exact:true}).click();
+  await page.getByRole('button',{name:'Close Ticket',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Could not save ticket closure'}).waitFor();
   assert.equal(await page.getByRole('textbox',{name:'Resolution note'}).inputValue(),'Cleanup done');
   await page.getByAltText('Selected After photo').waitFor();
-  await page.getByRole('button',{name:'Close ticket',exact:true}).click();
+  await page.getByRole('button',{name:'Close Ticket',exact:true}).click();
   await page.getByText('Ticket closed. No WhatsApp message was sent.').waitFor();
   await page.getByAltText('After photo on ticket').waitFor();
   assert.equal(accepts,1);
@@ -92,15 +94,34 @@ test('dashboard browser: filters, FO accepts and closes with photo, Ops Manager 
   await page.setViewportSize({width:1440,height:900});
   await page.goto(url+'?role=Operations+Manager');
   await page.getByText(/This view is read-only/).waitFor();
-  await page.getByText('Date & time (IST)',{exact:true}).waitFor();
+  await page.getByText('Date & Time (IST)',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('table').count(),1);
+  assert.equal(await page.getByRole('columnheader').count(),6);
+  assert.equal(await page.locator('.st-filters').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(237, 242, 248)');
+  await page.evaluate(()=>document.fonts.ready);
+  assert.equal(await page.evaluate(()=>document.fonts.check('700 24px Ticket Archivo')),true);
   await page.getByRole('button',{name:/ST-FIXTURE/}).click();
   await page.getByText('Sample issue').waitFor();
   await page.getByText('Read-only · Operations Manager').waitFor();
   await page.getByAltText('After photo on ticket').waitFor();
   await page.getByText('Cleanup done').waitFor();
   assert.equal(await page.getByRole('button',{name:'Accept ticket'}).count(),0);
-  assert.equal(await page.getByRole('button',{name:'Close ticket'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Close Ticket'}).count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  let pilotReads=0;
+  await page.route('**/api/standalone/site-master/pilot-tickets**',r=>{
+   assert.equal(r.request().method(),'GET');pilotReads++;
+   return r.fulfill({json:{tickets:[{...ticket,site_name:'QPMS'}],next:null}});
+  });
+  await page.goto(url+'?role=Admin');
+  await page.getByRole('heading',{name:'Standalone Tickets'}).waitFor();
+  await page.getByRole('button',{name:/ST-FIXTURE/}).click();
+  await page.getByText('Read-only · QPMS test site').waitFor();
+  await page.getByText('Cleanup done').waitFor();
+  assert.equal(pilotReads,1);
+  assert.equal(await page.getByRole('button',{name:'Accept ticket'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Close Ticket'}).count(),0);
+  assert.equal(await page.getByAltText(/photo on ticket/i).count(),0);
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();await server.close();}
 });

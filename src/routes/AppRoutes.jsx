@@ -175,7 +175,7 @@ const productionRoutes = [
           { path: 'settings', element: <Settings /> },
           { path: 'settings/access-management/field-operations', element: <FieldOperationsAccess /> },
           { path: 'settings/user-management', element: <UserManagement /> },
-          ...(import.meta.env.VITE_STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' ? [{path:'standalone/tickets',element:<StandaloneTickets/>}] : []),
+          ...(import.meta.env.VITE_STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' ? [{path:'standalone/tickets',element:<StandaloneTickets/>}, ...(import.meta.env.VITE_STANDALONE_SITE_MASTER_ENABLED==='true' && import.meta.env.VITE_STANDALONE_QR_TICKETS_ENABLED==='true' ? [{path:'standalone/qpms-test-tickets',element:<StandaloneTickets key="qpms-test-tickets" pilotAdmin/>}] : [])] : []),
           ...(import.meta.env.VITE_STANDALONE_SITE_MASTER_ENABLED === 'true' ? [{path:'standalone/site-master',element:<StandaloneSiteMaster/>}] : []),
           { path: 'settings/user-management/client-ticketing', element: <ClientTicketingManagement /> },
           { path: 'settings/hospital-feedback/qr-generator', element: <HospitalFeedbackQrGenerator /> },

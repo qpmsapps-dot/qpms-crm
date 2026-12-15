@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Navigate} from 'react-router-dom';
+import {Link,Navigate} from 'react-router-dom';
 import PageHeader from '../../components/PageHeader.jsx';
 import {useAuth} from '../../context/auth-context.js';
 import {usePageTitle} from '../../hooks/usePageTitle.js';
@@ -87,7 +87,7 @@ function SiteForm(){
    </form>}
    </dialog>
    <section aria-label="Saved sites" className="space-y-2"><h2 className="text-lg font-bold">Saved Sites</h2>
-   {data.sites.length?data.sites.map(s=><article key={s.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><h3 className="font-semibold">{s.name}</h3><p>Tamil Nadu · {s.branch}</p><p>{s.services.join(', ')}</p><p>FO: {staffName(s.fo_profile_id)} · Ops: {staffName(s.ops_profile_id)}</p>{s.client_contact_name&&<p>{s.client_contact_name} · WhatsApp ending {s.client_whatsapp_last4}</p>}{canQr&&<button className="underline" onClick={()=>open(s)}>View QR</button>}</article>):<p>No sites saved yet.</p>}
+   {data.sites.length?data.sites.map(s=><article key={s.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><h3 className="font-semibold">{s.name}</h3><p>Tamil Nadu · {s.branch}</p><p>{s.services.join(', ')}</p><p>FO: {staffName(s.fo_profile_id)} · Ops: {staffName(s.ops_profile_id)}</p>{s.client_contact_name&&<p>{s.client_contact_name} · WhatsApp ending {s.client_whatsapp_last4}</p>}{canQr&&<button className="underline" onClick={()=>open(s)}>View QR</button>}{s.can_review_pilot&&<Link to="/standalone/qpms-test-tickets" className="ml-3 font-semibold text-blue-700 underline dark:text-blue-300">View submitted tickets</Link>}</article>):<p>No sites saved yet.</p>}
    </section></>}
  </div>;
 }
