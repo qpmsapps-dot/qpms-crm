@@ -1,4 +1,5 @@
-import {assertRetailMis,RETAIL_MIS_MODULES,retailOosState} from '../shared/retailMisAccess.js';
+import {retainFaultTrackerUpdates} from './faultTrackerPersistence.js';
+import {assertRetailMis,RETAIL_MIS_MODULES,retailOosState,retailMisState} from '../shared/retailMisAccess.js';
 import {indiaToday,validDate,stateLabel} from '../shared/retailAttendance.js';
 import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
 import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanceTrend,liveAttendance,monthlyAttendanceAop,usesMonthlyAop} from '../shared/retailAttendanceReporting.js';
@@ -31,6 +32,48 @@ export async function retailMisReport(client,profile,access,module,input={}){
  if(module.startsWith('attendance-')&&from!==(input.view==='daily'?to:to.slice(0,7)+'-01'))throw Object.assign(Error('Attendance targets require a month-start to cutoff reporting period.'),{statusCode:400});
  if(['training-hk','training-mepc'].includes(module))return misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_from:from,p_to:to,p_state:input.state||null});
  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
+ if(module==='fault'&&access.role==='MIS_MEPC'&&input.view==='coordinator'){
+  // Get row IDs only from the existing actor-authorized RPC above. Never
+  // accept a caller-supplied batch or resolve history for unscoped tickets.
+  if(result?.complete!==true||!Array.isArray(result.rows)||!Array.isArray(result.stores))
+   throw Object.assign(Error('Authorized Fault Tracker report is incomplete.'),{statusCode:503});
+  const code=value=>String(value??'').trim().toUpperCase();
+  const allowed=new Set((access.states||[]).map(retailMisState).filter(Boolean));
+  if(!allowed.size)throw Object.assign(Error('Verified MEPC MIS state assignment required.'),{statusCode:403});
+  const stores=new Map();
+  for(const store of result.stores){
+   const key=code(store.store_code);
+   if(key)stores.set(key,stores.has(key)?null:store);
+  }
+  const candidates=result.rows.flatMap(row=>{
+   const store=stores.get(code(row.store_code)),state=retailMisState(store?.state);
+   return store?.status==='Active'&&allowed.has(state)&&row.is_active===true&&row.import_batch_id?[{row,state}]:[];
+  });
+  const batchIds=[...new Set(candidates.map(({row})=>row.import_batch_id))],batches=new Map();
+  for(let offset=0;offset<batchIds.length;offset+=100){
+   const {data,error}=await client.from('fault_tracker_import_batches')
+    .select('id,original_file_name,imported_at').eq('source_name','Reliance Retail IFMS')
+    .in('id',batchIds.slice(offset,offset+100));
+   if(error)throw Object.assign(Error('Latest assigned Fault Tracker import could not be verified.'),{statusCode:503});
+   for(const batch of data||[])batches.set(batch.id,batch);
+  }
+  // A newer dump for another state must not erase the latest AP-1 snapshot.
+  // Resolve the newest eligible snapshot separately for each assigned state.
+  const latest=new Map();
+  for(const {row,state} of candidates){
+   const batch=batches.get(row.import_batch_id),prior=latest.get(state);
+   if(batch&&(!prior||batch.imported_at>prior.imported_at||batch.imported_at===prior.imported_at&&batch.id>prior.id))latest.set(state,batch);
+  }
+  const tickets=await retainFaultTrackerUpdates(client,candidates
+   .filter(({row,state})=>row.import_batch_id===latest.get(state)?.id).map(({row})=>row));
+  return {...result,rows:tickets.map(row=>({...row,
+   verified_updates:row.verified_updates.map(({id,update_type,previous_stage,new_stage,remarks,created_at,updated_by_employee_code,metadata})=>({
+    id,update_type,previous_stage,new_stage,remarks,created_at,updated_by_employee_code,
+    metadata:{retail_workflow_version:metadata?.retail_workflow_version},
+   })),
+   can_update:access.read_only!==true&&Boolean(row.updated_at),
+  })),source_snapshots:[...latest].map(([state,batch])=>({state,original_file_name:batch.original_file_name,imported_at:batch.imported_at}))};
+ }
  if(module==='dashboard'){
   const reports=await Promise.all(['hk','technical_mep'].map(category=>misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:category,p_from:from,p_to:to,p_state:input.state||null})));
   const hk=reports[0].counts.completed_sessions,mepc=reports[1].counts.completed_sessions;

@@ -12,7 +12,7 @@ test('existing dashboard, drawer, stage filters and Excel export consume the ret
  const source=fs.readFileSync(new URL('../../src/pages/FaultTracker.jsx',import.meta.url),'utf8');
  const functions=['numberValue','normalizeText','normalizeKey','ticketFromDatabaseRow','createdDateKey','matchesDateRange','matchesSearch','filterTickets','stageMatches','ticketsForStage'];
  const context={crypto:{randomUUID},demoReadOnly:false,ifmsStages:RETAIL_FAULT_STAGES};
- for(const name of ['setEditingTicket','setDraftStage','setDraftRemarks'])context[name]=value=>{context[name+'Value']=value;};
+ for(const name of ['setEditingTicket','setDraftStage','setDraftRemarks','setDraftReason'])context[name]=value=>{context[name+'Value']=value;};
  vm.createContext(context);
  for(const name of functions){
   const code=source.match(new RegExp('function '+name+'\\([^]*?\\n}'))?.[0];assert.ok(code,name);vm.runInContext(code,context);
@@ -25,7 +25,7 @@ test('existing dashboard, drawer, stage filters and Excel export consume the ret
   assert.equal(context.filterTickets([ticket],{ifmsStage:stage}).length,1);
   assert.equal(context.filterTickets([ticket],{ifmsStage:'IN_PROGRESS'}).length,0);
   assert.equal(context.ticketsForStage([ticket],stage).length,1);
-  context.openUpdate(ticket);assert.equal(context.setDraftStageValue,stage);assert.equal(context.setDraftRemarksValue,'');
+  context.openUpdate(ticket);assert.equal(context.setDraftStageValue,stage);assert.equal(context.setDraftRemarksValue,'');assert.equal(context.setDraftReasonValue,'');
   assert.equal(context.setEditingTicketValue.version,row.updated_at);
   const exported=scopedFaultExportRows([ticket]);assert.equal(exported[1][4],stage);assert.equal(exported[1][10],'');
  }

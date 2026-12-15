@@ -3,7 +3,7 @@ import {defineConfig} from '@playwright/test';
 // Dedicated production-artifact preview. No existing server/session is reused.
 export default defineConfig({
  testDir:'./tests/browser',
- testMatch:'faultTrackerAgeing.spec.js',
+ testMatch:['faultTrackerAgeing.spec.js','mepcFaultCoordinator.spec.js'],
  outputDir:'.cache/fault-tracker-ageing-results',
  timeout:60000,
  expect:{timeout:10000},
