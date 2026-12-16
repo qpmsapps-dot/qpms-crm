@@ -3,6 +3,7 @@ import {ArrowLeft, Camera, CheckCircle2, CircleAlert, Eye, Inbox, RefreshCw, Sea
 import {useAuth} from '../context/auth-context.js';
 import {usePageTitle} from '../hooks/usePageTitle.js';
 import {authenticatedApiRequest} from '../services/api.js';
+import {compressStandalonePhoto,encodeStandalonePhoto} from '../utils/standalonePhoto.js';
 import './standaloneTickets.css';
 
 const base='/api/standalone/tickets';
@@ -15,8 +16,6 @@ const secondary='st-button st-secondary';
 const message=e=>e?.response?.data?.message || (e?.response?.status===401?'Sign in again to view your tickets.':'Could not complete the request. Please try again.');
 const date=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
 const when=value=>value&&Number.isFinite(Date.parse(value))?date.format(new Date(value))+' IST':'';
-const validPhoto=f=>f?.size>0&&f.size<=5_000_000&&['image/jpeg','image/png','image/webp'].includes(f.type);
-const encode=f=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('The photo could not be read.'));r.readAsDataURL(f);});
 function Status({value}){
  const kind={Open:'open','In Progress':'progress',Closed:'closed'};
  return <span className={'st-chip st-chip-'+(kind[value]||'closed')}>{value}</span>;
@@ -46,16 +45,27 @@ function TicketDetail({item,refresh,onBack,readOnly,pilotAdmin}){
  const titleRef=useRef(null);
  useEffect(()=>{titleRef.current?.focus();},[]);
  const [note,setNote]=useState(''),[file,setFile]=useState(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState('');
- const pending=useRef(false),input=useRef(null);
- useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview);},[preview]);
- function selectPhoto(photo){setFile(photo);setPreview(photo?URL.createObjectURL(photo):'');}
+ const pending=useRef(false),input=useRef(null),photoPending=useRef(false);
+ const [preparingPhoto,setPreparingPhoto]=useState(false);
+ useEffect(()=>{
+  if(!file){setPreview('');return;}
+  const url=URL.createObjectURL(file);setPreview(url);return()=>URL.revokeObjectURL(url);
+ },[file]);
+ function selectPhoto(photo){setFile(photo);}
+ async function choosePhoto(e){
+  const photo=e.currentTarget.files?.[0];e.currentTarget.value='';
+  if(!photo||pending.current||photoPending.current)return;
+  photoPending.current=true;setPreparingPhoto(true);setError('');selectPhoto(null);
+  try{selectPhoto(await compressStandalonePhoto(photo));}catch(e){setError(e.message);}
+  finally{photoPending.current=false;setPreparingPhoto(false);}
+ }
  async function send(action){
-  if(pending.current)return;
+  if(pending.current||photoPending.current)return;
   setError('');setResult('');
-  if(action==='close'&&(!note.trim()||!validPhoto(file))){setError('Add a resolution note and a JPEG, PNG or WebP After photo up to 5 MB.');return;}
+  if(action==='close'&&(!note.trim()||!file)){setError('Add a resolution note and an After photo.');return;}
   pending.current=true;setBusy(true);
   try{
-   const data=action==='close'?{resolution:note.trim(),photo:await encode(file)}:{};
+   const data=action==='close'?{resolution:note.trim(),photo:await encodeStandalonePhoto(file)}:{};
    const response=await authenticatedApiRequest({url:base+'/'+item.id+'/'+action,method:'POST',data});
    setResult(action==='close'?'Ticket closed. No WhatsApp message was sent.':'Ticket accepted.');
    if(action==='close'){selectPhoto(null);setNote('');}
@@ -97,11 +107,11 @@ function TicketDetail({item,refresh,onBack,readOnly,pilotAdmin}){
       <label><span>Resolution Note <span aria-hidden="true" className="st-required">*</span></span><textarea className={field} value={note} placeholder="Describe the corrective action taken..." onChange={e=>setNote(e.target.value)} required maxLength={500} rows={3}/></label>
       <div className="st-resolution">
        <p>After Photo <span aria-hidden="true" className="st-required">*</span></p>
-       <input ref={input} className="sr-only" aria-label="After photo file" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0];if(!f)return;if(!validPhoto(f)){setError('Choose a JPEG, PNG or WebP photo up to 5 MB.');e.target.value='';return;}setError('');selectPhoto(f);e.target.value='';}}/>
-       {preview?<div className="st-selected st-inset"><img src={preview} alt="Selected After photo"/><div><strong>{file?.name}</strong><p>Ready to upload</p></div><div className="st-photo-actions"><button type="button" className={secondary} onClick={()=>input.current?.click()}>Replace</button><button type="button" className={secondary+' st-required'} onClick={()=>{selectPhoto(null);if(input.current)input.current.value='';}}>Remove</button></div></div>
-       :<button type="button" className="st-upload st-inset" onClick={()=>input.current?.click()}><span><Camera size={22} aria-hidden="true"/></span><strong>Add After Photo</strong><small>Capture from camera or choose an image from gallery</small></button>}
+       <input ref={input} className="sr-only" aria-label="After photo file" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" disabled={preparingPhoto} onChange={choosePhoto}/>
+       {preparingPhoto?<p role="status">Preparing photo…</p>:preview?<div className="st-selected st-inset"><img src={preview} alt="Selected After photo"/><div><strong>{file?.name}</strong><p>Ready to upload</p></div><div className="st-photo-actions"><button type="button" className={secondary} disabled={busy} onClick={()=>input.current?.click()}>Replace</button><button type="button" className={secondary+' st-required'} disabled={busy} onClick={()=>{selectPhoto(null);if(input.current)input.current.value='';}}>Remove</button></div></div>
+       :<button type="button" className="st-upload st-inset" disabled={busy} onClick={()=>input.current?.click()}><span><Camera size={22} aria-hidden="true"/></span><strong>Add After Photo</strong><small>Capture from camera or choose an image from gallery</small></button>}
       </div>
-      <div className="st-buttons"><button className={button} disabled={busy||!file||!note.trim()}><CheckCircle2 size={18} aria-hidden="true"/>{busy?'Closing…':'Close Ticket'}</button></div>
+      <div className="st-buttons"><button className={button} disabled={busy||preparingPhoto||!file||!note.trim()}><CheckCircle2 size={18} aria-hidden="true"/>{busy?'Closing…':'Close Ticket'}</button></div>
      </fieldset>
     </form>}
    </section>
