@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {useNavigate,useParams} from 'react-router-dom';
+import {compressStandalonePhoto,encodeStandalonePhoto} from '../utils/standalonePhoto.js';
 
 const apiBase=(import.meta.env.VITE_API_URL||'http://localhost:4000').replace(/\/+$/,'');
 async function read(token,path='',body){
@@ -17,7 +18,8 @@ export default function StandalonePublicTicket({verify}){
  const [site,setSite]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [challenge,setChallenge]=useState(''),[time,setTime]=useState(0),[code,setCode]=useState('');
  const [receipt,setReceipt]=useState(null),[photo,setPhoto]=useState(null),[preview,setPreview]=useState('');
- const [copied,setCopied]=useState(false),pending=useRef(false),photoInput=useRef(null),guestAttempt=useRef(null);
+ const [preparingPhoto,setPreparingPhoto]=useState(false),[photoError,setPhotoError]=useState('');
+ const [copied,setCopied]=useState(false),pending=useRef(false),photoInput=useRef(null),guestAttempt=useRef(null),photoPending=useRef(false);
  const k='standalone:verification:'+token;
  useEffect(()=>{let active=true;read(token).then(d=>{if(active)setSite(d);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[token]);
  useEffect(()=>{if(!photo){setPreview('');return;}const url=URL.createObjectURL(photo);setPreview(url);return()=>URL.revokeObjectURL(url);},[photo]);
@@ -30,13 +32,20 @@ export default function StandalonePublicTicket({verify}){
  async function confirm(e){
   e.preventDefault();await action(async()=>{const r=await read(token,'/verify',{challenge,code});sessionStorage.setItem(k,r.verification);navigate('../raise-ticket',{relative:'path'});});
  }
+ async function selectPhoto(e){
+  const file=e.currentTarget.files?.[0]; e.currentTarget.value='';
+  if(!file||photoPending.current||pending.current)return;
+  photoPending.current=true;setPreparingPhoto(true);setPhoto(null);setPhotoError('');setError('');
+  try{setPhoto(await compressStandalonePhoto(file));}catch(e){setPhotoError(e.message);}
+  finally{photoPending.current=false;setPreparingPhoto(false);}
+ }
  async function submit(e){
-  e.preventDefault();const f=new FormData(e.currentTarget);
+  e.preventDefault();if(photoPending.current)return;const f=new FormData(e.currentTarget);
   await action(async()=>{
     const verification=sessionStorage.getItem(k);
     if(!site?.guest&&!verification)throw Error('Verify on WhatsApp first.');
-    if(!photo?.size||photo.size>5_000_000)throw Error('Choose a photo of 5 MB or less.');
-    const encoded=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>fail(Error('The photo could not be read.'));r.readAsDataURL(photo);});
+    if(!photo)throw Error('Add an issue photo first.');
+    const encoded=await encodeStandalonePhoto(photo);
     const body={service:f.get('service'),issue:f.get('issue'),photo:encoded};
     let result;
     if(site.guest){
@@ -75,15 +84,17 @@ export default function StandalonePublicTicket({verify}){
      <label className="block">Describe the issue<textarea name="issue" className={field} required rows={4} maxLength={700}/></label>
      <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4">
       <label className="block font-semibold" htmlFor="standalone-photo">Issue photo <span className="text-sm font-normal text-slate-600">(required)</span></label>
-      <p id="standalone-photo-help" className="mt-1 text-sm text-slate-600">JPEG, PNG or WebP · up to 5 MB</p>
-      <input ref={photoInput} id="standalone-photo" className="sr-only" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||file.size>5_000_000){setError('Choose a JPEG, PNG or WebP photo of 5 MB or less.');e.target.value='';return;}setError('');setPhoto(file);}}/>
+      <p id="standalone-photo-help" className="mt-1 text-sm text-slate-600">JPEG, PNG or WebP. We resize the photo before upload.</p>
+      <input ref={photoInput} id="standalone-photo" className="sr-only" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" disabled={preparingPhoto} onChange={selectPhoto}/>
+      {preparingPhoto&&<p role="status" className="mt-2 text-sm">Preparing photo…</p>}
+      {photoError&&<p role="alert" className="mt-2 text-sm text-red-900">{photoError}</p>}
       {preview&&<div className="mt-3 flex items-center gap-3"><img src={preview} alt="Selected issue photo" className="h-16 w-16 rounded-lg object-cover"/><p className="min-w-0 break-all text-sm" role="status">{photo.name}</p></div>}
       <div className="mt-3 flex flex-wrap gap-2">
-       <button type="button" aria-describedby="standalone-photo-help" className="rounded-xl border border-blue-300 bg-white px-4 py-2 font-semibold text-blue-800" onClick={()=>photoInput.current?.click()}>{photo?'Replace photo':'Add photo'}</button>
+       <button type="button" aria-describedby="standalone-photo-help" className="rounded-xl border border-blue-300 bg-white px-4 py-2 font-semibold text-blue-800" disabled={preparingPhoto} onClick={()=>photoInput.current?.click()}>{photo?'Replace photo':'Add photo'}</button>
        {photo&&<button type="button" className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-700" onClick={()=>{if(photoInput.current)photoInput.current.value='';setPhoto(null);setError('');}}>Remove photo</button>}
       </div>
      </div>
-     <button className={blue}>{busy?'Submitting…':error?'Retry submission':'Submit Ticket'}</button>
+     <button className={blue} disabled={preparingPhoto||!photo}>{busy?'Submitting…':error?'Retry submission':'Submit Ticket'}</button>
    </fieldset></form>)}
   </section>
  </main>;
