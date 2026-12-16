@@ -78,7 +78,7 @@ const relianceRetailNavGroup = {
   ],
 };
 
-function insertHospitalTicketingGroup(groups) {
+function insertHospitalTicketingGroup(groups, ticketingGroup = hospitalTicketingNavGroup) {
   const demoReviewsIndex = groups.findIndex((group) => group.title === 'Demo Reviews');
   const operationsIndex = groups.findIndex((group) => group.title === 'Operations');
   const insertionIndex = demoReviewsIndex >= 0
@@ -86,7 +86,7 @@ function insertHospitalTicketingGroup(groups) {
     : operationsIndex >= 0
       ? operationsIndex
       : groups.length;
-  return [...groups.slice(0, insertionIndex), hospitalTicketingNavGroup, ...groups.slice(insertionIndex)];
+  return [...groups.slice(0, insertionIndex), ticketingGroup, ...groups.slice(insertionIndex)];
 }
 
 const executiveNavGroups = [
@@ -308,12 +308,24 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
       : isApprovalReviewer(user)
         ? reviewNavGroups
         : businessNavGroups;
-  const hasStaticHospitalTicketingAccess = isPlatformAdmin(user)
+  const platformAdmin = isPlatformAdmin(user);
+  const hasStaticHospitalTicketingAccess = platformAdmin
     && canAccessNavRoute(user, '/hospital-ticketing/nims/qpms');
   const canShowHospitalTicketing = hospitalAccess.allowed || hasStaticHospitalTicketingAccess;
-  const roleNavGroups = canShowHospitalTicketing
-    ? insertHospitalTicketingGroup(baseNavGroups)
-    : baseNavGroups;
+  const standaloneTicketsPath = pilotTicketsAccess ? standalonePilotTicketsPath : '/standalone/tickets';
+  const adminTicketingGroup = {
+    title: 'Ticketing System',
+    items: [
+      ...(canShowHospitalTicketing ? hospitalTicketingNavGroup.items : []),
+      ...(canAccessNavRoute(user, standaloneTicketsPath)
+        ? [{ label: 'Standalone Ticketing System', to: standaloneTicketsPath, icon: ClipboardList }]
+        : []),
+      { label: 'Gurukulam Ticketing System', to: '/hospital-ticketing/gurukulam', icon: TicketCheck, disabledReason: 'Pilot not active' },
+    ],
+  };
+  const roleNavGroups = platformAdmin && !isDemoUser(user)
+    ? insertHospitalTicketingGroup(baseNavGroups, adminTicketingGroup)
+    : canShowHospitalTicketing ? insertHospitalTicketingGroup(baseNavGroups) : baseNavGroups;
   const retailWorkspace = location.pathname.startsWith('/reliance-retail') || (location.pathname === '/fault-tracker' && retailWebAccess(user).dashboard);
   const misRole=retailMisRole(user?.rawRole||user?.role);
   const hkMisNavigation = {
@@ -348,7 +360,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     : authorizedNavGroups;
   const standaloneItems = !retailWorkspace && !isDemoUser(user) ? [
     { label: 'Site Master', to: '/standalone/site-master', icon: Store },
-    { label: 'Tickets', to: pilotTicketsAccess ? standalonePilotTicketsPath : '/standalone/tickets', icon: ClipboardList },
+    ...(!platformAdmin ? [{ label: 'Tickets', to: standaloneTicketsPath, icon: ClipboardList }] : []),
   ].filter(item => canAccessNavRoute(user, item.to)) : [];
   const workspaceNavGroups = standaloneItems.length ? [
     ...navGroups.slice(0, 1),
@@ -411,6 +423,13 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
             <div key={group.title} className="space-y-1">
               <p className={`px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500 ${collapsed ? "lg:hidden" : ""}`}>{group.title}</p>
               {group.items.map((item) => {
+                if (item.disabledReason) {
+                  return <div key={item.to} aria-disabled="true" title={`${item.label}: ${item.disabledReason}`}
+                    aria-label={`${item.label}: ${item.disabledReason}`} className={`flex cursor-default items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500 dark:text-slate-400 ${collapsed ? "lg:justify-center lg:px-0" : ""}`}>
+                    <item.icon className="h-5 w-5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                    <span className={collapsed ? "lg:hidden" : undefined}>{item.label} <small className="block text-[11px] font-medium">{item.disabledReason}</small></span>
+                  </div>;
+                }
                 // Preserve OOS routes and code, but do not navigate into the
                 // incomplete tracker from the Retail sidebar.
                 if (item.to==='/reliance-retail/oos'||item.to==='/reliance-retail/mis/oos') {
