@@ -1,5 +1,5 @@
 import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
-import {authenticatedApiRequest} from '../../services/api.js';
+import {authenticatedApiRequest, gurukulamAdminDraft} from '../../services/api.js';
 import { X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { getAccessFoundation, getAccessScopeOptions, getHierarchyOptions, lookupAdminUserByEmail } from '../../services/api.js';
@@ -39,6 +39,8 @@ const emptyForm = {
   access_verification_status: 'verified',
   client_id: '',
   hospital_access_enabled: false,
+  gurukulam_enabled: false, gurukulam_role: 'fo', gurukulam_school_codes: [],
+  gurukulam_principal_school: '',
   hospital_role_code: 'housekeeping_supervisor',
 };
 
@@ -69,9 +71,12 @@ const reportingRequiredRoles = new Set([
   'FO', 'KAM', 'Operations Manager', 'Branch Head', 'Tender',
 ]);
 const reportingOptionalRoles = new Set(['Business Development Executive', 'BD Executive']);
+const gurukulamAdminEnabled = import.meta.env.VITE_ENABLE_GURUKULAM_ADMIN_DRAFTS === 'true';
+const isRegisteredContact = (type) => ['nims_contact', 'gurukulam_contact'].includes(type);
 const userTypeOptions = [
   { value: 'internal', label: 'QPMS Employee' },
   { value: 'nims_contact', label: 'NIMS Client Person' },
+  ...(gurukulamAdminEnabled ? [{ value: 'gurukulam_contact', label: 'Gurukulam Client Person' }] : []),
 ];
 const nimsHospitalRoleOptions = [
   { value: 'housekeeping_supervisor', label: 'Hospital Supervisor' },
@@ -258,6 +263,21 @@ export default function UserFormDrawer({
   onSave,
 }) {
   const [values, setValues] = useState(() => normalizeInitial(initialUser));
+  const gurukulamSelected = gurukulamAdminEnabled && values.user_type === 'internal' && values.gurukulam_enabled;
+  const gurukulamContact = gurukulamAdminEnabled && values.user_type === 'gurukulam_contact';
+  const [gurukulamSchools, setGurukulamSchools] = useState([]);
+  const [gurukulamSchoolError, setGurukulamSchoolError] = useState('');
+  useEffect(() => {
+    if (!open || (!gurukulamSelected && !gurukulamContact)) return;
+    let alive = true;
+    gurukulamAdminDraft('schools').then(({schools}) => {
+      if (alive) { setGurukulamSchools(schools || []); setGurukulamSchoolError(''); }
+    }, err => {
+      if (alive) { setGurukulamSchools([]); setGurukulamSchoolError(err.message || 'School list is unavailable.'); }
+    });
+    return () => { alive = false; };
+  }, [open, gurukulamSelected, gurukulamContact]);
+
   const selectableRoleOptions = useMemo(() => {
     const existingRole = String(initialUser?.role || '').trim();
     const canonicalOptions = roleOptions.includes('Tender') ? roleOptions : [...roleOptions, 'Tender'];
@@ -577,11 +597,12 @@ export default function UserFormDrawer({
       ...(key==='role'&&RETAIL_MIS_ASSIGNABLE_ROLES.includes(value)?{retail_mis_states:[...new Set(current.retail_mis_states.map(value==='MIS_HK'?retailMisState:retailOosState))]}:{}),
       ...(key === 'user_type'
         ? {
-          role: value === 'nims_contact' ? '' : 'FO',
+          role: isRegisteredContact(value) ? '' : 'FO',
           state: '',
           business: '',
           client_id: '',
           hospital_access_enabled: false,
+          gurukulam_enabled: false, gurukulam_role: 'fo', gurukulam_school_codes: [], gurukulam_principal_school: '',
           hospital_role_code: 'housekeeping_supervisor',
           manager_employee_code: '',
           access_business_vertical_id: '',
@@ -594,6 +615,9 @@ export default function UserFormDrawer({
           access_scope_text: '',
         }
         : {}),
+      ...(key === 'gurukulam_enabled' && value ? { hospital_access_enabled: false } : {}),
+      ...(key === 'gurukulam_role' ? { gurukulam_school_codes: [] } : {}),
+      ...(key === 'hospital_access_enabled' && value ? { gurukulam_enabled: false } : {}),
       ...(key === 'hospital_access_enabled'
         ? {
           client_id: value ? (current.client_id || defaultNimsClientId) : '',
@@ -725,7 +749,30 @@ export default function UserFormDrawer({
     const fullName = values.full_name.trim();
     const email = values.email.trim().toLowerCase();
     const existingProfile = existingLookup?.profile || null;
-    const employeeCode = values.user_type === 'nims_contact'
+    const existingGurukulamProfile = gurukulamSelected && (existingProfile?.id || (mode === 'edit' && initialUser?.id));
+    const gurukulamAssignment = {role:values.gurukulam_role,school_codes:values.gurukulam_school_codes};
+    if (gurukulamContact || gurukulamSelected) {
+      if (gurukulamSchoolError) nextErrors.gurukulam = gurukulamSchoolError;
+      if (gurukulamContact && (!values.gurukulam_principal_school || !fullName || !values.mobile.trim())) {
+        nextErrors.gurukulam = 'Choose one school and enter the Principal’s name and mobile.';
+      }
+      if (gurukulamSelected && values.gurukulam_role === 'fo' && !values.gurukulam_school_codes.length) {
+        nextErrors.gurukulam = 'Choose one or more Gurukulam schools.';
+      }
+      if (gurukulamSelected && !existingGurukulamProfile && values.gurukulam_role==='fo' && values.role!=='FO') {
+        nextErrors.gurukulam = 'Choose FO as the base role for a new Field Officer.';
+      }
+      if (gurukulamContact || existingGurukulamProfile || nextErrors.gurukulam) {
+        setErrors(nextErrors);
+        if (Object.keys(nextErrors).length) return;
+        await onSave(gurukulamContact
+          ? {user_type:'gurukulam_contact',full_name:fullName,mobile:values.mobile,school_code:values.gurukulam_principal_school}
+          : {user_type:'gurukulam_employee_draft',existing_profile_id:existingGurukulamProfile,gurukulam_assignment:gurukulamAssignment});
+        return;
+      }
+    }
+
+    const employeeCode = isRegisteredContact(values.user_type)
       ? ''
       : values.employee_code.trim().toUpperCase();
     const profileOnlyMd = mode === 'add' && values.role === 'MD' && values.create_profile_only;
@@ -736,19 +783,19 @@ export default function UserFormDrawer({
       values.access_role_id ||
       values.access_scope_type,
     );
-    if (values.user_type !== 'nims_contact' && !employeeCode) nextErrors.employee_code = 'Employee code is required.';
+    if (!isRegisteredContact(values.user_type) && !employeeCode) nextErrors.employee_code = 'Employee code is required.';
     if (!existingProfile && !fullName) nextErrors.full_name = 'Full name is required.';
-    if (!profileOnlyMd && values.user_type !== 'nims_contact' && !email) nextErrors.email = 'Email is required for Supabase Auth.';
+    if (!profileOnlyMd && !isRegisteredContact(values.user_type) && !email) nextErrors.email = 'Email is required for Supabase Auth.';
     if (!profileOnlyMd && !values.mobile.trim()) nextErrors.mobile = 'Mobile number is required.';
-    if (values.user_type !== 'nims_contact' && !values.role) nextErrors.role = 'Role is required.';
-    if (mode === 'add' && values.user_type !== 'nims_contact' && !isMis && needsState(values.role) && !values.state) nextErrors.state = 'State is required.';
-    if (mode === 'add' && values.user_type !== 'nims_contact' && !isMis && needsBusiness(values.role) && !values.business) nextErrors.business = 'Business is required.';
+    if (!isRegisteredContact(values.user_type) && !values.role) nextErrors.role = 'Role is required.';
+    if (mode === 'add' && !isRegisteredContact(values.user_type) && !isMis && needsState(values.role) && !values.state && !gurukulamSelected) nextErrors.state = 'State is required.';
+    if (mode === 'add' && !isRegisteredContact(values.user_type) && !isMis && needsBusiness(values.role) && !values.business && !gurukulamSelected) nextErrors.business = 'Business is required.';
     if (mode === 'add' && values.user_type === 'internal' && values.hospital_access_enabled && !values.client_id) nextErrors.client_id = 'NIMS Hospital client is required.';
     if (mode === 'add' && values.user_type === 'internal' && values.hospital_access_enabled && !values.hospital_role_code) nextErrors.hospital_role_code = 'Hospital role is required.';
-    if (mode === 'add' && values.user_type !== 'nims_contact' && !values.hospital_access_enabled && reportingRequiredRoles.has(values.role) && !values.manager_employee_code) {
+    if (mode === 'add' && !isRegisteredContact(values.user_type) && !values.hospital_access_enabled && reportingRequiredRoles.has(values.role) && !values.manager_employee_code) {
       nextErrors.manager_employee_code = `${reportingLabel(values.role)} is required.`;
     }
-    if (mode === 'add' && values.user_type !== 'nims_contact' && !values.hospital_access_enabled) {
+    if (mode === 'add' && !isRegisteredContact(values.user_type) && !values.hospital_access_enabled) {
       const accessRequired = values.user_type === 'client' || accessStarted;
       if (accessRequired && !values.access_business_vertical_id) nextErrors.access_business_vertical_id = 'Business Vertical is required.';
       if (values.user_type === 'client' && !values.access_client_id) nextErrors.access_client_id = 'Client is required.';
@@ -782,7 +829,7 @@ export default function UserFormDrawer({
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
 
-    if (mode === 'add' && values.user_type === 'nims_contact') {
+    if (mode === 'add' && isRegisteredContact(values.user_type)) {
       await onSave({
         user_type: 'nims_contact',
         full_name: fullName,
@@ -886,9 +933,42 @@ export default function UserFormDrawer({
       };
     }
     if(isMis){delete payload.hospital_access;delete payload.access_assignment;delete payload.client_id;delete payload.existing_profile_id;for(const key of ['manager_employee_code','managers_manager_employee_code','business_head_employee_code','gm_employee_code','coo_employee_code'])delete payload[key];payload.business='Reliance Retail';}
+    if (gurukulamSelected && mode==='add') {
+      payload.state = 'AP';
+      payload.business = 'Gurukulam';
+      payload.gurukulam_assignment = gurukulamAssignment;
+    }
     await onSave(payload);
   }
 
+  const gurukulamSection = gurukulamAdminEnabled && values.user_type === 'internal' && !isMis && (
+            <section className="rounded-xl border border-slate-200 p-4">
+              <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                <input type="checkbox" checked={gurukulamSelected} onChange={event=>update('gurukulam_enabled',event.target.checked)} />
+                Enable Gurukulam Ticketing
+              </label>
+              {gurukulamSelected && <>
+                <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
+                  <div><dt>State</dt><dd className="font-semibold">AP</dd></div>
+                  <div><dt>Business</dt><dd className="font-semibold">Gurukulam</dd></div>
+                  <div><dt>Client</dt><dd className="font-semibold">AP Gurukulam</dd></div>
+                </dl>
+                <div className="mt-3">
+                  <SelectField name="gurukulam_role" label="Gurukulam Role" value={values.gurukulam_role}
+                    options={[{value:'fo',label:'Field Officer'},{value:'help_desk',label:'Head Office / Help Desk'}]} onChange={update} />
+                </div>
+                {values.gurukulam_role==='fo' && <label className="mt-3 block text-sm font-semibold">Assigned schools
+                  <select multiple value={values.gurukulam_school_codes} onChange={event=>update('gurukulam_school_codes',Array.from(event.target.selectedOptions,o=>o.value))}
+                    className="mt-1 block min-h-24 w-full rounded-xl border border-slate-200 p-2">
+                    {gurukulamSchools.map(s=><option key={s.code} value={s.code}>{s.name}{s.district ? ' · '+s.district : ''}</option>)}
+                  </select>
+                  {!gurukulamSchools.length && !gurukulamSchoolError && <span className="block pt-1">No schools available yet.</span>}
+                </label>}
+                <p className="mt-3 text-sm font-semibold">{values.gurukulam_role==='fo' ? 'Scope: Assigned schools only' : 'Scope: All Gurukulam schools · Web only · Read-only'}</p>
+                <p className="mt-1 text-sm text-slate-600">Assignment is saved as a draft. It does not grant access. Only a new QPMS employee receives a password setup email.</p>
+              </>}
+            </section>
+          );
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30">
       <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white shadow-2xl">
@@ -900,8 +980,10 @@ export default function UserFormDrawer({
             <p className="text-sm font-semibold text-slate-500">
               {mode === 'edit'
                 ? 'Updates the profile and linked Supabase Auth metadata.'
-                : values.user_type === 'nims_contact'
-                  ? 'Registers a NIMS client-side person by mobile number. No Supabase login is created.'
+                : gurukulamContact
+                  ? 'Registers the Principal’s mobile for one Gurukulam school. No account, email or OTP is created.'
+                  : isRegisteredContact(values.user_type)
+                    ? 'Registers a NIMS client-side person by mobile number. No Supabase login is created.'
                   : 'Creates the profile and sends a Supabase password setup invite.'}
             </p>
           </div>
@@ -943,19 +1025,23 @@ export default function UserFormDrawer({
                 </div>
                 <h3 className="mt-5 text-sm font-bold text-slate-950">Basic Details</h3>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  {values.user_type !== 'nims_contact' ? (
+                  {!isRegisteredContact(values.user_type) ? (
                     <TextField name="employee_code" label="Employee Code" required value={values.employee_code} error={errors.employee_code} onChange={update} />
                   ) : null}
                   <TextField name="full_name" label="Full Name" required={!existingLookup?.profile} value={values.full_name} error={errors.full_name} onChange={update} />
-                  <TextField name="email" label={values.user_type === 'nims_contact' ? 'Email' : 'Email'} required={!profileOnlyMd && values.user_type !== 'nims_contact'} type="email" value={values.email} error={errors.email} onChange={update} onBlur={values.user_type === 'nims_contact' ? undefined : checkExistingEmail} />
+                  {!gurukulamContact && <TextField name="email" label="Email" required={!profileOnlyMd && !isRegisteredContact(values.user_type)} type="email" value={values.email} error={errors.email} onChange={update} onBlur={isRegisteredContact(values.user_type) ? undefined : checkExistingEmail} />}
                   <TextField name="mobile" label="Mobile Number" required value={values.mobile} error={errors.mobile} onChange={update} />
-                  {values.user_type === 'nims_contact' ? (
+                  {isRegisteredContact(values.user_type) ? (
                     <>
-                      <TextField name="designation" label="Designation" value={values.designation} error={errors.designation} onChange={update} />
-                      <TextField name="department" label="Department" value={values.department} error={errors.department} onChange={update} />
+                      {gurukulamContact ? <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold">Designation: Principal</div> : <>
+                        <TextField name="designation" label="Designation" value={values.designation} error={errors.designation} onChange={update} />
+                        <TextField name="department" label="Department" value={values.department} error={errors.department} onChange={update} />
+                      </>}
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-600">
-                        Client: NIMS Hyderabad
+                        Client: {gurukulamContact ? 'AP Gurukulam' : 'NIMS Hyderabad'}
                       </div>
+                      {gurukulamContact && <SelectField name="gurukulam_principal_school" label="Gurukulam school" required
+                        value={values.gurukulam_principal_school} options={gurukulamSchools.map(s=>({value:s.code,label:[s.name,s.district].filter(Boolean).join(' · ')}))} onChange={update} />}
                     </>
                   ) : null}
                 </div>
@@ -968,11 +1054,11 @@ export default function UserFormDrawer({
                 ) : null}
               </section>
 
-              {values.user_type !== 'nims_contact' ? <section className="rounded-xl border border-slate-200 p-4">
+              {!isRegisteredContact(values.user_type) ? <section className="rounded-xl border border-slate-200 p-4">
                 <h3 className="text-sm font-bold text-slate-950">Work Mapping</h3>
                 <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                  {!isMis&&<SelectField name="state" label="State" required={needsState(values.role)} value={values.state} options={resolvedStateOptions} error={errors.state} onChange={update} />}
-                  <SelectField name="business" label="Business" disabled={isMis} required={!isMis&&needsBusiness(values.role)} value={isMis?'Reliance Retail':values.business} options={resolvedBusinessOptions} error={errors.business} onChange={update} />
+                  {!isMis&&<SelectField name="state" label="State" disabled={gurukulamSelected} required={!gurukulamSelected&&needsState(values.role)} value={gurukulamSelected?'AP':values.state} options={gurukulamSelected?['AP']:resolvedStateOptions} error={errors.state} onChange={update} />}
+                  <SelectField name="business" label="Business" disabled={isMis||gurukulamSelected} required={!isMis&&!gurukulamSelected&&needsBusiness(values.role)} value={gurukulamSelected?'Gurukulam':isMis?'Reliance Retail':values.business} options={gurukulamSelected?['Gurukulam']:resolvedBusinessOptions} error={errors.business} onChange={update} />
                   <SelectField name="role" label="Base/Application Role" required value={values.role} options={selectableRoleOptions} error={errors.role} onChange={update} />
                 </div>
 
@@ -1009,6 +1095,8 @@ export default function UserFormDrawer({
                   ) : null}
                 </section>
               ) : null}
+
+              {gurukulamSection}
 
               {values.user_type === 'client' ? <section className="rounded-xl border border-slate-200 p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -1113,7 +1201,7 @@ export default function UserFormDrawer({
                 ) : null}
               </section> : null}
 
-              {!profileOnlyMd && values.user_type !== 'client' && values.user_type !== 'nims_contact' && !values.client_id ? <section className="rounded-xl border border-slate-200 p-4">
+              {!profileOnlyMd && values.user_type !== 'client' && !isRegisteredContact(values.user_type) && !values.client_id ? <section className="rounded-xl border border-slate-200 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="text-sm font-bold text-slate-950">Reporting Hierarchy</h3>
                   {hierarchyLoading ? <span className="text-xs font-bold text-slate-400">Loading...</span> : null}
@@ -1207,7 +1295,7 @@ export default function UserFormDrawer({
             </section>
           ) : null}
 
-          {mode === 'add' && values.user_type !== 'nims_contact' ? (
+          {mode === 'add' && !isRegisteredContact(values.user_type) ? (
             <section className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
               <h3 className="text-sm font-bold text-slate-950">Password Setup Invite</h3>
               <p className="mt-1 text-xs font-semibold leading-5 text-slate-600">
@@ -1227,22 +1315,25 @@ export default function UserFormDrawer({
             </div>
           </section> : null}
 
+          {mode === 'edit' && gurukulamSection}
+          {(gurukulamSelected || gurukulamContact) && (errors.gurukulam || gurukulamSchoolError) &&
+            <p role="alert" className="text-sm font-semibold text-rose-700">{errors.gurukulam || gurukulamSchoolError}</p>}
           {mode === 'add' ? (
             <section className="rounded-xl border border-slate-200 p-4">
               <h3 className="text-sm font-bold text-slate-950">Review & Invite</h3>
               <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-                <div><dt className="text-[11px] font-bold uppercase text-slate-400">Type</dt><dd className="font-semibold text-slate-800">{values.user_type === 'nims_contact' ? 'NIMS Client Person' : 'QPMS Employee'}</dd></div>
+                <div><dt className="text-[11px] font-bold uppercase text-slate-400">Type</dt><dd className="font-semibold text-slate-800">{isRegisteredContact(values.user_type) ? (gurukulamContact ? 'Gurukulam Client Person' : 'NIMS Client Person') : 'QPMS Employee'}</dd></div>
                 <div><dt className="text-[11px] font-bold uppercase text-slate-400">Name</dt><dd className="font-semibold text-slate-800">{existingLookup?.profile?.full_name || values.full_name || 'Not set'}</dd></div>
-                <div><dt className="text-[11px] font-bold uppercase text-slate-400">Email</dt><dd className="font-semibold text-slate-800">{values.email || (values.user_type === 'nims_contact' ? 'Optional' : 'Not set')}</dd></div>
-                {values.user_type !== 'nims_contact' ? <div><dt className="text-[11px] font-bold uppercase text-slate-400">Primary Role</dt><dd className="font-semibold text-slate-800">{RETAIL_MIS_ROLES[values.role]||values.role || 'Not set'}</dd></div> : null}
-                <div><dt className="text-[11px] font-bold uppercase text-slate-400">Client</dt><dd className="font-semibold text-slate-800">{values.user_type === 'nims_contact' ? 'NIMS Hyderabad' : selectedEmployeeClient?.name || selectedEmployeeClient?.code || 'Optional'}</dd></div>
-                <div><dt className="text-[11px] font-bold uppercase text-slate-400">{values.user_type === 'nims_contact' ? 'Designation' : 'Hospital Role'}</dt><dd className="font-semibold text-slate-800">{values.user_type === 'nims_contact' ? values.designation || 'Optional' : values.hospital_access_enabled ? optionLabel(nimsHospitalRoleOptions.find((option) => option.value === values.hospital_role_code)) : selectedAccessRole?.name || selectedAccessRole?.code || 'Optional'}</dd></div>
-                <div className="sm:col-span-2"><dt className="text-[11px] font-bold uppercase text-slate-400">Scope</dt><dd className="font-semibold text-slate-800">{values.hospital_access_enabled ? 'NIMS client-wide' : values.user_type === 'nims_contact' ? 'Registered mobile only' : values.access_scope_type ? scopeTypeLabel(values.access_scope_type) : 'Optional'}</dd></div>
+                {!gurukulamContact && <div><dt className="text-[11px] font-bold uppercase text-slate-400">Email</dt><dd className="font-semibold text-slate-800">{values.email || (isRegisteredContact(values.user_type) ? 'Optional' : 'Not set')}</dd></div>}
+                {!isRegisteredContact(values.user_type) ? <div><dt className="text-[11px] font-bold uppercase text-slate-400">Primary Role</dt><dd className="font-semibold text-slate-800">{RETAIL_MIS_ROLES[values.role]||values.role || 'Not set'}</dd></div> : null}
+                <div><dt className="text-[11px] font-bold uppercase text-slate-400">Client</dt><dd className="font-semibold text-slate-800">{gurukulamContact || gurukulamSelected ? 'AP Gurukulam' : isRegisteredContact(values.user_type) ? 'NIMS Hyderabad' : selectedEmployeeClient?.name || selectedEmployeeClient?.code || 'Optional'}</dd></div>
+                <div><dt className="text-[11px] font-bold uppercase text-slate-400">{isRegisteredContact(values.user_type) ? 'Designation' : 'Hospital Role'}</dt><dd className="font-semibold text-slate-800">{gurukulamContact ? 'Principal' : isRegisteredContact(values.user_type) ? values.designation || 'Optional' : values.hospital_access_enabled ? optionLabel(nimsHospitalRoleOptions.find((option) => option.value === values.hospital_role_code)) : selectedAccessRole?.name || selectedAccessRole?.code || 'Optional'}</dd></div>
+                <div className="sm:col-span-2"><dt className="text-[11px] font-bold uppercase text-slate-400">Scope</dt><dd className="font-semibold text-slate-800">{gurukulamSelected ? (values.gurukulam_role==='fo' ? 'Assigned Gurukulam schools only' : 'Gurukulam client-wide · Web only · Read-only') : gurukulamContact ? 'One school · Registered mobile only' : values.hospital_access_enabled ? 'NIMS client-wide' : isRegisteredContact(values.user_type) ? 'Registered mobile only' : values.access_scope_type ? scopeTypeLabel(values.access_scope_type) : 'Optional'}</dd></div>
               </dl>
             </section>
           ) : null}
 
-          {mode === 'edit' || (values.user_type !== 'client' && values.user_type !== 'nims_contact') ? <section className="rounded-xl border border-slate-200 p-4">
+          {mode === 'edit' || (values.user_type !== 'client' && !isRegisteredContact(values.user_type)) ? <section className="rounded-xl border border-slate-200 p-4">
             <h3 className="text-sm font-bold text-slate-950">Access</h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {[
@@ -1266,7 +1357,7 @@ export default function UserFormDrawer({
           <div className="sticky bottom-0 -mx-5 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4">
             <button type="button" disabled={busy} onClick={onClose} className="focus-ring rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700">Cancel</button>
             <button type="submit" disabled={busy} className="focus-ring rounded-xl bg-qpms-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
-              {busy ? 'Saving...' : mode === 'edit' ? 'Save Changes' : values.user_type === 'nims_contact' ? 'Register Person' : profileOnlyMd ? 'Create MD Profile' : 'Invite User'}
+              {busy ? 'Saving...' : gurukulamSelected && (mode==='edit'||existingLookup?.profile) ? 'Save Gurukulam Draft' : mode === 'edit' ? 'Save Changes' : isRegisteredContact(values.user_type) ? 'Register Person' : profileOnlyMd ? 'Create MD Profile' : 'Invite User'}
             </button>
           </div>
         </form>
