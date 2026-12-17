@@ -1771,10 +1771,6 @@ async function requireSupabaseJwt(request, response, next) {
     request.userRole = String(profile.role || '').trim();
     // Explicit MIS roles use the scoped API only. No legacy admin/designation
     // fallbacks, direct Training/FO API, imports, or unrestricted exports.
-    if (request.userRole === 'AP Gurukulam Head Office') {
-      response.status(403).json({ ok: false, message: 'Use the assigned Gurukulam Head Office workspace.' });
-      return;
-    }
     if (!retailMisApiAllowed(profile,`${request.baseUrl || ''}${request.path}`)) {
       response.status(403).json({ok:false,message:'Use the assigned Retail MIS workspace.'});
       return;
