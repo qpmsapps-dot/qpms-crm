@@ -38,6 +38,7 @@ import { createClientDeepCleaningRouter } from './routes/clientDeepCleaningRoute
 import { createTrainingRouter } from './routes/trainingRoutes.js';
 import { createMomRouter } from './routes/momRoutes.js';
 import { createHospitalTicketRouter } from './routes/hospitalTicketRoutes.js';
+import { gurukulamEmployeeInviteError } from './services/gurukulamEmployeeInvite.js';
 import { createGurukulamAdminDraftRouter } from './routes/gurukulamAdminDraftRoutes.js';
 import { createClientTicketingManagementRouter } from './routes/clientTicketingManagementRoutes.js';
 import { registerPreSalesRoutes } from './routes/preSalesRoutes.js';
@@ -7031,6 +7032,17 @@ app.post(
       const client = requireServiceRoleSupabase();
       await assertUserManagementFoundation(client);
       const body = request.body || {};
+      if (String(body.business || '').trim().toLowerCase() === 'gurukulam') {
+        const mappingError = gurukulamEmployeeInviteError({
+          business: body.business, state: body.state, roleKey: createUserRoleKey(body.role),
+          userType: normalizeUserType(body.user_type),
+          enabled: process.env.ENABLE_GURUKULAM_EMPLOYEE_INVITES === 'true',
+          requestedAccess: body.client_id || body.access_client_id || body.hospital_role_code ||
+            body.hospital_access?.enabled || accessPayloadPresent(accessPayloadFromBody(body)),
+        });
+        if (mappingError) throw userManagementHttpError(400, mappingError);
+        body.business = 'Gurukulam';
+      }
       const employeeCode = normalizeEmployeeCode(body.employee_code);
       const fullName = textOrNull(body.full_name);
       const email = normalizeEmail(body.email);
