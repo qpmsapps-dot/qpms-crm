@@ -16,6 +16,7 @@ import { useAuth } from '../../context/auth-context.js';
 import {
   createAdminUser,
   createHospitalClientContact,
+  gurukulamAdminDraft,
   addAdminUserModuleAccess,
   deactivateAdminUser,
   getAdminUser,
@@ -293,13 +294,36 @@ export default function UserManagement() {
     setBusy(true);
     setFormError('');
     try {
+      if (payload.user_type === 'gurukulam_contact' || payload.user_type === 'gurukulam_employee_draft') {
+        if (payload.user_type === 'gurukulam_contact') {
+          await gurukulamAdminDraft('principal', payload);
+          showMessage('Gurukulam Principal registered as a draft. No account, email or OTP was created.');
+        } else {
+          await gurukulamAdminDraft('employees', { ...payload.gurukulam_assignment, profile_id: payload.existing_profile_id });
+          showMessage('Gurukulam assignment draft saved. No new invite was sent and existing access was not changed.');
+        }
+        setFormOpen(false);
+        setEditingUser(null);
+        return;
+      }
+      const {gurukulam_assignment, ...employeePayload} = payload;
+      if (gurukulam_assignment) await gurukulamAdminDraft('employees/validate',gurukulam_assignment);
       const result = payload.existing_profile_id
-        ? await addAdminUserModuleAccess(payload.existing_profile_id, payload)
+        ? await addAdminUserModuleAccess(payload.existing_profile_id, employeePayload)
         : payload.user_type === 'nims_contact'
         ? await createHospitalClientContact(payload)
         : formMode === 'edit'
         ? await updateAdminUser(editingUser.id, payload)
-        : await createAdminUser(payload);
+        : await createAdminUser(employeePayload);
+      let draftSaved = false;
+      if (gurukulam_assignment && result.profile?.id) {
+        try {
+          await gurukulamAdminDraft('employees', {...gurukulam_assignment,profile_id:result.profile.id});
+          draftSaved = true;
+        } catch {
+          // The ordinary invitation is already created; never retry it to repair a draft.
+        }
+      }
       const next = result.profile
         ? mapProfile(result.profile, result.hierarchy, result.unifiedAccess ? [result.unifiedAccess] : result.unifiedAccess, result.hospitalTicketingAccess)
         : null;
@@ -317,7 +341,11 @@ export default function UserManagement() {
           ? 'Profile saved, but the sign-in account could not be updated. Reopen Edit Profile and retry the sign-in email before sending an invitation.'
           : 'User profile updated.');
       } else {
-        showInviteMessage(result.invite, 'User account invited.');
+        if (gurukulam_assignment) {
+          showMessage((result.invite?.message || 'Employee account created.') + (draftSaved
+            ? ' Gurukulam assignment saved as a draft.'
+            : ' Gurukulam draft was not saved. Open the existing employee and save the assignment; do not send another invite.'));
+        } else showInviteMessage(result.invite, 'User account invited.');
       }
     } catch (error) {
       setFormError(apiErrorMessage(error));

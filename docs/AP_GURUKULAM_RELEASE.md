@@ -9,3 +9,26 @@ Verify the three live identities against both the ticketing API and the shared D
 When approved, the server gate is `ENABLE_GURUKULAM_TICKETING` and the web gate is `VITE_ENABLE_GURUKULAM_TICKETING`. Assignment delivery also requires `ENABLE_GURUKULAM_ASSIGNMENT_PUSH`. Keep delivery disabled until device registration, sound and tap-through are confirmed separately.
 
 If the pilot needs to be paused, disable assignment delivery and the ticketing API gate first. Deactivate the Gurukulam client in the approved database operation and disable the web entry on its next release. Retain tickets and evidence for review. Verify that ticket routes reject access and that the existing application still operates.
+
+## User Management draft preview (local only)
+
+On a disposable environment that already has the Gurukulam ticketing schema, apply
+`supabase/proposals/ap_gurukulam_user_management.sql`. Set
+`ENABLE_GURUKULAM_ADMIN_DRAFTS=true` for the API and
+`VITE_ENABLE_GURUKULAM_ADMIN_DRAFTS=true` for the web build. Both default off.
+Access is for active platform admins. Add synthetic schools to the isolated roster first.
+
+- Invite User → QPMS Employee → Enable Gurukulam Ticketing uses AP and
+  Gurukulam. Field Officers require specific schools; Help Desk is scoped to
+  Gurukulam-wide read-only web access. The assignment saves as an inactive
+  draft, not a ticketing grant. Existing employees keep their current profile
+  and do not receive another invite. The normal new employee invite still
+  sends its password-setup email on explicit submission.
+- Invite User → Gurukulam Client Person registers one school's Principal and
+  mobile in the private draft table, with designation fixed to Principal and
+  no email or department input. It does not create an Auth user, send an
+  invite or send an OTP. There is no automatic access activation.
+- These controls do not implement bulk roster import, new school creation,
+  production activation, or a passwordless live login change. Keep production
+  flags off until the separate data isolation gate passes. Do not put real
+  contact information, school rosters, or secrets in Git.

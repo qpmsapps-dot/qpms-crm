@@ -39,6 +39,7 @@ import { createTrainingRouter } from './routes/trainingRoutes.js';
 import { createMomRouter } from './routes/momRoutes.js';
 import { createHospitalTicketRouter } from './routes/hospitalTicketRoutes.js';
 import { createGurukulamTicketRouter, GURUKULAM_TICKET_PATH } from './routes/gurukulamTicketRoutes.js';
+import { createGurukulamAdminDraftRouter } from './routes/gurukulamAdminDraftRoutes.js';
 import { startGurukulamAssignmentPush } from './services/gurukulamAssignmentPush.js';
 import { createClientTicketingManagementRouter } from './routes/clientTicketingManagementRoutes.js';
 import { registerPreSalesRoutes } from './routes/preSalesRoutes.js';
@@ -7590,6 +7591,11 @@ app.get(
     }
   },
 );
+
+if (process.env.ENABLE_GURUKULAM_ADMIN_DRAFTS === 'true') {
+  app.use('/api/admin/gurukulam-drafts', requireSupabaseJwt, requireUserManagementPermission,
+    createGurukulamAdminDraftRouter({getClient: requireServiceRoleSupabase, isAdmin: isPlatformAdmin}));
+}
 
 app.post(
   '/api/admin/users/:profileId/module-access',
