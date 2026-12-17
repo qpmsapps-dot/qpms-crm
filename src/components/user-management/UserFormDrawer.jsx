@@ -1,3 +1,4 @@
+import GurukulamPrincipalBulkDraft from './GurukulamPrincipalBulkDraft.jsx';
 import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
 import {authenticatedApiRequest, gurukulamAdminDraft} from '../../services/api.js';
 import { X } from 'lucide-react';
@@ -1053,6 +1054,8 @@ export default function UserFormDrawer({
                   </div>
                 ) : null}
               </section>
+
+              {gurukulamContact && <GurukulamPrincipalBulkDraft busy={busy} />}
 
               {!isRegisteredContact(values.user_type) ? <section className="rounded-xl border border-slate-200 p-4">
                 <h3 className="text-sm font-bold text-slate-950">Work Mapping</h3>

@@ -32,3 +32,24 @@ Access is for active platform admins. Add synthetic schools to the isolated rost
   production activation, or a passwordless live login change. Keep production
   flags off until the separate data isolation gate passes. Do not put real
   contact information, school rosters, or secrets in Git.
+
+### Bulk Principal draft onboarding (disabled by default)
+
+Use the same local/staging feature flags as the Invite User draft. In a
+disposable environment, apply `supabase/proposals/ap_gurukulam_principal_bulk_draft.sql`
+after the user-management draft proposal. Then an authorized platform admin can
+open **Invite User → Gurukulam Client Person → Bulk principal drafts**.
+
+Select a private JSON with a `candidates` array (1–250 rows). Each candidate
+has `source_row` (positive integer), `district`, `school_name`,
+`full_name`, and `mobile` (Indian mobile). An optional `review` array is
+counted locally and never uploaded. Do not commit the roster or put it in
+public file storage.
+
+Preview resolves a unique existing AP Gurukulam school by district and school
+name after case/whitespace normalization. It does not infer aliases or add
+schools. Save ready drafts repeats the match, checks the preview's school
+code, rejects duplicate mobiles and schools, and never overwrites existing
+drafts. Exact repeats are classified as already saved. Resolve conflicts
+through the existing authorized manual flow. Neither preview nor commit
+grants app access or sends invites/OTPs.
