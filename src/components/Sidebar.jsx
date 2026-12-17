@@ -43,6 +43,7 @@ import {
 import { isDemoUser } from '../utils/demoAccess.js';
 import { useHospitalTicketAccess } from '../hooks/useHospitalTicketAccess.js';
 import { standalonePilotTicketsPath, useStandalonePilotTicketsAccess } from '../hooks/useStandalonePilotTicketsAccess.js';
+import { gurukulamQueuePath, isGurukulamHeadOffice, useGurukulamHeadOfficeAccess } from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
 import Logo from './Logo.jsx';
 
 const TEMPORARILY_HIDDEN_NAV_ROUTES = new Set([
@@ -282,6 +283,8 @@ function navLabelForRole(item, user) {
 
 export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCollapse }) {
   const { user } = useAuth();
+  const gurukulamOnly = isGurukulamHeadOffice(user);
+  const gurukulamAccess = useGurukulamHeadOfficeAccess();
   const hospitalAccess = useHospitalTicketAccess();
   const pilotTicketsAccess = useStandalonePilotTicketsAccess(user);
   const location = useLocation();
@@ -367,7 +370,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     { title: 'Standalone', items: standaloneItems },
     ...navGroups.slice(1),
   ] : navGroups;
-  const visibleNavGroups = workspaceNavGroups.map((group) => ({
+  const visibleNavGroups = (gurukulamOnly ? [] : workspaceNavGroups).map((group) => ({
     ...group,
     items: group.items.filter((item) => {
       const routePath = item.to.split('?')[0];
@@ -375,10 +378,14 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
         && canAccessNavRoute(user, routePath);
     }),
   })).filter((group) => group.items.length);
+  if (gurukulamAccess) visibleNavGroups.push({
+    title: 'AP Gurukulam',
+    items: [{ label: 'Head Office Tickets', to: gurukulamQueuePath, icon: TicketCheck, matchPrefix: true }],
+  });
 
   const visibleNavItems = visibleNavGroups.flatMap((group) => group.items);
   const hasVisibleNav = visibleNavItems.length > 0;
-  if (!hasVisibleNav) {
+  if (!hasVisibleNav && !gurukulamOnly) {
     visibleNavGroups.push({
       title: 'Admin',
       items: [{ label: 'Settings', to: '/settings', icon: Settings }],

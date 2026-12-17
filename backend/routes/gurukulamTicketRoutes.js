@@ -1,0 +1,216 @@
+import express from 'express';
+import sharp from 'sharp';
+import { createHash, randomBytes } from 'node:crypto';
+
+export const GURUKULAM_TICKET_PATH = '/api/client-ticketing/gurukulam';
+const SURFACES = new Set(['requester', 'fo', 'head-office']);
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+
+function schoolPhone(value) {
+  if (typeof value !== 'string' || !/^(?:\+91)?\d{10}$/.test(value.trim())) {
+    throw invalid('Enter your 10-digit registered mobile number.');
+  }
+  return '+91' + value.trim().slice(-10);
+}
+
+function invalid(message) {
+  return Object.assign(new Error(message), { status: 400 });
+}
+
+function uuid(value, message) {
+  if (typeof value !== 'string' || !UUID.test(value)) throw invalid(message);
+  return value;
+}
+
+function requiredText(value, label) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > 2000) throw invalid(`Enter ${label} of up to 2,000 characters.`);
+  return text;
+}
+
+async function photoForStorage(value, required = false) {
+  if (value == null && !required) return null;
+  if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_PHOTO_BYTES / 3) * 4
+    || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    throw invalid('Choose a JPEG or PNG photo up to 2 MB.');
+  }
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length > MAX_PHOTO_BYTES || bytes.toString('base64') !== value) {
+    throw invalid('Choose a JPEG or PNG photo up to 2 MB.');
+  }
+  try {
+    const image = sharp(bytes, { limitInputPixels: 20_000_000 });
+    const metadata = await image.metadata();
+    if (!['jpeg', 'png'].includes(metadata.format)) throw new Error('Unsupported format');
+    const jpeg = await image.rotate().resize({
+      width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true,
+    }).jpeg({ quality: 82 }).toBuffer();
+    if (jpeg.length > MAX_PHOTO_BYTES) throw new Error('Photo too large');
+    return jpeg.toString('base64');
+  } catch {
+    throw invalid('The photo could not be read. Choose a JPEG or PNG photo up to 2 MB.');
+  }
+}
+
+export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAuth, pilotSchool }) {
+  const router = express.Router();
+  async function requesterAuth(action, phone = null, actor = null, token = null) {
+    const result = await serviceClient.rpc('gurukulam_requester_auth', {
+      action, phone, actor, token_hash: token == null ? null : hashToken(token),
+    });
+    if (result.error) throw Object.assign(new Error('School sign-in is temporarily unavailable.'), { status: 503 });
+    return result.data && (!pilotSchool || result.data.school_code === pilotSchool) ? result.data : null;
+  }
+
+  router.post('/requester/sign-in', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const phone = schoolPhone(req.body?.mobile);
+    if (!phoneAuth || !serviceClient) {
+      return res.status(503).json({ message: 'School sign-in is temporarily unavailable.' });
+    }
+    if (await requesterAuth('lookup', phone)) {
+      const { error } = await phoneAuth().signInWithOtp({
+        phone, options: { shouldCreateUser: false, channel: 'sms' },
+      });
+      if (error?.status === 429) return res.status(429).json({ message: 'Wait before requesting another code.' });
+      if (error) return res.status(503).json({ message: 'Could not send a verification code. Try again.' });
+    }
+    return res.json({ verification_required: true });
+  });
+
+  router.post('/requester/verify', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const phone = schoolPhone(req.body?.mobile);
+    const code = req.body?.code;
+    if (!phoneAuth || !serviceClient) {
+      return res.status(503).json({ message: 'School sign-in is temporarily unavailable.' });
+    }
+    if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw invalid('Enter the six-digit verification code.');
+    const permitted = await requesterAuth('lookup', phone);
+    if (permitted) {
+      const { data, error } = await phoneAuth().verifyOtp({ phone, token: code, type: 'sms' });
+      if (!error && data?.user?.id === permitted.auth_user_id && data.session) {
+        const token = 'apg_' + randomBytes(32).toString('hex');
+        const access = await requesterAuth('issue', phone, data.user.id, token);
+        if (access) return res.json({
+          token, requester_id: access.auth_user_id, school_code: access.school_code,
+        });
+      }
+      if (error?.status === 429) return res.status(429).json({ message: 'Too many attempts. Try again later.' });
+    }
+    return res.status(401).json({ message: 'The code is invalid or expired.' });
+  });
+
+  router.use('/:surface', async (request, response, next) => {
+    response.set('Cache-Control', 'private, no-store');
+    if (!SURFACES.has(request.params.surface)) {
+      return response.status(404).json({ message: 'Ticketing surface not found.' });
+    }
+    const bearer = /^Bearer ([^\s]+)$/i.exec(request.get('Authorization') || '');
+    if (!bearer) return response.status(401).json({ message: 'Sign in to access AP Gurukulam.' });
+    if (!anonClient || !serviceClient) {
+      return response.status(503).json({ message: 'AP Gurukulam ticketing is unavailable.' });
+    }
+    if (request.params.surface === 'requester') {
+      const access = /^apg_[0-9a-f]{64}$/.test(bearer[1])
+        ? await requesterAuth('session', null, null, bearer[1]) : null;
+      if (!access) return response.status(401).json({ message: 'Sign in again to access AP Gurukulam.' });
+      request.gurukulamActorId = access.auth_user_id;
+      request.gurukulamRequesterSchool = access.school_code;
+      return next();
+    }
+    const { data, error } = await anonClient.auth.getUser(bearer[1]);
+    if (error && (!error.status || error.status >= 500)) {
+      return response.status(503).json({ message: 'Could not verify your session. Try again.' });
+    }
+    if (error || !data?.user || data.user.is_anonymous) {
+      return response.status(401).json({ message: 'Sign in again to access AP Gurukulam.' });
+    }
+    request.gurukulamActorId = data.user.id;
+    next();
+  });
+
+  async function invoke(request, operation, input = {}) {
+    const { data, error } = await serviceClient.rpc('gurukulam_ticket_api', {
+      actor_id: request.gurukulamActorId,
+      surface: request.params.surface,
+      operation,
+      input: {
+        ...input,
+        pilot_school: pilotSchool ?? null,
+        ...(request.params.surface === 'requester' && { session_school: request.gurukulamRequesterSchool }),
+      },
+    });
+    if (error) {
+      if (/^PT(?:400|403|404|409)$/.test(error.code || '')) {
+        throw Object.assign(new Error(error.message), { status: Number(error.code.slice(2)) });
+      }
+      console.error('AP Gurukulam database request failed', { operation, code: error.code });
+      throw Object.assign(new Error('AP Gurukulam ticketing is temporarily unavailable.'), { status: 503 });
+    }
+    return data;
+  }
+
+  router.get('/:surface/access', async (req, res) => res.json(await invoke(req, 'access')));
+  router.get('/:surface/schools', async (req, res) => res.json({ schools: await invoke(req, 'schools') }));
+  router.get('/:surface/tickets', async (req, res) => {
+    const offset = Number(req.query.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483597) throw invalid('Invalid page.');
+    const tickets = await invoke(req, 'list', { offset, unassigned: req.query.queue === 'unassigned' });
+    res.json({ tickets: tickets.slice(0, 50), has_more: tickets.length > 50 });
+  });
+  router.get('/:surface/receipts/:requestId', async (req, res) => {
+    res.json({ ticket: await invoke(req, 'receipt', { request_id: uuid(req.params.requestId, 'Invalid submission ID.') }) });
+  });
+  router.post('/:surface/tickets', async (req, res) => {
+    if (req.params.surface !== 'requester') return res.status(403).json({ message: 'School requester access is required.' });
+    await invoke(req, 'access');
+    const { request_id, area_id, issue, photo } = req.body ?? {};
+    res.json({ ticket: await invoke(req, 'submit', {
+      request_id: uuid(request_id, 'Invalid submission ID.'),
+      area_id: uuid(area_id, 'Choose an area within your school.'),
+      issue: requiredText(issue, 'an issue'),
+      photo: await photoForStorage(photo, true),
+    }) });
+  });
+  router.get('/:surface/tickets/:id', async (req, res) => {
+    res.json({ ticket: await invoke(req, 'get', { id: uuid(req.params.id, 'Invalid ticket ID.') }) });
+  });
+  router.get('/:surface/tickets/:id/evidence/:kind', async (req, res) => {
+    const { kind } = req.params;
+    if (!['before', 'after'].includes(kind)) return res.status(404).json({ message: 'Evidence not found.' });
+    const photo = await invoke(req, 'evidence', { id: uuid(req.params.id, 'Invalid ticket ID.'), kind });
+    res.set('X-Content-Type-Options', 'nosniff').type('image/jpeg').send(Buffer.from(photo, 'base64'));
+  });
+  router.post('/:surface/tickets/:id/:action', async (req, res) => {
+    const { surface, action } = req.params;
+    if (!(surface === 'fo' && ['start', 'close'].includes(action))
+      && !(surface === 'requester' && action === 'cancel')) {
+      return res.status(403).json({ message: 'This ticket action is unavailable for your account.' });
+    }
+    const id = uuid(req.params.id, 'Invalid ticket ID.');
+    const input = { id };
+    if (action === 'close') {
+      await invoke(req, 'get', { id });
+      input.photo = await photoForStorage(req.body?.photo, true);
+    }
+    res.json({ ticket: await invoke(req, action, input) });
+  });
+  router.post('/fo/push-devices/:action', async (req, res) => {
+    const action = { register: 'register_device', remove: 'remove_device' }[req.params.action];
+    const { token } = req.body ?? {};
+    if (!action || typeof token !== 'string' || !/^\S{1,4096}$/.test(token)) {
+      throw invalid('A valid notification device token is required.');
+    }
+    res.json(await invoke({ ...req, params: { surface: 'fo' } }, action, { token }));
+  });
+  router.use((error, _req, res, _next) => {
+    const status = error.status === 413 ? 413 : error.status ?? 500;
+    const message = status === 413 ? 'The photo is too large.' : status === 500
+      ? 'Unable to complete the AP Gurukulam request.' : error.message;
+    res.status(status).json({ message });
+  });
+  return router;
+}

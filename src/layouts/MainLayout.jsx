@@ -5,6 +5,7 @@ import Sidebar from '../components/Sidebar.jsx';
 import { useAuth } from '../context/auth-context.js';
 import { canAccessRoute } from '../utils/authRoles.js';
 import { isDemoUser } from '../utils/demoAccess.js';
+import { gurukulamQueuePath, isGurukulamHeadOffice } from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
 import {retailMisRole,retailMisHome} from '../../backend/shared/retailMisAccess.js';
 
 export default function MainLayout() {
@@ -28,6 +29,12 @@ export default function MainLayout() {
 
   if (user.requiresPasswordChange) {
     return <Navigate to="/set-password" replace />;
+  }
+
+  if (isGurukulamHeadOffice(user) &&
+      location.pathname !== gurukulamQueuePath &&
+      !location.pathname.startsWith(`${gurukulamQueuePath}/tickets/`)) {
+    return <Navigate to={gurukulamQueuePath} replace />;
   }
 
   if (!canAccessRoute(user, location.pathname)) {

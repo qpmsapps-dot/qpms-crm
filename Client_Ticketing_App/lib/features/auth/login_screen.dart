@@ -4,9 +4,11 @@ import 'package:provider/provider.dart';
 import '../../app/routes.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/widgets/logo_mark.dart';
+import '../../services/app_config.dart';
 import '../../state/auth_controller.dart';
 import '../../state/notification_controller.dart';
 import '../../state/ticket_controller.dart';
+import '../raise_ticket/gurukulam_requester_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -155,6 +157,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                   )
                                 : const Text('Login'),
                           ),
+                          if (enableGurukulamRequester &&
+                              ClientAppConfig.isConfigured &&
+                              !auth.demoMode)
+                            TextButton(
+                              onPressed: auth.isLoading
+                                  ? null
+                                  : () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const GurukulamRequesterScreen(),
+                                      ),
+                                    ),
+                              child: const Text('AP Gurukulam school sign-in'),
+                            ),
                         ],
                       ),
                     ),

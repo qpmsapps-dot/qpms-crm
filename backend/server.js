@@ -38,6 +38,8 @@ import { createClientDeepCleaningRouter } from './routes/clientDeepCleaningRoute
 import { createTrainingRouter } from './routes/trainingRoutes.js';
 import { createMomRouter } from './routes/momRoutes.js';
 import { createHospitalTicketRouter } from './routes/hospitalTicketRoutes.js';
+import { createGurukulamTicketRouter, GURUKULAM_TICKET_PATH } from './routes/gurukulamTicketRoutes.js';
+import { startGurukulamAssignmentPush } from './services/gurukulamAssignmentPush.js';
 import { gurukulamEmployeeInviteError } from './services/gurukulamEmployeeInvite.js';
 import { createGurukulamAdminDraftRouter } from './routes/gurukulamAdminDraftRoutes.js';
 import { createClientTicketingManagementRouter } from './routes/clientTicketingManagementRoutes.js';
@@ -1461,6 +1463,21 @@ app.get('/api/hospital-client/tickets/:ticketId/attachments/:attachmentId/sign-d
     safeHospitalError(response, error);
   }
 });
+
+const gurukulamPilotSchool = process.env.GURUKULAM_PILOT_SCHOOL_CODE?.trim();
+if (process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool) {
+  app.use(GURUKULAM_TICKET_PATH, createGurukulamTicketRouter({
+    anonClient: supabaseAnon,
+    serviceClient: serviceRoleSupabase,
+    pilotSchool: gurukulamPilotSchool,
+    phoneAuth: supabaseAnon ? () => createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    }).auth : null,
+  }));
+  if (process.env.ENABLE_GURUKULAM_ASSIGNMENT_PUSH === 'true') {
+    startGurukulamAssignmentPush(serviceRoleSupabase, gurukulamPilotSchool);
+  }
+}
 
 app.use(
   '/api/hospital-tickets',
