@@ -6403,6 +6403,7 @@ app.put(
 app.get('/api/mobile-access/me', requireSupabaseJwt,
   mobileAccessMeHandler({
     getClient: requireServiceRoleSupabase,
+    gurukulamLoginIdentityHash: process.env.GURUKULAM_MOBILE_LOGIN_IDENTITY_SHA256,
     ticketCapability: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
       process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true' ? standaloneMobileTicketCapability : undefined,
     resolveAccess: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
