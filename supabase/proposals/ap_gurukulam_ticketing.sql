@@ -1,17 +1,19 @@
 begin;
 
--- Private client data. Only the service-side ticketing RPC is exposed.
-create schema gurukulam;
+-- Reuse the canonical master installed by the draft-import release, without
+-- replacing its school rows, changing activation, or granting draft access.
+create schema if not exists gurukulam;
 revoke all on schema gurukulam from public, anon, authenticated;
 
-create table gurukulam.clients (
+create table if not exists gurukulam.clients (
   code text primary key check (code = 'AP_GURUKULAM'),
   name text not null,
   active boolean not null default false
 );
-insert into gurukulam.clients (code, name) values ('AP_GURUKULAM', 'AP Gurukulam');
+insert into gurukulam.clients (code, name) values ('AP_GURUKULAM', 'AP Gurukulam')
+on conflict (code) do nothing;
 
-create table gurukulam.schools (
+create table if not exists gurukulam.schools (
   code text primary key check (code = upper(trim(code)) and code <> ''),
   client_code text not null references gurukulam.clients(code),
   name text not null,
@@ -126,7 +128,9 @@ left join public.profiles p on p.id = t.assignee_id;
 revoke all on all tables in schema gurukulam from public, anon, authenticated;
 revoke all on all sequences in schema gurukulam from public, anon, authenticated;
 grant usage on schema gurukulam to service_role;
-grant select on all tables in schema gurukulam to service_role;
+grant select on gurukulam.clients, gurukulam.schools, gurukulam.areas,
+  gurukulam.requesters, gurukulam.head_office, gurukulam.fo_assignments, gurukulam.tickets,
+  gurukulam.school_routing, gurukulam.ticket_rows to service_role;
 grant insert, update on gurukulam.tickets to service_role;
 grant usage on all sequences in schema gurukulam to service_role;
 

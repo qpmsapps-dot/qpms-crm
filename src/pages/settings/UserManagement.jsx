@@ -9,6 +9,7 @@ import EmployeeTable from '../../components/user-management/EmployeeTable.jsx';
 import HierarchyBuilder from '../../components/user-management/HierarchyBuilder.jsx';
 import ImportEmployeesPanel from '../../components/user-management/ImportEmployeesPanel.jsx';
 import UserFormDrawer from '../../components/user-management/UserFormDrawer.jsx';
+import {isPlatformAdmin} from '../../utils/authRoles.js';
 import UserManagementHeader from '../../components/user-management/UserManagementHeader.jsx';
 import UserManagementSummary from '../../components/user-management/UserManagementSummary.jsx';
 import { usePageTitle } from '../../hooks/usePageTitle.js';
@@ -131,7 +132,7 @@ function placeholderText(tab) {
 
 export default function UserManagement() {
   usePageTitle('User Management');
-  const { session, authStatus, authError } = useAuth();
+  const { user, session, authStatus, authError } = useAuth();
 
   const [users, setUsers] = useState([]);
   const [total, setTotal] = useState(0);
@@ -628,6 +629,7 @@ export default function UserManagement() {
       ) : null}
 
       <UserFormDrawer
+        allowGurukulamDraftImport={import.meta.env.VITE_ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true' && isPlatformAdmin(user)}
         key={`${formMode}-${editingUser?.id || 'new'}-${formOpen ? 'open' : 'closed'}`}
         open={formOpen}
         mode={formMode}

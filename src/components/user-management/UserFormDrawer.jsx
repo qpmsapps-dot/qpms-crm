@@ -1,3 +1,4 @@
+import GurukulamPrincipalBulkDraft from './GurukulamPrincipalBulkDraft.jsx';
 import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import { X } from 'lucide-react';
@@ -47,6 +48,8 @@ const roleOptions = [
   'MD', 'COO', 'GM', 'South Head', 'Business Head', 'Branch Head', 'Operations Manager', 'KAM', 'FO', 'Pre-Sales', 'Business Development Head', 'Business Development Executive', 'Admin',
 ];
 const compatibilityRoleOptions = new Set(['Pre-Sales Executive', 'Pre-Sales Manager', 'BD Head', 'BD Executive']);
+const gurukulamWorkMappingEnabled = import.meta.env.VITE_ENABLE_GURUKULAM_EMPLOYEE_INVITES === 'true';
+const gurukulamWorkRoles = new Set(['FO', 'Operations Manager', 'Branch Head']);
 const stateOptions = ['All States', 'TN', 'KL', 'KA', 'TG', 'AP-1', 'AP-2'];
 const businessOptions = [
   'All Businesses',
@@ -250,6 +253,7 @@ function scopeTypeLabel(scopeType) {
 
 export default function UserFormDrawer({
   open,
+  allowGurukulamDraftImport = false,
   mode,
   initialUser,
   busy,
@@ -265,6 +269,8 @@ export default function UserFormDrawer({
       ? [...canonicalOptions, existingRole]
       : canonicalOptions.map(value=>({value,label:RETAIL_MIS_ROLES[value]||value}));
   }, [initialUser?.role]);
+  const gurukulamWorkAvailable = mode === 'add' && gurukulamWorkMappingEnabled && values.user_type === 'internal' && gurukulamWorkRoles.has(values.role);
+  const gurukulamWork = gurukulamWorkAvailable && values.business === 'Gurukulam';
   const isMis=RETAIL_MIS_ASSIGNABLE_ROLES.includes(values.role);
   const misStates=retailMisAssignableStates(values.role);
   const [misLoading,setMisLoading]=useState(false);
@@ -574,6 +580,12 @@ export default function UserFormDrawer({
     setValues((current) => ({
       ...current,
       [key]: value,
+      ...(gurukulamWorkAvailable && key === 'business' && value === 'Gurukulam'
+        ? { state: 'AP', hospital_access_enabled: false, client_id: '', access_business_vertical_id: '', access_client_id: '',
+            access_module_id: '', access_role_id: '', access_scope_type: '', access_scope_id: '', access_scope_code: '', access_scope_text: '' }
+        : {}),
+      ...(gurukulamWork && key === 'business' && value !== 'Gurukulam' ? { state: '' } : {}),
+      ...(gurukulamWork && key === 'role' && !gurukulamWorkRoles.has(value) ? { state: '', business: '' } : {}),
       ...(key==='role'&&RETAIL_MIS_ASSIGNABLE_ROLES.includes(value)?{retail_mis_states:[...new Set(current.retail_mis_states.map(value==='MIS_HK'?retailMisState:retailOosState))]}:{}),
       ...(key === 'user_type'
         ? {
@@ -868,6 +880,10 @@ export default function UserFormDrawer({
         };
       }
       if (existingProfile?.id) {
+        if (gurukulamWork) {
+          setErrors({ email: 'Use a new employee email. Update an existing employee through Edit User.' });
+          return;
+        }
         payload.existing_profile_id = existingProfile.id;
         payload.full_name = existingProfile.full_name || existingProfile.display_name || fullName || existingProfile.email;
         payload.employee_code = existingProfile.employee_code || employeeCode;
@@ -971,11 +987,14 @@ export default function UserFormDrawer({
               {values.user_type !== 'nims_contact' ? <section className="rounded-xl border border-slate-200 p-4">
                 <h3 className="text-sm font-bold text-slate-950">Work Mapping</h3>
                 <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                  {!isMis&&<SelectField name="state" label="State" required={needsState(values.role)} value={values.state} options={resolvedStateOptions} error={errors.state} onChange={update} />}
-                  <SelectField name="business" label="Business" disabled={isMis} required={!isMis&&needsBusiness(values.role)} value={isMis?'Reliance Retail':values.business} options={resolvedBusinessOptions} error={errors.business} onChange={update} />
+                  {!isMis&&<SelectField name="state" label="State" disabled={gurukulamWork} required={needsState(values.role)} value={values.state} options={gurukulamWork ? ['AP'] : resolvedStateOptions} error={errors.state} onChange={update} />}
+                  <SelectField name="business" label="Business" disabled={isMis} required={!isMis&&needsBusiness(values.role)} value={isMis?'Reliance Retail':values.business} options={gurukulamWorkAvailable && !resolvedBusinessOptions.includes('Gurukulam') ? [...resolvedBusinessOptions, 'Gurukulam'] : resolvedBusinessOptions} error={errors.business} onChange={update} />
                   <SelectField name="role" label="Base/Application Role" required value={values.role} options={selectableRoleOptions} error={errors.role} onChange={update} />
                 </div>
 
+                {gurukulamWork && (
+                  <p className="mt-2 text-sm text-slate-600">Gurukulam work mapping only. No school or ticketing access is granted.</p>
+                )}
                 {values.role === 'MD' ? (
                   <label className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
                     <input
@@ -988,7 +1007,7 @@ export default function UserFormDrawer({
                 ) : null}
               </section> : null}
 
-              {values.user_type === 'internal' && !isMis ? (
+              {values.user_type === 'internal' && !isMis && !gurukulamWork ? (
                 <section className="rounded-xl border border-slate-200 p-4">
                   <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
                     <input
@@ -1270,6 +1289,9 @@ export default function UserFormDrawer({
             </button>
           </div>
         </form>
+        {mode === 'add' && allowGurukulamDraftImport && (
+          <div className="border-t border-slate-200 px-6 py-4"><GurukulamPrincipalBulkDraft busy={busy} /></div>
+        )}
       </aside>
     </div>
   );
