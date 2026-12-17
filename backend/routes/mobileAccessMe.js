@@ -1,8 +1,53 @@
-// Resolve grants from the server-owned access registry, never profile roles or
-// user-editable JWT metadata. This module does not load environment files.
+import { createHash } from 'node:crypto';
+
+// Resolve grants from server-owned configuration and the existing registry,
+// never from user-editable JWT metadata.
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+function gurukulamLoginAccess(authUser, profile, identityHash, now = Date.now()) {
+  // Removing the deployment-owned identity hash disables this single grant.
+  if (typeof identityHash !== 'string' || !/^[a-f0-9]{64}$/.test(identityHash) ||
+      !uuid(profile?.id) ||
+      sha256(authUser.id.toLowerCase() + ':' + profile.id.toLowerCase()) !== identityHash) {
+    return null;
+  }
+
+  // requireSupabaseJwt loads this profile using the verified Auth identity.
+  const employeeCode = typeof profile.employee_code === 'string' && profile.employee_code.trim();
+  const state = String(profile.state ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (authUser.is_anonymous === true || profile.auth_user_id !== authUser.id ||
+      profile.is_active !== true || profile.mobile_access_enabled !== true ||
+      String(profile.status ?? '').trim().toLowerCase() !== 'active' ||
+      String(profile.business ?? '').trim().toLowerCase() !== 'gurukulam' ||
+      String(profile.role ?? '').trim().toUpperCase() !== 'FO' ||
+      !['ap', 'andhrapradesh'].includes(state) || !employeeCode) {
+    throw failure(403, 'mobile_access_denied');
+  }
+
+  const permissions = ['mobile.login'];
+  const access = {
+    schema_version: 1, channel: 'mobile', admission_enabled: true,
+    identity: {
+      auth_user_id: authUser.id, profile_id: profile.id, employee_code: employeeCode,
+      role: 'FO', business: 'Gurukulam',
+    },
+    account: { active: true, mobile_access_enabled: true, web_access_enabled: false, status: profile.status },
+    permissions, modules: [],
+    assignments: [{
+      id: profile.id, role: 'FO', module: 'login_only', permissions,
+      scopes: [{ scope_type: 'employee_self', scope_id: profile.id }], configuration: {},
+    }],
+  };
+  return {
+    ...access, revision: sha256(JSON.stringify(access)),
+    issued_at: new Date(now).toISOString(),
+    expires_at: new Date(now + 60000).toISOString(),
+    refresh_after_seconds: 30,
+  };
+}
 
 export async function resolveMobileAccessMe(client, authUser, now = Date.now()) {
   if (!uuid(authUser?.id)) throw failure(401, 'mobile_auth_required');
@@ -33,12 +78,16 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
   return data;
 }
 
-export function mobileAccessMeHandler({ getClient, ticketCapability, resolveAccess = resolveMobileAccessMe }) {
+export function mobileAccessMeHandler({
+  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash,
+}) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
       if (!uuid(req.authUser?.id)) throw failure(401, 'mobile_auth_required');
       if (Object.keys(req.query || {}).length) throw failure(400, 'mobile_access_invalid_query');
+      const loginOnly = gurukulamLoginAccess(req.authUser, req.profile, gurukulamLoginIdentityHash);
+      if (loginOnly) return res.json({ ok: true, access: loginOnly });
       const client = getClient();
       const access = await resolveAccess(client, req.authUser, req.profile);
       // A ticket database failure closes just the optional Tickets tab. It must
