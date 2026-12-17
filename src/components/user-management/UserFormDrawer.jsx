@@ -1,3 +1,4 @@
+import GurukulamPrincipalBulkDraft from './GurukulamPrincipalBulkDraft.jsx';
 import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import { X } from 'lucide-react';
@@ -250,6 +251,7 @@ function scopeTypeLabel(scopeType) {
 
 export default function UserFormDrawer({
   open,
+  allowGurukulamDraftImport = false,
   mode,
   initialUser,
   busy,
@@ -1270,6 +1272,9 @@ export default function UserFormDrawer({
             </button>
           </div>
         </form>
+        {mode === 'add' && allowGurukulamDraftImport && (
+          <div className="border-t border-slate-200 px-6 py-4"><GurukulamPrincipalBulkDraft busy={busy} /></div>
+        )}
       </aside>
     </div>
   );

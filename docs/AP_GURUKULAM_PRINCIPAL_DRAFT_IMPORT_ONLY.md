@@ -1,0 +1,12 @@
+# Gurukulam principal draft import only
+
+This changes no normal employee or NIMS registration flow. It does not ship the Gurukulam mobile app, issue any authentication account, send an SMS, OTP, email or push notification, or enable ticketing. Only an existing active platform admin may preview and save bulk registration drafts.
+
+1. Verify the target database has no `gurukulam` schema and has existing `public.profiles` columns `id` (uuid PK), `is_active`, `web_access_enabled`, `role` and `status`. Stop if a Gurukulam schema already exists: reconcile existing DDL rather than running this proposal blindly.
+2. Apply just `supabase/proposals/ap_gurukulam_principal_draft_import_only.sql`. Keep the canonical `AP_GURUKULAM` client and master school rows inactive. Do not apply ticketing/pilot proposals for this release.
+3. Load the separately approved authoritative school master (without contact roster) through the authorized private process. No official external school codes were supplied. First reconcile the QPMS escalation directory by the stable source mapping (district, institution and any real campus discriminator); retain unresolved rows as review-only. For confirmed new schools, the owner may assign a permanent opaque internal identifier once and retain it in a private crosswalk so re-runs do not recreate schools. The current Gurukulam join key is internal; do not label it as a government code, infer an official code from a name, or use spreadsheet row position as identity. Record any future authoritative external code separately and explicitly map it before integration. This proposal itself adds no schools.
+4. Deploy the admin-only revision. After negative permission checks, enable `ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT=true` on the API and set `VITE_ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT=true` at the web build. Keep Gurukulam ticketing/access off.
+5. An authorized admin previews using the private roster JSON. Only commit matching approved rows, retaining any unmatched/conflicting rows for review. No contacts are published, no notifications are sent and a repeat is idempotent.
+6. To turn off access, remove the backend flag first and rebuild the web without its flag. Leave the private draft records intact. Do not run the full original ticketing proposals later as-is: split/rebase them to reuse the canonical schema/client/schools and registration already created here; never drop them simply to apply #180/#181/#182.
+
+Do not combine this revision with the original stacked changes; forward-port those separately after release.

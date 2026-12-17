@@ -660,3 +660,7 @@ api.interceptors.response.use(
     return api.request(config);
   },
 );
+
+export function gurukulamAdminDraft(action, payload) {
+  return adminApiRequest({ method: 'POST', url: '/api/admin/gurukulam-drafts/' + action, data: payload });
+}
