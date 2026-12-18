@@ -76,6 +76,17 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
       return res.status(503).json({ message: 'Gurukulam pilot enrollment is not ready.' });
     }
   });
+  router.post('/schools', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const { data, error } = await getClient().rpc('gurukulam_principal_draft_schools', { p_actor: req.profile.id });
+      if (error?.code === '42501') return res.status(403).json({ message: 'Platform admin access is required.' });
+      if (error || !Array.isArray(data)) return res.status(503).json({ message: 'School options are not available.' });
+      return res.json({ schools: data });
+    } catch {
+      return res.status(503).json({ message: 'School options are not available.' });
+    }
+  });
   router.post('/principals/preview', bulk(false));
   router.post('/principals/commit', bulk(true));
   return router;

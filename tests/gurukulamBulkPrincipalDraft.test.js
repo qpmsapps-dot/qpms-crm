@@ -15,6 +15,7 @@ test('bulk principal intake binds unique master schools, excludes review rows, a
       insert into public.profiles values ('${source}',true,true,'Admin','active');
     `);
     await db.exec(await readSql('ap_gurukulam_principal_draft_import_only.sql'));
+    await db.exec(await readSql('ap_gurukulam_principal_registration_schools.sql'));
     await db.exec(`
       insert into gurukulam.schools(code,client_code,district,name,active) values
         ('A','AP_GURUKULAM','Demo district','Demo A',false),
@@ -22,7 +23,8 @@ test('bulk principal intake binds unique master schools, excludes review rows, a
         ('C','AP_GURUKULAM','Demo district','Demo C',false),
         ('D','AP_GURUKULAM','Demo district','Demo C',false),
         ('E','AP_GURUKULAM','Demo district','Demo E',false),
-        ('F','AP_GURUKULAM','Demo district','Demo F',false);
+        ('F','AP_GURUKULAM','Demo district','Demo F',false),
+        ('G','AP_GURUKULAM',null,'Missing district',false);
     `);
     const call = async (commit, data) => (await db.query(
       'select public.gurukulam_bulk_principal_drafts($1,$2,$3) as result',
@@ -38,6 +40,10 @@ test('bulk principal intake binds unique master schools, excludes review rows, a
       {source_row:7,district:'Demo district',school_name:'Missing School',full_name:'Invalid One',mobile:null},
     ];
     await db.exec('set role service_role');
+    const schoolOptions = () => db.query('select * from public.gurukulam_principal_draft_schools($1)', [source]);
+    const schools = (await schoolOptions()).rows;
+    assert.equal(schools.length, 6);
+    assert.deepEqual(schools[0], {code:'A',name:'Demo A',district:'Demo district'});
     const preview = await call(false,candidates);
     assert.deepEqual(preview.map(row=>row.status),['ready','ready','ambiguous_school','school_not_found','duplicate_mobile','duplicate_mobile','invalid_row']);
     assert.deepEqual(preview[0],{source_row:1,status:'ready',school_code:'A'});
@@ -56,10 +62,12 @@ test('bulk principal intake binds unique master schools, excludes review rows, a
     assert.deepEqual((await db.query("select tablename from pg_tables where schemaname='gurukulam' order by tablename")).rows.map(row=>row.tablename), ['clients','principal_registrations','schools']);
     await db.exec("update public.profiles set role='FO'");
     await db.exec('set role service_role');
+    await assert.rejects(schoolOptions(),{code:'42501'});
     await assert.rejects(call(false,candidates),/active platform admin/);
     await db.exec('reset role');
     await db.exec('set role authenticated');
     await assert.rejects(db.query('select * from gurukulam.principal_registrations'),/permission denied/);
+    await assert.rejects(schoolOptions(),/permission denied/);
     await assert.rejects(call(false,candidates),/permission denied/);
   } finally { await db.close(); }
 });
