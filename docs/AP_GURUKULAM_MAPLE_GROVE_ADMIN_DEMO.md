@@ -7,4 +7,6 @@ Use the existing CRM and FO apps. No APK rebuild, client identities, SMS or noti
 3. As a platform admin, open **User Management → Invite User → Gurukulam Client Person → Maple Grove Demo School**, choose a non-sensitive sample image, and click **Raise demo ticket**.
 4. Have the assigned FO refresh **Tickets**, open the same reference, accept, and close with a different sample image. Keep the reference in the demo notes; do not treat the ticket as a real school report.
 
-The school, FO assignment, and actor identity are server-selected. The demo school never grants a requester session. Production ticket and login scopes are unchanged. The demo keeps only one open ticket at a time, retries are idempotent for the same image, and reports visible to Principals and Head Office exclude the demo school. Disable the API flag after the demo. Keep the synthetic ticket for the audit trail unless separately approved for cleanup.
+The school, FO assignment, and actor identity are server-selected. The demo school never grants a requester session. Production ticket and login scopes are unchanged. The demo allows repeat submissions and caps the open demo queue at 20 tickets, retries are idempotent for the same image, and reports visible to Principals and Head Office exclude the demo school. Disable the API flag after the demo. Keep the synthetic ticket for the audit trail unless separately approved for cleanup.
+
+For the isolated integration check, install root and backend dependencies, then run `node tests/gurukulamAdminMapleGroveIntegration.mjs`.
