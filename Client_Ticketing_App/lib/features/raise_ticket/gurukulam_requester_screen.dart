@@ -730,12 +730,32 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(10),
           ],
-          decoration: const InputDecoration(
-            labelText: 'Registered Mobile Number',
-            hintText: 'Enter 10-digit mobile number',
+          textInputAction: _demo ? TextInputAction.next : TextInputAction.done,
+          decoration: InputDecoration(
+            labelText: _demo ? 'Mobile Number or Demo ID' : 'Registered Mobile Number',
+            hintText: _demo ? 'Enter 10-digit demo ID' : 'Enter 10-digit mobile number',
           ),
-          onSubmitted: (_) => _signIn(),
+          onSubmitted: (_) {
+            if (_demo) {
+              FocusScope.of(context).nextFocus();
+            } else {
+              _signIn();
+            }
+          },
         ),
+        if (_demo)
+          TextField(
+            key: const ValueKey('maple-grove-password'),
+            controller: _password,
+            enabled: !_busy,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            autofillHints: const [AutofillHints.password],
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(labelText: 'Password'),
+            onSubmitted: (_) => _signIn(),
+          ),
         FilledButton(
           onPressed: _busy ? null : _signIn,
           child: const Text('Sign In'),
