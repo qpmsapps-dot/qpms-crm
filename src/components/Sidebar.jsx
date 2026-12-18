@@ -323,7 +323,8 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
       ...(canAccessNavRoute(user, standaloneTicketsPath)
         ? [{ label: 'Standalone Ticketing System', to: standaloneTicketsPath, icon: ClipboardList }]
         : []),
-      { label: 'Gurukulam Ticketing System', to: '/hospital-ticketing/gurukulam', icon: TicketCheck, disabledReason: 'Pilot not active' },
+      { label: 'Gurukulam Ticketing System', to: gurukulamQueuePath, icon: TicketCheck,
+        ...(gurukulamAccess ? { matchPrefix: true } : { disabledReason: 'Pilot not active' }) },
     ],
   };
   const roleNavGroups = platformAdmin && !isDemoUser(user)
@@ -378,7 +379,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
         && canAccessNavRoute(user, routePath);
     }),
   })).filter((group) => group.items.length);
-  if (gurukulamAccess) visibleNavGroups.push({
+  if (gurukulamAccess && (gurukulamOnly || !platformAdmin)) visibleNavGroups.push({
     title: 'AP Gurukulam',
     items: [{ label: 'Head Office Tickets', to: gurukulamQueuePath, icon: TicketCheck, matchPrefix: true }],
   });
