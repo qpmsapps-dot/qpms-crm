@@ -1,4 +1,5 @@
 import GurukulamPrincipalBulkDraft from './GurukulamPrincipalBulkDraft.jsx';
+import GurukulamPilotPrincipal from './GurukulamPilotPrincipal.jsx';
 import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import { X } from 'lucide-react';
@@ -926,6 +927,9 @@ export default function UserFormDrawer({
           </button>
         </div>
 
+        {mode === 'add' && allowGurukulamDraftImport && import.meta.env.VITE_ENABLE_GURUKULAM_PRINCIPAL_ENROLLMENT_UI === 'true' && (
+          <div className="px-5 pt-5"><GurukulamPilotPrincipal /></div>
+        )}
         <form onSubmit={submit} className="space-y-5 p-5">
           {serverError ? (
             <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">

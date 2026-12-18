@@ -7608,7 +7608,14 @@ app.get(
 
 if (process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true') {
   app.use('/api/admin/gurukulam-drafts', requireSupabaseJwt, requireUserManagementPermission,
-    createGurukulamAdminDraftRouter({getClient: requireServiceRoleSupabase, isAdmin: isPlatformAdmin}));
+    createGurukulamAdminDraftRouter({
+      getClient: requireServiceRoleSupabase,
+      isAdmin: isPlatformAdmin,
+      principalPilotSchool: process.env.ENABLE_GURUKULAM_TICKETING === 'true' &&
+        process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&
+        process.env.ENABLE_GURUKULAM_PRINCIPAL_ENROLLMENT_UI === 'true'
+        ? gurukulamPilotSchool : undefined,
+    }));
 }
 
 app.post(

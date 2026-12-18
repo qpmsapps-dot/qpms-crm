@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
 
 const invalid = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -23,7 +24,7 @@ export function parseGurukulamBulkCandidates(body = {}) {
   });
 }
 
-export function createGurukulamAdminDraftRouter({ getClient, isAdmin }) {
+export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool }) {
   const router = Router();
   router.use((req, res, next) => {
     if (!req.profile?.id || req.profile.is_active !== true || req.profile.web_access_enabled === false || !isAdmin(req.profile)) {
@@ -49,6 +50,32 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin }) {
       });
     }
   };
+  router.post('/principals/enroll-demo', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!principalPilotSchool) return res.status(404).json({ message: 'Gurukulam pilot enrollment is not enabled.' });
+    const { auth_user_id: authId, verified_demo_control: confirmed } = req.body ?? {};
+    if (confirmed !== true || typeof authId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(authId)) {
+      return res.status(400).json({ message: 'Enter the verified demo account User UID and confirm you control it.' });
+    }
+    try {
+      const code = randomBytes(16).toString('hex');
+      const { error } = await getClient().rpc('gurukulam_enroll_demo_principal', {
+        p_actor: req.profile.id, p_school: principalPilotSchool, p_principal: authId,
+        p_code_hash: createHash('sha256').update(code).digest('hex'),
+      });
+      if (error?.code === 'PT403' || error?.code === '42501') {
+        return res.status(403).json({ message: 'Use a verified, non-employee demo account for the active Duppalavalasa pilot.' });
+      }
+      if (error?.code === 'PT409') {
+        return res.status(409).json({ message: 'Existing access or school configuration must be reviewed by an administrator.' });
+      }
+      if (error) return res.status(503).json({ message: 'Gurukulam pilot enrollment is not ready.' });
+      return res.json({ enrollment_code: code, expires_in_minutes: 20 });
+    } catch {
+      return res.status(503).json({ message: 'Gurukulam pilot enrollment is not ready.' });
+    }
+  });
   router.post('/principals/preview', bulk(false));
   router.post('/principals/commit', bulk(true));
   return router;
