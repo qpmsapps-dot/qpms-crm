@@ -218,6 +218,17 @@ class _SuppliesScreenState extends State<_SuppliesScreen> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    const Align(
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.lock_outline, size: 14),
+                          SizedBox(width: 4),
+                          Text('Read-only'),
+                        ],
+                      ),
+                    ),
                     _SupplyFact(label: 'School', value: Text(widget.school)),
                     _SupplyFact(label: 'Month', value: Text(month)),
                   ],
@@ -271,11 +282,11 @@ class _SuppliesScreenState extends State<_SuppliesScreen> {
                     Text(
                       received
                           ? 'No new ticket was created. $month cleaning supplies are confirmed for ${widget.school}.'
-                          : 'One Cleaning Supplies ticket covers $month.',
+                          : 'One Cleaning Supplies ticket covers $month and goes to the assigned Field Officer.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: _muted),
                     ),
-                    if (!received)
+                    if (!received && result['ticket'] != null)
                       _SupplyFact(
                         label: 'Ticket Reference',
                         value: Text(
@@ -290,7 +301,7 @@ class _SuppliesScreenState extends State<_SuppliesScreen> {
                     _SupplyFact(label: 'School', value: Text(widget.school)),
                     _SupplyFact(label: 'Month', value: Text(month)),
                     _SupplyFact(
-                      label: 'Status',
+                      label: received ? 'Status' : 'Delivery Status',
                       value: _SupplyBadge(
                         status: received ? 'Received' : 'Not Received',
                       ),
