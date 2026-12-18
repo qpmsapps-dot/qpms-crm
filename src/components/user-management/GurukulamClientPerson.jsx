@@ -15,6 +15,7 @@ const feedback = {
 export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [demoImage, setDemoImage] = useState(null);
+  const [demoInputKey, setDemoInputKey] = useState(0);
   const [demoReference, setDemoReference] = useState('');
   const [demoError, setDemoError] = useState('');
   const [schools, setSchools] = useState([]);
@@ -157,7 +158,7 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         <h3 className="text-sm font-bold text-slate-950">Maple Grove Demo School</h3>
         <p className="mt-2 text-sm text-slate-600">Internal demo only. This sends one labelled demo ticket to the assigned pilot FO under your admin account.</p>
         <label className={label + ' mt-3'}>Demo image (JPEG or PNG)
-          <input className={input} type="file" disabled={busy || Boolean(demoReference)}
+          <input key={demoInputKey} className={input} type="file" disabled={busy || Boolean(demoReference)}
             accept="image/jpeg,image/png" onChange={(event) => {
               const file = event.target.files?.[0];
               setDemoError(file?.size > 2097152 ? 'Choose an image up to 2 MB.' : '');
@@ -166,7 +167,12 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         </label>
         <button type="button" disabled={busy || !demoImage || Boolean(demoReference)} onClick={submitDemo}
           className="focus-ring mt-3 rounded-xl bg-qpms-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">Raise demo ticket</button>
-        {demoReference && <p className="mt-3 text-sm font-semibold text-emerald-700" role="status">{demoReference} was submitted. Refresh Tickets in the FO app.</p>}
+        {demoReference && <div className="mt-3">
+          <p className="text-sm font-semibold text-emerald-700" role="status">{demoReference} was submitted. Refresh Tickets in the FO app.</p>
+          <button type="button" onClick={() => {
+            setDemoImage(null); setDemoReference(''); setDemoError(''); setDemoInputKey((value) => value + 1);
+          }} className="focus-ring mt-3 rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">Raise another demo ticket</button>
+        </div>}
         {demoError && <p className="mt-3 text-sm text-rose-700" role="alert">{demoError}</p>}
       </section>}
       <section className={box}>
