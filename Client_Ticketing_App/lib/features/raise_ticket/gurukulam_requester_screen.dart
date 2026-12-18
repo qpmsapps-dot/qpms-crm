@@ -56,7 +56,10 @@ final _requesterTheme = ThemeData(
 );
 
 class GurukulamRequesterScreen extends StatefulWidget {
-  const GurukulamRequesterScreen({super.key, this.mapleGrovePasswordDemo = false});
+  const GurukulamRequesterScreen({
+    super.key,
+    this.mapleGrovePasswordDemo = false,
+  });
 
   final bool mapleGrovePasswordDemo;
 
@@ -108,16 +111,15 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
     Map<String, dynamic>? body,
     String? accessToken,
   }) async {
-    final root = ClientAppConfig.backendApiUrl.replaceFirst(
-      RegExp(r'/+$'),
-      '',
-    );
+    final root = ClientAppConfig.backendApiUrl.replaceFirst(RegExp(r'/+$'), '');
     final surface = !_demo
         ? 'requester'
         : const {'session', 'sign-out', 'password-sign-in'}.contains(path)
         ? 'demo-device'
         : 'demo-device/principal';
-    final url = Uri.parse('$root/api/client-ticketing/gurukulam/$surface/$path');
+    final url = Uri.parse(
+      '$root/api/client-ticketing/gurukulam/$surface/$path',
+    );
     if (_usesDeviceSession &&
         (url.scheme != 'https' ||
             !url.host.contains('.') ||
@@ -254,16 +256,20 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
     }
     final existing = await _secureStorage.read(key: _deviceSessionKey);
     final random = Random.secure();
-    final token = existing != null && RegExp(r'^apgmp_[a-f0-9]{64}$').hasMatch(existing)
+    final token =
+        existing != null && RegExp(r'^apgmp_[a-f0-9]{64}$').hasMatch(existing)
         ? existing
         : 'apgmp_${List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
     await _secureStorage.write(key: _deviceSessionKey, value: token);
     try {
-      final result = await _json('password-sign-in', body: {
-        'login_id': loginId,
-        'password': _password.text,
-        'device_token': token,
-      });
+      final result = await _json(
+        'password-sign-in',
+        body: {
+          'login_id': loginId,
+          'password': _password.text,
+          'device_token': token,
+        },
+      );
       if (!mounted) return;
       _session = token;
       _requester = result['requester_id'] as String;
