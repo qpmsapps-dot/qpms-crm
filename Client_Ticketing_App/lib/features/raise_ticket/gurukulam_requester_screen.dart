@@ -56,7 +56,9 @@ final _requesterTheme = ThemeData(
 );
 
 class GurukulamRequesterScreen extends StatefulWidget {
-  const GurukulamRequesterScreen({super.key});
+  const GurukulamRequesterScreen({super.key, this.mapleGrovePasswordDemo = false});
+
+  final bool mapleGrovePasswordDemo;
 
   @override
   State<GurukulamRequesterScreen> createState() =>
@@ -66,13 +68,17 @@ class GurukulamRequesterScreen extends StatefulWidget {
 class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   final _mobile = TextEditingController();
+  final _password = TextEditingController();
   final _issue = TextEditingController();
   final _scroll = ScrollController();
   final _picker = ImagePicker();
   static const _secureStorage = FlutterSecureStorage();
-  static const _deviceSessionKey =
-      'gurukulam.device-session.${ClientAppConfig.backendApiUrl}';
-  bool _restorePending = _deviceEnrollment;
+  bool get _demo => widget.mapleGrovePasswordDemo;
+  bool get _usesDeviceSession => _demo || _deviceEnrollment;
+  String get _deviceSessionKey => _demo
+      ? 'gurukulam.maple-grove-password.${ClientAppConfig.backendApiUrl}'
+      : 'gurukulam.device-session.${ClientAppConfig.backendApiUrl}';
+  late bool _restorePending;
   String? _session;
   String? _requester;
   Map<String, dynamic>? _school;
@@ -93,7 +99,8 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   @override
   void initState() {
     super.initState();
-    if (_deviceEnrollment) unawaited(_restoreDeviceSession());
+    _restorePending = _usesDeviceSession;
+    if (_usesDeviceSession) unawaited(_restoreDeviceSession());
   }
 
   Future<Uint8List> _request(
@@ -105,10 +112,13 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       RegExp(r'/+$'),
       '',
     );
-    final url = Uri.parse(
-      '$root/api/client-ticketing/gurukulam/requester/$path',
-    );
-    if (_deviceEnrollment &&
+    final surface = !_demo
+        ? 'requester'
+        : const {'session', 'sign-out', 'password-sign-in'}.contains(path)
+        ? 'demo-device'
+        : 'demo-device/principal';
+    final url = Uri.parse('$root/api/client-ticketing/gurukulam/$surface/$path');
+    if (_usesDeviceSession &&
         (url.scheme != 'https' ||
             !url.host.contains('.') ||
             url.host.endsWith('.localhost') ||
@@ -132,14 +142,14 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
         .timeout(const Duration(seconds: 30));
     final payload = bytes.takeBytes();
     if (response.statusCode != 200) {
-      if (session != null && response.statusCode == 401 && _deviceEnrollment) {
+      if (session != null && response.statusCode == 401 && _usesDeviceSession) {
         if (mounted) {
           _restorePending = false;
           _resetSession();
         }
         await _secureStorage.delete(key: _deviceSessionKey);
       } else if (session != null &&
-          !_deviceEnrollment &&
+          !_usesDeviceSession &&
           [401, 403].contains(response.statusCode) &&
           mounted) {
         _resetSession();
@@ -185,6 +195,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       );
     }
     FocusManager.instance.primaryFocus?.unfocus();
+    if (_demo) {
+      await _signInMapleGrove(mobile);
+      return;
+    }
     String? deviceSession;
     if (_deviceEnrollment) {
       final random = Random.secure();
@@ -233,6 +247,34 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
     _requester = verified['requester_id'] as String;
     await _load();
   });
+
+  Future<void> _signInMapleGrove(String loginId) async {
+    if (_password.text.isEmpty) {
+      throw const FormatException('Enter your password.');
+    }
+    final existing = await _secureStorage.read(key: _deviceSessionKey);
+    final random = Random.secure();
+    final token = existing != null && RegExp(r'^apgmp_[a-f0-9]{64}$').hasMatch(existing)
+        ? existing
+        : 'apgmp_${List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+    await _secureStorage.write(key: _deviceSessionKey, value: token);
+    try {
+      final result = await _json('password-sign-in', body: {
+        'login_id': loginId,
+        'password': _password.text,
+        'device_token': token,
+      });
+      if (!mounted) return;
+      _session = token;
+      _requester = result['requester_id'] as String;
+    } on FormatException {
+      await _secureStorage.delete(key: _deviceSessionKey);
+      rethrow;
+    } finally {
+      if (mounted) _password.clear();
+    }
+    await _load();
+  }
 
   Future<void> _restoreDeviceSession() => _run(() async {
     final token = await _secureStorage.read(key: _deviceSessionKey);

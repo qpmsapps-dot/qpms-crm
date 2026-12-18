@@ -171,6 +171,19 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ),
                               child: const Text('AP Gurukulam school sign-in'),
                             ),
+                          if (enableGurukulamRequester &&
+                              ClientAppConfig.isConfigured &&
+                              !auth.demoMode)
+                            TextButton(
+                              onPressed: auth.isLoading ? null : () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const GurukulamRequesterScreen(
+                                    mapleGrovePasswordDemo: true,
+                                  ),
+                                ),
+                              ),
+                              child: const Text('Maple Grove Demo'),
+                            ),
                         ],
                       ),
                     ),
