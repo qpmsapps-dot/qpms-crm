@@ -36,6 +36,11 @@ export default function GurukulamPilotPrincipal() {
       <form onSubmit={enroll} className="mt-3 space-y-3">
         <p className="text-sm text-slate-600">Link an existing phone-verified demo Auth account you control. This does not create an Auth account or send an SMS or email.</p>
         <label className="block text-sm font-semibold">
+          School
+          <input className="mt-1 block w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700"
+            value="Duppalavalasa, Srikakulam" readOnly />
+        </label>
+        <label className="block text-sm font-semibold">
           Demo Auth User UID
           <input className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" required
             autoComplete="off" spellCheck={false}
