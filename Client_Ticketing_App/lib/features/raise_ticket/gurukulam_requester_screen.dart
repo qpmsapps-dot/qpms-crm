@@ -18,9 +18,20 @@ const enableGurukulamRequester = bool.fromEnvironment(
   'ENABLE_GURUKULAM_TICKETING',
 );
 const _deviceEnrollment = ClientAppConfig.gurukulamDeviceEnrollment;
-const _monthlySupplies =
-    _deviceEnrollment &&
-    bool.fromEnvironment('ENABLE_GURUKULAM_MONTHLY_SUPPLIES');
+const _monthlySupplies = bool.fromEnvironment(
+  'ENABLE_GURUKULAM_MONTHLY_SUPPLIES',
+);
+const _clientReview = bool.fromEnvironment('ENABLE_GURUKULAM_CLIENT_REVIEW');
+
+enum _TicketTab {
+  open('Open Tickets', 'Open'),
+  pending('Awaiting Confirmation', 'To Confirm'),
+  closed('Closed Tickets', 'Closed');
+
+  const _TicketTab(this.label, this.chip);
+  final String label;
+  final String chip;
+}
 
 const _canvas = Color(0xffe6ecf4);
 const _ink = Color(0xff191b23);
@@ -78,6 +89,8 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   static const _secureStorage = FlutterSecureStorage();
   bool get _demo => widget.mapleGrovePasswordDemo;
   bool get _usesDeviceSession => _demo || _deviceEnrollment;
+  bool get _canReview => _usesDeviceSession && _clientReview;
+  _TicketTab _ticketTab = _TicketTab.open;
   String get _deviceSessionKey => _demo
       ? 'gurukulam.maple-grove-password.${ClientAppConfig.backendApiUrl}'
       : 'gurukulam.device-session.${ClientAppConfig.backendApiUrl}';
@@ -90,6 +103,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   Map<String, dynamic>? _receipt;
   Map<String, dynamic>? _detail;
   Future<Uint8List>? _detailPhoto;
+  Future<Uint8List>? _afterPhoto;
   String? _area;
   Uint8List? _photo;
   String? _photoName;
@@ -298,7 +312,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   });
 
   Future<void> _signOut() => _run(() async {
-    if (_deviceEnrollment) {
+    if (_usesDeviceSession) {
       await _json('sign-out', body: {});
       await _secureStorage.delete(key: _deviceSessionKey);
     }
@@ -311,9 +325,11 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       _requester = null;
       _school = null;
       _tickets.clear();
+      _ticketTab = _TicketTab.open;
       _supplyReviews.clear();
       _detail = null;
       _detailPhoto = null;
+      _afterPhoto = null;
       _receipt = null;
       _clearForm();
     });
@@ -345,8 +361,11 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       }
     }
     await _loadTickets();
-    if (_monthlySupplies && mounted) {
-      final supplies = await _json('supplies');
+    if (_ticketTab == _TicketTab.open &&
+        _monthlySupplies &&
+        _usesDeviceSession &&
+        mounted) {
+      final supplies = await _json(_canReview ? 'review/supplies' : 'supplies');
       if (!mounted) return;
       _supplyReviews
         ..clear()
@@ -370,7 +389,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
               month: review['month'] as String,
               submit: (status) async {
                 final result = await _json(
-                  'supplies',
+                  _canReview ? 'review/supplies' : 'supplies',
                   body: {'month': review['month'], 'status': status},
                 );
                 if (mounted) {
@@ -388,7 +407,9 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                         };
                       }
                     }
-                    if (ticket != null) _putOpenTicket(ticket);
+                    if (ticket != null && _ticketTab == _TicketTab.open) {
+                      _putOpenTicket(ticket);
+                    }
                   });
                 }
                 return result;
@@ -399,7 +420,12 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       );
 
   Future<void> _loadTickets({bool more = false}) async {
-    final result = await _json('tickets?offset=${more ? _tickets.length : 0}');
+    final offset = more ? _tickets.length : 0;
+    final result = await _json(
+      _ticketTab == _TicketTab.open
+          ? 'tickets?offset=$offset'
+          : 'review/history?tab=${_ticketTab.name}&offset=$offset',
+    );
     if (!mounted) return;
     final rows = (result['tickets'] as List).cast<Map<String, dynamic>>();
     if (!more) _tickets.clear();
@@ -408,6 +434,18 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
     );
     _hasMore = result['has_more'] == true;
   }
+
+  Future<void> _selectTicketTab(_TicketTab tab) => _run(() async {
+    if (_ticketTab == tab) return;
+    setState(() {
+      _ticketTab = tab;
+      _tickets.clear();
+      _hasMore = false;
+      _receipt = null;
+      _scrollToTop();
+    });
+    await _load();
+  });
 
   Future<void> _pick(ImageSource source) async {
     final file = await _picker.pickImage(
@@ -483,14 +521,122 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
 
   Future<void> _open(Map<String, dynamic> row) => _run(() async {
     final id = row['id'];
-    final result = await _json('tickets/$id');
+    final result = await _json(
+      _canReview ? 'review/tickets/$id' : 'tickets/$id',
+    );
     if (!mounted) return;
     _detail = result['ticket'] as Map<String, dynamic>;
     _detailPhoto = _detail!['has_before'] == true
-        ? _request('tickets/$id/evidence/before')
+        ? _request(
+            _canReview
+                ? 'review/tickets/$id/photo/before'
+                : 'tickets/$id/evidence/before',
+          )
+        : null;
+    _afterPhoto = _canReview && _detail!['has_after'] == true
+        ? _request('review/tickets/$id/photo/after')
         : null;
     _scrollToTop();
   });
+
+  Future<void> _confirmClosure(Map<String, dynamic> ticket) async {
+    if (_busy || ticket['awaiting_confirmation'] != true) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Confirm Closure'),
+        content: const Text(
+          'Does the completion photo show that the issue is resolved?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Confirm Closure'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _run(() async {
+      final result = await _json(
+        'review/tickets/${ticket['id']}/confirm',
+        body: {},
+      );
+      if (!mounted) return;
+      final updated = result['ticket'] as Map<String, dynamic>;
+      if (updated['requester_confirmed_at'] == null) {
+        throw const FormatException(
+          'Closure could not be confirmed. Try again.',
+        );
+      }
+      _detail = updated;
+      await _loadTickets();
+    });
+  }
+
+  void _showPhoto(String label, Uint8List data) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(title: Text(label)),
+          body: Center(
+            child: InteractiveViewer(
+              maxScale: 5,
+              child: Image.memory(
+                data,
+                fit: BoxFit.contain,
+                semanticLabel: label,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ticketPhoto(String label, Future<Uint8List> photo) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 8,
+    children: [
+      Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+      FutureBuilder<Uint8List>(
+        future: photo,
+        builder: (_, snapshot) {
+          final data = snapshot.data;
+          if (data == null) {
+            return Text(
+              snapshot.hasError
+                  ? 'Could not load the photo.'
+                  : 'Loading photo…',
+            );
+          }
+          return InkWell(
+            onTap: () => _showPhoto(label, data),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.memory(
+                    data,
+                    height: 180,
+                    fit: BoxFit.cover,
+                    semanticLabel: label,
+                  ),
+                ),
+                const Text('Tap to view photo'),
+              ],
+            ),
+          );
+        },
+      ),
+    ],
+  );
 
   Future<void> _cancel() async {
     final ticket = _detail;
@@ -526,6 +672,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       if (_receipt?['id'] == id) _receipt = null;
       _detail = null;
       _detailPhoto = null;
+      _afterPhoto = null;
       _scrollToTop();
       await _loadTickets();
     });
@@ -536,6 +683,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       _creating = false;
       _detail = null;
       _detailPhoto = null;
+      _afterPhoto = null;
       _error = null;
       _scrollToTop();
     });
@@ -544,6 +692,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   @override
   void dispose() {
     _mobile.dispose();
+    _password.dispose();
     _issue.dispose();
     _scroll.dispose();
     _http.close(force: true);
@@ -572,10 +721,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                       : null,
                   title: inList
                       ? _RequesterHeader(
-                          title: 'Open Tickets',
+                          title: _ticketTab.label,
                           school: _school?['name'] as String?,
                         )
-                      : Text(_creating ? 'Create Ticket' : 'Open Tickets'),
+                      : Text(_creating ? 'Create Ticket' : 'Ticket Details'),
                   actions: [
                     if (detail?['status'] == 'open')
                       PopupMenuButton<String>(
@@ -629,22 +778,6 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                   ),
                 )
               : null,
-          floatingActionButton: inList && _school != null
-              ? FloatingActionButton.extended(
-                  backgroundColor: _blue,
-                  foregroundColor: Colors.white,
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                          _creating = true;
-                          _receipt = null;
-                          _error = null;
-                          _scrollToTop();
-                        }),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create Ticket'),
-                )
-              : null,
           body: SafeArea(
             child: RefreshIndicator(
               onRefresh: () async {
@@ -653,12 +786,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
               child: ListView(
                 controller: _scroll,
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  signedIn ? 16 : 56,
-                  16,
-                  inList ? 90 : 28,
-                ),
+                padding: EdgeInsets.fromLTRB(16, signedIn ? 16 : 56, 16, 28),
                 children: [
                   if (_busy) const LinearProgressIndicator(),
                   if (_error != null)
@@ -732,8 +860,12 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           ],
           textInputAction: _demo ? TextInputAction.next : TextInputAction.done,
           decoration: InputDecoration(
-            labelText: _demo ? 'Mobile Number or Demo ID' : 'Registered Mobile Number',
-            hintText: _demo ? 'Enter 10-digit demo ID' : 'Enter 10-digit mobile number',
+            labelText: _demo
+                ? 'Mobile Number or Demo ID'
+                : 'Registered Mobile Number',
+            hintText: _demo
+                ? 'Enter 10-digit demo ID'
+                : 'Enter 10-digit mobile number',
           ),
           onSubmitted: (_) {
             if (_demo) {
@@ -765,6 +897,22 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   );
 
   List<Widget> _list() => [
+    if (_canReview)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final tab in _TicketTab.values)
+              ChoiceChip(
+                label: Text(tab.chip),
+                selected: _ticketTab == tab,
+                onSelected: _busy ? null : (_) => _selectTicketTab(tab),
+              ),
+          ],
+        ),
+      ),
     if (_receipt != null)
       _Panel(
         child: ListTile(
@@ -773,13 +921,22 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           subtitle: const Text('Visible in Open Tickets below.'),
         ),
       ),
-    for (final review in _supplyReviews)
+    for (final review
+        in (_ticketTab == _TicketTab.open
+            ? _supplyReviews
+            : <Map<String, dynamic>>[]))
       _SuppliesTile(
         review: review,
         onReview: _busy ? null : () => _reviewSupplies(review),
       ),
     if (_tickets.isEmpty && !_busy)
-      const _Panel(child: Text('No open tickets.')),
+      _Panel(
+        child: Text(switch (_ticketTab) {
+          _TicketTab.open => 'No open tickets.',
+          _TicketTab.pending => 'No tickets are awaiting your confirmation.',
+          _TicketTab.closed => 'No closed tickets yet.',
+        }),
+      ),
     for (final ticket in _tickets)
       _Panel(
         child: InkWell(
@@ -801,7 +958,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                       ),
                     ),
                   ),
-                  _Status(ticket),
+                  if (ticket['awaiting_confirmation'] != true) _Status(ticket),
                   const SizedBox(width: 8),
                   Text(
                     _age(ticket['created_at']),
@@ -809,6 +966,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                   ),
                 ],
               ),
+              if (ticket['awaiting_confirmation'] == true) _Status(ticket),
               Text(
                 '${ticket['area']}',
                 style: const TextStyle(fontWeight: FontWeight.w600),
@@ -827,6 +985,22 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       TextButton(
         onPressed: _busy ? null : () => _run(() => _loadTickets(more: true)),
         child: const Text('Load more'),
+      ),
+    if (_ticketTab == _TicketTab.open && _school != null)
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                  _creating = true;
+                  _receipt = null;
+                  _error = null;
+                  _scrollToTop();
+                }),
+          icon: const Icon(Icons.add),
+          label: const Text('Create Ticket'),
+        ),
       ),
   ];
 
@@ -899,44 +1073,89 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
             'Issue Photo *',
             style: TextStyle(fontWeight: FontWeight.w800),
           ),
-          if (_photo != null) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Image.memory(_photo!, height: 130, fit: BoxFit.cover),
-            ),
-            Text(
-              _photoName ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const Text('Ready to submit'),
-          ],
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() => _pick(ImageSource.camera)),
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  label: Text(_photo == null ? 'Camera' : 'Retake'),
+          if (_photo != null)
+            Row(
+              spacing: 12,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.memory(
+                    _photo!,
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.cover,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() => _pick(ImageSource.gallery)),
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: Text(_photo == null ? 'Gallery' : 'Replace'),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _photoName ?? 'Issue photo',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const Text('Ready to submit'),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+                TextButton(
+                  onPressed: _busy ? null : _chooseReplacement,
+                  child: const Text('Replace'),
+                ),
+              ],
+            )
+          else
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _pick(ImageSource.camera)),
+                    icon: const Icon(Icons.photo_camera_outlined),
+                    label: const Text('Camera'),
+                  ),
+                ),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _pick(ImageSource.gallery)),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('Gallery'),
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );
+  }
+
+  Future<void> _chooseReplacement() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Camera'),
+              onTap: () => Navigator.pop(sheet, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Gallery'),
+              onTap: () => Navigator.pop(sheet, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source != null && mounted) await _run(() => _pick(source));
   }
 
   Widget _ticketDetail(Map<String, dynamic> ticket) => _Panel(
@@ -964,17 +1183,15 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         Text('${ticket['issue']}'),
-        if (_detailPhoto != null)
-          FutureBuilder<Uint8List>(
-            future: _detailPhoto,
-            builder: (_, snapshot) => snapshot.hasData
-                ? Image.memory(snapshot.data!, semanticLabel: 'Reported Photo')
-                : Text(
-                    snapshot.hasError
-                        ? 'Could not load the photo.'
-                        : 'Loading photo…',
-                  ),
+        if (_detailPhoto != null) _ticketPhoto('Reported Photo', _detailPhoto!),
+        if (_afterPhoto != null) _ticketPhoto('Completion Photo', _afterPhoto!),
+        if (ticket['awaiting_confirmation'] == true)
+          FilledButton(
+            onPressed: _busy ? null : () => _confirmClosure(ticket),
+            child: const Text('Confirm Closure'),
           ),
+        if (ticket['requester_confirmed_at'] != null)
+          const Text('Closure confirmed.'),
       ],
     ),
   );
@@ -1103,12 +1320,14 @@ class _Status extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = ticket['status'];
-    final label = switch (status) {
-      'accepted' => 'In Progress',
-      'closed' => 'Closed',
-      'cancelled' => 'Cancelled',
-      _ => ticket['unassigned_reason'] != null ? 'Unassigned' : 'Open',
-    };
+    final label = ticket['awaiting_confirmation'] == true
+        ? 'Awaiting Confirmation'
+        : switch (status) {
+            'accepted' => 'In Progress',
+            'closed' => 'Closed',
+            'cancelled' => 'Cancelled',
+            _ => ticket['unassigned_reason'] != null ? 'Unassigned' : 'Open',
+          };
     final isOpen = label == 'Open';
     return DecoratedBox(
       decoration: BoxDecoration(

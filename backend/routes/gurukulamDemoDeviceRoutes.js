@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { photoForStorage } from './gurukulamTicketRoutes.js';
+import { mountGurukulamClientReview } from './gurukulamClientReview.js';
 
 const CODE = /^apg_demo_[a-f0-9]{64}$/;
 const PASSWORD_DEVICE = /^apgmp_[a-f0-9]{64}$/;
@@ -41,6 +42,22 @@ export function createGurukulamDemoDeviceRouter({ serviceClient, config, passwor
     }
     return res.status(503).json({message:'Maple Grove sign-in or ticketing is temporarily unavailable.'});
   };
+  mountGurukulamClientReview(router, '/principal', {
+    serviceClient,
+    authorize(req, res) {
+      if (!passwordEnabled()) {
+        res.status(404).json({ message: 'Maple Grove password sign-in is not enabled.' });
+        return null;
+      }
+      const token = pwBearer(req);
+      if (!token || !PASSWORD_DEVICE.test(token)) {
+        res.status(401).json({ message: 'Sign in again.' });
+        return null;
+      }
+      return { p_mode: 'demo', p_device: digest(token), p_pilot: config.pilot, p_expected_fo: config.fo };
+    },
+    onError: safeError,
+  });
   const principalCall = async (req,res,action,fields={},photo=false) => {
     if (!passwordEnabled()) return res.status(404).json({message:'Maple Grove password sign-in is not enabled.'});
     const token = pwBearer(req);
@@ -143,3 +160,4 @@ export function createGurukulamDemoDeviceRouter({ serviceClient, config, passwor
   });
   return router;
 }
+

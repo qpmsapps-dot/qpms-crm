@@ -17,6 +17,18 @@ class _AppClient extends Fake implements HttpClient {
   String supplyStatus = 'pending';
   Map<String, dynamic>? supplyTicket;
   Map<String, dynamic>? regularTicket;
+  bool closureConfirmed = false;
+  Map<String, dynamic> get closedTicket => {
+    'id': 'fixture-closed',
+    'reference': 'FIXTURE-003',
+    'school': 'Maple Grove Demo School',
+    'status': 'closed',
+    'area': 'School Building',
+    'issue': 'Resolved issue',
+    'has_after': true,
+    'awaiting_confirmation': !closureConfirmed,
+    'requester_confirmed_at': closureConfirmed ? '2027-01-01T00:00:00Z' : null,
+  };
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
@@ -66,6 +78,27 @@ class _AppClient extends Fake implements HttpClient {
           'issue': json['issue'],
         };
         return {'ticket': regularTicket};
+      }
+      if (path == 'history') {
+        expect(url.pathSegments, contains('review'));
+        final tag = url.queryParameters['tab'];
+        return {
+          'tickets': [
+            if (closureConfirmed ? tag == 'closed' : tag == 'pending')
+              closedTicket,
+          ],
+          'has_more': false,
+        };
+      }
+      if (path == 'fixture-closed') return {'ticket': closedTicket};
+      if (path == 'after')
+        return base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        );
+      if (path == 'confirm') {
+        expect(method, 'POST');
+        closureConfirmed = true;
+        return {'ticket': closedTicket};
       }
       return switch (path) {
         'session' => {'requester_id': 'maple-grove-principal'},
@@ -129,8 +162,7 @@ class _Headers extends Fake implements HttpHeaders {
 
 class _AppRequest extends Fake implements HttpClientRequest {
   _AppRequest(this.respond);
-  final Map<String, dynamic> Function(Map<String, dynamic>, Map<String, Object>)
-  respond;
+  final Object Function(Map<String, dynamic>, Map<String, Object>) respond;
 
   @override
   final _Headers headers = _Headers();
@@ -151,7 +183,7 @@ class _AppRequest extends Fake implements HttpClientRequest {
 
 class _AppResponse extends Stream<List<int>> implements HttpClientResponse {
   _AppResponse(this.body);
-  final Map<String, dynamic> body;
+  final Object body;
 
   @override
   int get statusCode => 200;
@@ -162,12 +194,15 @@ class _AppResponse extends Stream<List<int>> implements HttpClientResponse {
     Function? onError,
     void Function()? onDone,
     bool? cancelOnError,
-  }) => Stream.value(utf8.encode(jsonEncode(body))).listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
+  }) =>
+      Stream.value(
+        body is List<int> ? body as List<int> : utf8.encode(jsonEncode(body)),
+      ).listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -283,6 +318,55 @@ void main() {
       }, createHttpClient: (_) => client);
     },
     skip: !enrollment,
+  );
+
+  const review = bool.fromEnvironment('ENABLE_GURUKULAM_CLIENT_REVIEW');
+  testWidgets(
+    'Maple Grove password uses the same review screens and submits confirmation',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+      final client = _AppClient();
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: GurukulamRequesterScreen(mapleGrovePasswordDemo: true),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Mobile Number or Demo ID'),
+          '0000000001',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('maple-grove-password')),
+          'fixture-password',
+        );
+        await tester.tap(find.text('Sign In'));
+        await tester.pumpAndSettle();
+        expect(find.text('Open Tickets'), findsOneWidget);
+        if (supplies) expect(find.text('Review Supplies'), findsOneWidget);
+        await tester.tap(find.widgetWithText(ChoiceChip, 'To Confirm'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('FIXTURE-003'));
+        await tester.pumpAndSettle();
+        expect(find.text('Completion Photo'), findsOneWidget);
+        final confirm = find.widgetWithText(FilledButton, 'Confirm Closure');
+        await tester.ensureVisible(confirm);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(find.text('Closure confirmed.'), findsOneWidget);
+        expect(client.closureConfirmed, true);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Closed'));
+        await tester.pumpAndSettle();
+        expect(find.text('FIXTURE-003'), findsOneWidget);
+      }, createHttpClient: (_) => client);
+    },
+    skip: !review,
   );
 
   for (final reportMissingFirst in [false, true]) {
