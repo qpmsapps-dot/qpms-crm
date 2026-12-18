@@ -1,4 +1,5 @@
 import GurukulamPrincipalBulkDraft from './GurukulamPrincipalBulkDraft.jsx';
+import GurukulamClientPerson from './GurukulamClientPerson.jsx';
 import {RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES,retailMisAssignableStates,retailMisState,retailOosState} from '../../../backend/shared/retailMisAccess.js';
 import {authenticatedApiRequest} from '../../services/api.js';
 import { X } from 'lucide-react';
@@ -905,6 +906,36 @@ export default function UserFormDrawer({
     await onSave(payload);
   }
 
+  const showGurukulamTab = mode === 'add' && allowGurukulamDraftImport &&
+    import.meta.env.VITE_ENABLE_GURUKULAM_PRINCIPAL_ENROLLMENT_UI === 'true';
+  const isGurukulamContact = showGurukulamTab && values.user_type === 'gurukulam_contact';
+  const inviteTypeOptions = showGurukulamTab
+    ? [...userTypeOptions, { value: 'gurukulam_contact', label: 'Gurukulam Client Person' }]
+    : userTypeOptions;
+  const renderInviteTypes = (saving = busy) => (
+    <>
+      <h3 className="text-sm font-bold text-slate-950">Who are you creating?</h3>
+                <div className={`mt-3 grid gap-2 ${showGurukulamTab ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                  {inviteTypeOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={values.user_type === option.value}
+                      disabled={saving}
+                      onClick={() => update('user_type', option.value)}
+                      className={`rounded-xl border px-4 py-3 text-left text-sm font-black ${
+                        values.user_type === option.value
+                          ? 'border-qpms-500 bg-qpms-50 text-qpms-800'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+    </>
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30">
       <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white shadow-2xl">
@@ -916,7 +947,9 @@ export default function UserFormDrawer({
             <p className="text-sm font-semibold text-slate-500">
               {mode === 'edit'
                 ? 'Updates the profile and linked Supabase Auth metadata.'
-                : values.user_type === 'nims_contact'
+                : isGurukulamContact
+                  ? 'Registers a Gurukulam client person for one school.'
+                  : values.user_type === 'nims_contact'
                   ? 'Registers a NIMS client-side person by mobile number. No Supabase login is created.'
                   : 'Creates the profile and sends a Supabase password setup invite.'}
             </p>
@@ -926,7 +959,9 @@ export default function UserFormDrawer({
           </button>
         </div>
 
-        <form onSubmit={submit} className="space-y-5 p-5">
+        {isGurukulamContact ? (
+          <GurukulamClientPerson renderInviteTypes={renderInviteTypes} onClose={onClose} />
+        ) : <form onSubmit={submit} className="space-y-5 p-5">
           {serverError ? (
             <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">
               {serverError}
@@ -940,23 +975,7 @@ export default function UserFormDrawer({
           {mode === 'add' ? (
             <>
               <section className="rounded-xl border border-slate-200 p-4">
-                <h3 className="text-sm font-bold text-slate-950">Who are you creating?</h3>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {userTypeOptions.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => update('user_type', option.value)}
-                      className={`rounded-xl border px-4 py-3 text-left text-sm font-black ${
-                        values.user_type === option.value
-                          ? 'border-qpms-500 bg-qpms-50 text-qpms-800'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
+                {renderInviteTypes()}
                 <h3 className="mt-5 text-sm font-bold text-slate-950">Basic Details</h3>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   {values.user_type !== 'nims_contact' ? (
@@ -1288,7 +1307,7 @@ export default function UserFormDrawer({
               {busy ? 'Saving...' : mode === 'edit' ? 'Save Changes' : values.user_type === 'nims_contact' ? 'Register Person' : profileOnlyMd ? 'Create MD Profile' : 'Invite User'}
             </button>
           </div>
-        </form>
+        </form>}
         {mode === 'add' && allowGurukulamDraftImport && (
           <div className="border-t border-slate-200 px-6 py-4"><GurukulamPrincipalBulkDraft busy={busy} /></div>
         )}

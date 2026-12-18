@@ -54,7 +54,14 @@ async function photoForStorage(value, required = false) {
   }
 }
 
-export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAuth, pilotSchool }) {
+const DEVICE_SESSION = /^apgd_[0-9a-f]{64}$/;
+
+export function createGurukulamTicketRouter({
+  anonClient, serviceClient, phoneAuth, pilotSchool, deviceEnrollment = false,
+}) {
+  if (deviceEnrollment && !pilotSchool) {
+    throw new Error('Gurukulam device enrollment requires a configured pilot school.');
+  }
   const router = express.Router();
   async function requesterAuth(action, phone = null, actor = null, token = null) {
     const result = await serviceClient.rpc('gurukulam_requester_auth', {
@@ -64,8 +71,35 @@ export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAu
     return result.data && (!pilotSchool || result.data.school_code === pilotSchool) ? result.data : null;
   }
 
+  async function requesterDevice(action, token, phone = null, code = null) {
+    const { data, error } = await serviceClient.rpc('gurukulam_requester_device', {
+      action, pilot_school: pilotSchool, session_digest: hashToken(token),
+      registered_phone: phone, enrollment_digest: code === null ? null : hashToken(code),
+    });
+    if (error) {
+      throw Object.assign(new Error('Device enrollment is temporarily unavailable.'), { status: 503 });
+    }
+    return data?.school_code === pilotSchool ? data : null;
+  }
+
+  router.post('/requester/enroll', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!deviceEnrollment) return res.status(404).json({ message: 'Device enrollment is unavailable.' });
+    if (!serviceClient) return res.status(503).json({ message: 'Device enrollment is temporarily unavailable.' });
+    const { mobile, code, device_session } = req.body ?? {};
+    const phone = schoolPhone(mobile);
+    if (!phone || typeof code !== 'string' || !/^[0-9a-f]{32}$/i.test(code) ||
+      typeof device_session !== 'string' || !DEVICE_SESSION.test(device_session)) {
+      throw invalid('Enter the enrollment code supplied by your administrator.');
+    }
+    const access = await requesterDevice('enroll', device_session, phone, code.toLowerCase());
+    if (!access) return res.status(401).json({ message: 'The enrollment code is invalid, expired or already used.' });
+    res.json({ requester_id: access.auth_user_id });
+  });
+
   router.post('/requester/sign-in', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
+    if (deviceEnrollment) return res.status(403).json({ message: 'Use device enrollment to sign in.' });
     const phone = schoolPhone(req.body?.mobile);
     if (!phoneAuth || !serviceClient) {
       return res.status(503).json({ message: 'School sign-in is temporarily unavailable.' });
@@ -82,6 +116,7 @@ export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAu
 
   router.post('/requester/verify', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
+    if (deviceEnrollment) return res.status(403).json({ message: 'Use device enrollment to sign in.' });
     const phone = schoolPhone(req.body?.mobile);
     const code = req.body?.code;
     if (!phoneAuth || !serviceClient) {
@@ -114,11 +149,14 @@ export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAu
       return response.status(503).json({ message: 'AP Gurukulam ticketing is unavailable.' });
     }
     if (request.params.surface === 'requester') {
-      const access = /^apg_[0-9a-f]{64}$/.test(bearer[1])
-        ? await requesterAuth('session', null, null, bearer[1]) : null;
+      const token = bearer[1];
+      const access = deviceEnrollment
+        ? (DEVICE_SESSION.test(token) ? await requesterDevice('session', token) : null)
+        : (/^apg_[0-9a-f]{64}$/.test(token) ? await requesterAuth('session', null, null, token) : null);
       if (!access) return response.status(401).json({ message: 'Sign in again to access AP Gurukulam.' });
       request.gurukulamActorId = access.auth_user_id;
       request.gurukulamRequesterSchool = access.school_code;
+      if (deviceEnrollment) request.gurukulamDeviceSession = token;
       return next();
     }
     const { data, error } = await anonClient.auth.getUser(bearer[1]);
@@ -133,18 +171,26 @@ export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAu
   });
 
   async function invoke(request, operation, input = {}) {
-    const { data, error } = await serviceClient.rpc('gurukulam_ticket_api', {
-      actor_id: request.gurukulamActorId,
-      surface: request.params.surface,
-      operation,
-      input: {
-        ...input,
-        pilot_school: pilotSchool ?? null,
-        ...(request.params.surface === 'requester' && { session_school: request.gurukulamRequesterSchool }),
-      },
-    });
+    const { data, error } = request.gurukulamDeviceSession
+      ? await serviceClient.rpc('gurukulam_device_ticket_api', {
+        pilot_school: pilotSchool, session_digest: hashToken(request.gurukulamDeviceSession), operation, input,
+      })
+      : await serviceClient.rpc('gurukulam_ticket_api', {
+        actor_id: request.gurukulamActorId,
+        surface: request.params.surface,
+        operation,
+        input: {
+          ...input,
+          pilot_school: pilotSchool ?? null,
+          ...(request.params.surface === 'requester' && { session_school: request.gurukulamRequesterSchool }),
+        },
+      });
+    return ticketData({ data, error }, operation);
+  }
+
+  function ticketData({ data, error }, operation) {
     if (error) {
-      if (/^PT(?:400|403|404|409)$/.test(error.code || '')) {
+      if (/^PT(?:400|401|403|404|409)$/.test(error.code || '')) {
         throw Object.assign(new Error(error.message), { status: Number(error.code.slice(2)) });
       }
       console.error('AP Gurukulam database request failed', { operation, code: error.code });
@@ -152,6 +198,36 @@ export function createGurukulamTicketRouter({ anonClient, serviceClient, phoneAu
     }
     return data;
   }
+
+  router.get('/requester/session', (req, res) => {
+    if (!deviceEnrollment) return res.status(404).json({ message: 'Device enrollment is unavailable.' });
+    res.json({ requester_id: req.gurukulamActorId });
+  });
+  router.post('/requester/sign-out', async (req, res) => {
+    if (!deviceEnrollment) return res.status(404).json({ message: 'Device enrollment is unavailable.' });
+    await requesterDevice('sign-out', req.gurukulamDeviceSession);
+    res.json({ signed_out: true });
+  });
+
+  async function supplies(req, res, action, input = {}) {
+    if (!req.gurukulamDeviceSession) {
+      return res.status(403).json({ message: 'Device enrollment is required for monthly supplies.' });
+    }
+    const result = await serviceClient.rpc('gurukulam_requester_supplies', {
+      pilot_school: pilotSchool, session_digest: hashToken(req.gurukulamDeviceSession),
+      action, ...input,
+    });
+    res.json(ticketData(result, 'supplies'));
+  }
+  router.get('/requester/supplies', (req, res) => supplies(req, res, 'list'));
+  router.post('/requester/supplies', (req, res) => {
+    const { month, status } = req.body ?? {};
+    if (typeof month !== 'string' || !/^[1-9]\d{3}-(0[1-9]|1[0-2])-01$/.test(month) ||
+        !['received', 'not_received'].includes(status)) {
+      throw invalid('Choose a supplies status for an available month.');
+    }
+    return supplies(req, res, 'submit', { supply_month: month, decision: status });
+  });
 
   router.get('/:surface/access', async (req, res) => res.json(await invoke(req, 'access')));
   router.get('/:surface/schools', async (req, res) => res.json({ schools: await invoke(req, 'schools') }));

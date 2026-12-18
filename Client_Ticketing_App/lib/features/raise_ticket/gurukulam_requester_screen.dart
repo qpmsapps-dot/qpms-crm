@@ -6,18 +6,54 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/app_config.dart';
 
+part 'gurukulam_supplies.dart';
+
 const enableGurukulamRequester = bool.fromEnvironment(
   'ENABLE_GURUKULAM_TICKETING',
 );
+const _deviceEnrollment = ClientAppConfig.gurukulamDeviceEnrollment;
+const _monthlySupplies =
+    _deviceEnrollment &&
+    bool.fromEnvironment('ENABLE_GURUKULAM_MONTHLY_SUPPLIES');
 
 const _canvas = Color(0xffe6ecf4);
 const _ink = Color(0xff191b23);
 const _blue = Color(0xff004ac6);
+const _surface = Color(0xffedf2f8);
+const _muted = Color(0xff434655);
+
+final _requesterTheme = ThemeData(
+  colorScheme: ColorScheme.fromSeed(seedColor: _blue, primary: _blue),
+  scaffoldBackgroundColor: _canvas,
+  appBarTheme: const AppBarTheme(
+    backgroundColor: _surface,
+    foregroundColor: _ink,
+    scrolledUnderElevation: 0,
+    shape: Border(bottom: BorderSide(color: Colors.white)),
+  ),
+  filledButtonTheme: FilledButtonThemeData(
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(0, 54),
+      disabledBackgroundColor: const Color(0xffdce4ef),
+      disabledForegroundColor: _muted,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+  ),
+  inputDecorationTheme: const InputDecorationTheme(
+    filled: true,
+    fillColor: Color(0xffdce4ef),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.all(Radius.circular(12)),
+      borderSide: BorderSide.none,
+    ),
+  ),
+);
 
 class GurukulamRequesterScreen extends StatefulWidget {
   const GurukulamRequesterScreen({super.key});
@@ -33,10 +69,15 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   final _issue = TextEditingController();
   final _scroll = ScrollController();
   final _picker = ImagePicker();
+  static const _secureStorage = FlutterSecureStorage();
+  static const _deviceSessionKey =
+      'gurukulam.device-session.${ClientAppConfig.backendApiUrl}';
+  bool _restorePending = _deviceEnrollment;
   String? _session;
   String? _requester;
   Map<String, dynamic>? _school;
   final _tickets = <Map<String, dynamic>>[];
+  final _supplyReviews = <Map<String, dynamic>>[];
   Map<String, dynamic>? _receipt;
   Map<String, dynamic>? _detail;
   Future<Uint8List>? _detailPhoto;
@@ -49,14 +90,35 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   bool _busy = false;
   bool _hasMore = false;
 
-  Future<Uint8List> _request(String path, {Map<String, dynamic>? body}) async {
-    final root = ClientAppConfig.backendApiUrl.replaceFirst(RegExp(r'/+$'), '');
+  @override
+  void initState() {
+    super.initState();
+    if (_deviceEnrollment) unawaited(_restoreDeviceSession());
+  }
+
+  Future<Uint8List> _request(
+    String path, {
+    Map<String, dynamic>? body,
+    String? accessToken,
+  }) async {
+    final root = ClientAppConfig.backendApiUrl.replaceFirst(
+      RegExp(r'/+$'),
+      '',
+    );
     final url = Uri.parse(
       '$root/api/client-ticketing/gurukulam/requester/$path',
     );
+    if (_deviceEnrollment &&
+        (url.scheme != 'https' ||
+            !url.host.contains('.') ||
+            url.host.endsWith('.localhost') ||
+            InternetAddress.tryParse(url.host) != null ||
+            url.userInfo.isNotEmpty)) {
+      throw const FormatException('An HTTPS ticketing API is required.');
+    }
     final request = await _http.openUrl(body == null ? 'GET' : 'POST', url);
     request.followRedirects = false;
-    final session = _session;
+    final session = accessToken ?? _session;
     if (session != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $session');
     }
@@ -70,7 +132,14 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
         .timeout(const Duration(seconds: 30));
     final payload = bytes.takeBytes();
     if (response.statusCode != 200) {
-      if (session != null &&
+      if (session != null && response.statusCode == 401 && _deviceEnrollment) {
+        if (mounted) {
+          _restorePending = false;
+          _resetSession();
+        }
+        await _secureStorage.delete(key: _deviceSessionKey);
+      } else if (session != null &&
+          !_deviceEnrollment &&
           [401, 403].contains(response.statusCode) &&
           mounted) {
         _resetSession();
@@ -86,7 +155,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   Future<Map<String, dynamic>> _json(
     String path, {
     Map<String, dynamic>? body,
-  }) async => jsonDecode(utf8.decode(await _request(path, body: body)));
+    String? accessToken,
+  }) async => jsonDecode(
+    utf8.decode(await _request(path, body: body, accessToken: accessToken)),
+  );
 
   Future<void> _run(Future<void> Function() task) async {
     if (_busy) return;
@@ -113,20 +185,76 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       );
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    await _json('sign-in', body: {'mobile': mobile});
+    String? deviceSession;
+    if (_deviceEnrollment) {
+      final random = Random.secure();
+      final hex = List.generate(
+        32,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      deviceSession = 'apgd_$hex';
+    } else {
+      await _json('sign-in', body: {'mobile': mobile});
+    }
     if (!mounted) return;
     final verified = await showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _VerificationDialog(
-        verify: (code) =>
-            _json('verify', body: {'mobile': mobile, 'code': code}),
+        deviceEnrollment: _deviceEnrollment,
+        verify: (code) async {
+          if (deviceSession == null) {
+            return _json('verify', body: {'mobile': mobile, 'code': code});
+          }
+          // Save before sending so an interrupted response can be recovered.
+          await _secureStorage.write(
+            key: _deviceSessionKey,
+            value: deviceSession,
+          );
+          return _json(
+            'enroll',
+            body: {
+              'mobile': mobile,
+              'code': code,
+              'device_session': deviceSession,
+            },
+          );
+        },
       ),
     );
-    if (!mounted || verified == null) return;
-    _session = verified['token'] as String;
+    if (verified == null) {
+      if (deviceSession != null) {
+        await _secureStorage.delete(key: _deviceSessionKey);
+      }
+      return;
+    }
+    if (!mounted) return;
+    _session = deviceSession ?? verified['token'] as String;
     _requester = verified['requester_id'] as String;
     await _load();
+  });
+
+  Future<void> _restoreDeviceSession() => _run(() async {
+    final token = await _secureStorage.read(key: _deviceSessionKey);
+    if (!mounted) return;
+    if (token == null) {
+      _restorePending = false;
+      return;
+    }
+    final verified = await _json('session', accessToken: token);
+    if (!mounted) return;
+    _restorePending = false;
+    _session = token;
+    _requester = verified['requester_id'] as String;
+    await _load();
+  });
+
+  Future<void> _signOut() => _run(() async {
+    if (_deviceEnrollment) {
+      await _json('sign-out', body: {});
+      await _secureStorage.delete(key: _deviceSessionKey);
+    }
+    if (mounted) _resetSession();
   });
 
   void _resetSession() {
@@ -135,6 +263,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       _requester = null;
       _school = null;
       _tickets.clear();
+      _supplyReviews.clear();
       _detail = null;
       _detailPhoto = null;
       _receipt = null;
@@ -161,10 +290,65 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       if (_receipt != null) {
         await prefs.remove(_pendingKey);
         _requestId = null;
+        if (_deviceEnrollment &&
+            !['open', 'accepted'].contains(_receipt?['status'])) {
+          _receipt = null;
+        }
       }
     }
     await _loadTickets();
+    if (_monthlySupplies && mounted) {
+      final supplies = await _json('supplies');
+      if (!mounted) return;
+      _supplyReviews
+        ..clear()
+        ..addAll((supplies['reviews'] as List).cast<Map<String, dynamic>>());
+    }
   }
+
+  void _putOpenTicket(Map<String, dynamic> ticket) {
+    if (!['open', 'accepted'].contains(ticket['status'])) return;
+    _tickets.removeWhere((row) => row['id'] == ticket['id']);
+    _tickets.insert(0, ticket);
+  }
+
+  Future<void> _reviewSupplies(Map<String, dynamic> review) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => Theme(
+            data: _requesterTheme,
+            child: _SuppliesScreen(
+              school: _school!['name'] as String,
+              month: review['month'] as String,
+              submit: (status) async {
+                final result = await _json(
+                  'supplies',
+                  body: {'month': review['month'], 'status': status},
+                );
+                if (mounted) {
+                  setState(() {
+                    final index = _supplyReviews.indexOf(review);
+                    final ticket = result['ticket'] as Map<String, dynamic>?;
+                    if (index >= 0) {
+                      if (result['status'] == 'received') {
+                        _supplyReviews.removeAt(index);
+                      } else {
+                        _supplyReviews[index] = {
+                          'month': result['month'],
+                          'status': result['status'],
+                          'reference': ticket?['reference'],
+                        };
+                      }
+                    }
+                    if (ticket != null) _putOpenTicket(ticket);
+                  });
+                }
+                return result;
+              },
+            ),
+          ),
+        ),
+      );
 
   Future<void> _loadTickets({bool more = false}) async {
     final result = await _json('tickets?offset=${more ? _tickets.length : 0}');
@@ -226,11 +410,9 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           );
     if (!mounted) return;
     final ticket = result['ticket'] as Map<String, dynamic>;
-    _receipt = ticket;
-    if (['open', 'accepted'].contains(ticket['status'])) {
-      _tickets.removeWhere((row) => row['id'] == ticket['id']);
-      _tickets.insert(0, ticket);
-    }
+    final open = ['open', 'accepted'].contains(ticket['status']);
+    _receipt = !_deviceEnrollment || open ? ticket : null;
+    _putOpenTicket(ticket);
     await prefs.remove(_pendingKey);
     if (!mounted) return;
     _clearForm();
@@ -326,124 +508,139 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
     final detail = _detail;
     final inList = signedIn && !_creating && detail == null;
     return Theme(
-      data: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: _blue),
-        scaffoldBackgroundColor: _canvas,
-        inputDecorationTheme: const InputDecorationTheme(
-          filled: true,
-          fillColor: Color(0xffedf2f8),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.all(Radius.circular(14)),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      ),
-      child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: _canvas,
-          foregroundColor: _ink,
-          leading: signedIn && !inList
-              ? BackButton(onPressed: _busy ? () {} : _backToList)
-              : null,
-          title: Text(signedIn ? 'Open Tickets' : ''),
-          actions: [
-            if (detail?['status'] == 'open')
-              PopupMenuButton<String>(
-                enabled: !_busy,
-                onSelected: (_) => _cancel(),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'delete', child: Text('Delete Ticket')),
-                ],
-              ),
-            if (inList)
-              IconButton(
-                tooltip: 'Refresh',
-                onPressed: _busy ? null : () => _run(_loadTickets),
-                icon: const Icon(Icons.refresh),
-              ),
-            if (inList)
-              IconButton(
-                tooltip: 'Sign out',
-                onPressed: _busy ? null : _resetSession,
-                icon: const Icon(Icons.logout),
-              ),
-          ],
-        ),
-        bottomNavigationBar: inList
-            ? const SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.confirmation_number_outlined, color: _blue),
-                      Text(
-                        'Tickets',
-                        style: TextStyle(
-                          color: _blue,
-                          fontWeight: FontWeight.w700,
+      data: _requesterTheme,
+      child: PopScope(
+        canPop: !signedIn || inList,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && signedIn && !inList && !_busy) _backToList();
+        },
+        child: Scaffold(
+          appBar: !signedIn
+              ? null
+              : AppBar(
+                  toolbarHeight: 64,
+                  leading: signedIn && !inList
+                      ? BackButton(onPressed: _busy ? () {} : _backToList)
+                      : null,
+                  title: inList
+                      ? _RequesterHeader(
+                          title: 'Open Tickets',
+                          school: _school?['name'] as String?,
+                        )
+                      : Text(_creating ? 'Create Ticket' : 'Open Tickets'),
+                  actions: [
+                    if (detail?['status'] == 'open')
+                      PopupMenuButton<String>(
+                        enabled: !_busy,
+                        onSelected: (_) => _cancel(),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete Ticket'),
+                          ),
+                        ],
+                      ),
+                    if (inList)
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0xffdbe4ff),
+                          borderRadius: BorderRadius.all(Radius.circular(20)),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            'Requester',
+                            style: TextStyle(fontSize: 11, color: _blue),
+                          ),
                         ),
                       ),
-                    ],
-                  ),
+                    if (inList)
+                      IconButton(
+                        tooltip: 'Sign out',
+                        onPressed: _busy ? null : _signOut,
+                        icon: const Icon(Icons.logout),
+                      ),
+                  ],
                 ),
-              )
-            : null,
-        floatingActionButton: inList && _school != null
-            ? FloatingActionButton.extended(
-                backgroundColor: _blue,
-                foregroundColor: Colors.white,
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                        _creating = true;
-                        _receipt = null;
-                        _error = null;
-                        _scrollToTop();
-                      }),
-                icon: const Icon(Icons.add),
-                label: const Text('Create Ticket'),
-              )
-            : null,
-        body: SafeArea(
-          child: RefreshIndicator(
-            onRefresh: () async {
-              if (inList) await _run(_load);
-            },
-            child: ListView(
-              controller: _scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                18,
-                signedIn ? 8 : 42,
-                18,
-                inList ? 90 : 28,
-              ),
-              children: [
-                if (_busy) const LinearProgressIndicator(),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: Color(0xffba1a1a)),
-                    ),
+          bottomNavigationBar: inList
+              ? const _RequesterTicketsBar()
+              : _creating
+              ? _RequesterFooter(
+                  child: FilledButton(
+                    onPressed:
+                        _busy ||
+                            _area == null ||
+                            _issue.text.trim().isEmpty ||
+                            _photo == null
+                        ? null
+                        : _submit,
+                    child: const Text('Submit Ticket'),
                   ),
-                if (!signedIn)
-                  _login()
-                else if (_school == null)
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _run(_load),
-                    child: const Text('Retry'),
-                  )
-                else if (detail != null)
-                  _ticketDetail(detail)
-                else if (_creating)
-                  _create()
-                else
-                  ..._list(),
-              ],
+                )
+              : null,
+          floatingActionButton: inList && _school != null
+              ? FloatingActionButton.extended(
+                  backgroundColor: _blue,
+                  foregroundColor: Colors.white,
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                          _creating = true;
+                          _receipt = null;
+                          _error = null;
+                          _scrollToTop();
+                        }),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Create Ticket'),
+                )
+              : null,
+          body: SafeArea(
+            child: RefreshIndicator(
+              onRefresh: () async {
+                if (inList) await _run(_load);
+              },
+              child: ListView(
+                controller: _scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  signedIn ? 16 : 56,
+                  16,
+                  inList ? 90 : 28,
+                ),
+                children: [
+                  if (_busy) const LinearProgressIndicator(),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(color: Color(0xffba1a1a)),
+                      ),
+                    ),
+                  if (_restorePending)
+                    OutlinedButton(
+                      onPressed: _busy ? null : _restoreDeviceSession,
+                      child: const Text('Retry saved session'),
+                    )
+                  else if (!signedIn)
+                    _login()
+                  else if (_school == null)
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _run(_load),
+                      child: const Text('Retry'),
+                    )
+                  else if (detail != null)
+                    _ticketDetail(detail)
+                  else if (_creating)
+                    _create()
+                  else
+                    ..._list(),
+                ],
+              ),
             ),
           ),
         ),
@@ -456,7 +653,18 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 18,
       children: [
-        const Icon(Icons.verified_user_outlined, color: _blue, size: 48),
+        const Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: _blue,
+              borderRadius: BorderRadius.all(Radius.circular(16)),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Icon(Icons.verified_user, color: Colors.white, size: 25),
+            ),
+          ),
+        ),
         const Text(
           'QPMS Ticketing System',
           textAlign: TextAlign.center,
@@ -476,6 +684,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           ],
           decoration: const InputDecoration(
             labelText: 'Registered Mobile Number',
+            hintText: 'Enter 10-digit mobile number',
           ),
           onSubmitted: (_) => _signIn(),
         ),
@@ -488,21 +697,6 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   );
 
   List<Widget> _list() => [
-    _Panel(
-      child: Row(
-        children: [
-          const Icon(Icons.verified_user_outlined, color: _blue),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              '${_school!['name']}',
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-          const Text('Requester', style: TextStyle(color: _blue)),
-        ],
-      ),
-    ),
     if (_receipt != null)
       _Panel(
         child: ListTile(
@@ -510,6 +704,11 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           title: Text('Ticket submitted · ${_receipt!['reference']}'),
           subtitle: const Text('Visible in Open Tickets below.'),
         ),
+      ),
+    for (final review in _supplyReviews)
+      _SuppliesTile(
+        review: review,
+        onReview: _busy ? null : () => _reviewSupplies(review),
       ),
     if (_tickets.isEmpty && !_busy)
       const _Panel(child: Text('No open tickets.')),
@@ -527,27 +726,30 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                   Expanded(
                     child: Text(
                       '${ticket['reference']}',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w600,
+                        color: _blue,
+                      ),
                     ),
                   ),
                   _Status(ticket),
+                  const SizedBox(width: 8),
+                  Text(
+                    _age(ticket['created_at']),
+                    style: const TextStyle(color: _muted, fontSize: 12),
+                  ),
                 ],
               ),
               Text(
                 '${ticket['area']}',
-                style: const TextStyle(
-                  color: _blue,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               Text(
                 '${ticket['issue']}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-              ),
-              Text(
-                _age(ticket['created_at']),
-                style: const TextStyle(color: Color(0xff434655)),
+                style: const TextStyle(color: _muted),
               ),
             ],
           ),
@@ -567,10 +769,6 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          const Text(
-            'Create Ticket',
-            style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
-          ),
           InputDecorator(
             decoration: const InputDecoration(
               labelText: 'Assigned School',
@@ -584,19 +782,37 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           ),
           if (areas.isEmpty)
             const Text('No areas are available for this school.'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final area in areas)
-                ChoiceChip(
-                  label: Text('${area['name']}'),
-                  selected: _area == area['id'],
-                  onSelected: _busy
-                      ? null
-                      : (_) => setState(() => _area = area['id'] as String),
-                ),
-            ],
+          LayoutBuilder(
+            builder: (context, box) => Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final area in areas)
+                  SizedBox(
+                    width: box.maxWidth < 250
+                        ? box.maxWidth
+                        : (box.maxWidth - 10) / 2,
+                    child: ChoiceChip(
+                      label: Text('${area['name']}'),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      showCheckmark: false,
+                      selectedColor: _blue,
+                      backgroundColor: _surface,
+                      side: const BorderSide(color: Colors.white),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      labelStyle: TextStyle(
+                        color: _area == area['id'] ? Colors.white : _ink,
+                      ),
+                      selected: _area == area['id'],
+                      onSelected: _busy
+                          ? null
+                          : (_) => setState(() => _area = area['id'] as String),
+                    ),
+                  ),
+              ],
+            ),
           ),
           TextField(
             controller: _issue,
@@ -606,6 +822,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
             maxLength: 2000,
             decoration: const InputDecoration(
               labelText: 'Describe Issue *',
+              hintText: 'Describe the issue clearly...',
               alignLabelWithHint: true,
             ),
             onChanged: (_) => setState(() {}),
@@ -648,16 +865,6 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                 ),
               ),
             ],
-          ),
-          FilledButton(
-            onPressed:
-                _busy ||
-                    _area == null ||
-                    _issue.text.trim().isEmpty ||
-                    _photo == null
-                ? null
-                : _submit,
-            child: const Text('Submit Ticket'),
           ),
         ],
       ),
@@ -706,8 +913,12 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
 }
 
 class _VerificationDialog extends StatefulWidget {
-  const _VerificationDialog({required this.verify});
+  const _VerificationDialog({
+    required this.verify,
+    required this.deviceEnrollment,
+  });
   final Future<Map<String, dynamic>> Function(String code) verify;
+  final bool deviceEnrollment;
 
   @override
   State<_VerificationDialog> createState() => _VerificationDialogState();
@@ -717,9 +928,10 @@ class _VerificationDialogState extends State<_VerificationDialog> {
   String _code = '';
   String? _error;
   bool _checking = false;
+  int get _codeLength => widget.deviceEnrollment ? 32 : 6;
 
   Future<void> _submitCode() async {
-    if (_checking || _code.length != 6) return;
+    if (_checking || _code.length != _codeLength) return;
     setState(() {
       _checking = true;
       _error = null;
@@ -741,18 +953,31 @@ class _VerificationDialogState extends State<_VerificationDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Verify Registered Mobile Number'),
+    title: Text(
+      widget.deviceEnrollment
+          ? 'Enroll This Device'
+          : 'Verify Registered Mobile Number',
+    ),
     content: TextField(
       autofocus: true,
       enabled: !_checking,
-      keyboardType: TextInputType.number,
-      autofillHints: const [AutofillHints.oneTimeCode],
+      keyboardType: widget.deviceEnrollment
+          ? TextInputType.visiblePassword
+          : TextInputType.number,
+      obscureText: widget.deviceEnrollment,
+      autofillHints: widget.deviceEnrollment
+          ? const []
+          : const [AutofillHints.oneTimeCode],
       inputFormatters: [
-        FilteringTextInputFormatter.digitsOnly,
-        LengthLimitingTextInputFormatter(6),
+        widget.deviceEnrollment
+            ? FilteringTextInputFormatter.allow(RegExp(r'[a-fA-F0-9]'))
+            : FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(_codeLength),
       ],
       decoration: InputDecoration(
-        labelText: 'Verification Code',
+        labelText: widget.deviceEnrollment
+            ? 'Enrollment Code'
+            : 'Verification Code',
         errorText: _error,
       ),
       onChanged: (value) => setState(() => _code = value),
@@ -764,13 +989,15 @@ class _VerificationDialogState extends State<_VerificationDialog> {
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: _checking || _code.length != 6 ? null : _submitCode,
+        onPressed: _checking || _code.length != _codeLength
+            ? null
+            : _submitCode,
         child: _checking
             ? const SizedBox.square(
                 dimension: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Verify'),
+            : Text(widget.deviceEnrollment ? 'Enroll' : 'Verify'),
       ),
     ],
   );
@@ -785,8 +1012,8 @@ class _Panel extends StatelessWidget {
     margin: const EdgeInsets.only(bottom: 16),
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: _canvas,
-      borderRadius: BorderRadius.circular(20),
+      color: _surface,
+      borderRadius: BorderRadius.circular(16),
       border: Border.all(color: const Color(0xfff4f7fb)),
       boxShadow: const [
         BoxShadow(
@@ -814,17 +1041,21 @@ class _Status extends StatelessWidget {
       'cancelled' => 'Cancelled',
       _ => ticket['unassigned_reason'] != null ? 'Unassigned' : 'Open',
     };
-    final color = status == 'accepted' ? const Color(0xffb45309) : _blue;
+    final isOpen = label == 'Open';
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: color.withValues(alpha: .1),
+        color: isOpen ? _blue : const Color(0xffdbe4ff),
         borderRadius: BorderRadius.circular(30),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         child: Text(
           label,
-          style: TextStyle(color: color, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            color: isOpen ? Colors.white : const Color(0xff1e3269),
+            fontWeight: FontWeight.w600,
+            fontSize: 12,
+          ),
         ),
       ),
     );
