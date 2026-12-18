@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CircleAlert, CircleCheck, ClipboardList, Eye, FileDown, Paperclip, RefreshCw } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context.js';
 import { authenticatedApiRequest } from '../../services/api.js';
 import { isPlatformAdmin } from '../../utils/authRoles.js';
+import { downloadGurukulamTicketPdf } from './gurukulamTicketPdf.js';
+import './gurukulamTicketing.css';
 
 export const gurukulamQueuePath = '/hospital-ticketing/gurukulam';
 export const gurukulamEnabled = import.meta.env.VITE_ENABLE_GURUKULAM_TICKETING === 'true';
@@ -16,8 +19,6 @@ const routingLabels = {
   ambiguous_fo: 'Multiple active FO mappings',
   assignment_changed: 'FO mapping changed',
 };
-const panel = 'rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-950';
-const button = 'rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-700';
 
 function useGurukulamHeadOfficeGate() {
   const { user } = useAuth();
@@ -47,102 +48,173 @@ export function useGurukulamHeadOfficeAccess() {
   return useGurukulamHeadOfficeGate().allowed;
 }
 
-function age(ticket) {
-  const minutes = Math.max(0, Math.floor((Date.parse(ticket.closed_at || new Date().toISOString()) - Date.parse(ticket.created_at)) / 60000));
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `${Math.floor(minutes / 1440)}d ${Math.floor(minutes / 60) % 24}h`;
+
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const statuses = { open: 'Open', accepted: 'In Progress', closed: 'Closed', cancelled: 'Cancelled', unassigned: 'Unassigned' };
+const defaultFilters = { month: '', school: '', assignee: '', status: '' };
+const istTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+const istMonth = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' });
+const isSupply = (ticket) => ticket.area === 'Cleaning Supplies';
+const statusOf = (ticket) => ticket.cancelled_at ? 'cancelled'
+  : ticket.unassigned_reason && ['open', 'accepted'].includes(ticket.status) ? 'unassigned' : ticket.status;
+const officer = (ticket) => ticket.unassigned_reason ? 'Unassigned' : ticket.assignee || '—';
+const updates = (ticket) => ticket.cancelled_at || ticket.closed_at || ticket.accepted_at || ticket.created_at;
+const evidenceKinds = (ticket) => ['before', 'after'].filter((kind) => ticket['has_' + kind] === true);
+const evidenceUrl = (id, kind) => API + '/tickets/' + encodeURIComponent(id) + '/evidence/' + kind;
+
+function monthKey(ticket) {
+  // The shortage API records the actual review month in its generated issue.
+  // Do not substitute the creation month for a shortage reported late.
+  if (isSupply(ticket)) {
+    const match = /^Monthly cleaning supplies not received for ([A-Za-z]+) (\d{4})\.$/.exec(ticket.issue || '');
+    const month = match && MONTHS.indexOf(match[1]);
+    return month !== null && month >= 0 && match
+      ? match[2] + '-' + String(month + 1).padStart(2, '0') : '';
+  }
+  const date = new Date(ticket.created_at);
+  if (!Number.isFinite(date.getTime())) return '';
+  const parts = Object.fromEntries(istMonth.formatToParts(date).map(({ type, value }) => [type, value]));
+  return parts.year + '-' + parts.month;
+}
+function monthLabel(key) {
+  if (!key) return '—';
+  const [year, month] = key.split('-');
+  return MONTHS[Number(month) - 1] + ' ' + year;
+}
+function formattedTime(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? istTime.format(date) + ' IST' : '—';
 }
 
-function useTicketData(url, revision) {
+function useReadOnlyData(load, revision) {
   const [state, setState] = useState(null);
   useEffect(() => {
-    const control = new AbortController();
-    authenticatedApiRequest({ url, signal: control.signal })
-      .then(({ data }) => {
-        if (!control.signal.aborted) setState({ url, revision, data });
-      })
-      .catch((error) => {
-        if (!control.signal.aborted) {
-          setState({
-            url, revision,
-            error: error.response?.data?.message || 'Unable to load AP Gurukulam tickets.',
-          });
-        }
-      });
-    return () => control.abort();
-  }, [url, revision]);
-  return state?.url === url && state?.revision === revision ? state : null;
+    const controller = new AbortController();
+    load(controller.signal).then((data) => {
+      if (!controller.signal.aborted) setState({ revision, data });
+    }).catch((error) => {
+      if (!controller.signal.aborted) {
+        setState({ revision, error: error.response?.data?.message || 'Could not load Gurukulam tickets.' });
+      }
+    });
+    return () => controller.abort();
+  }, [load, revision]);
+  return state?.revision === revision ? state : null;
 }
 
-function Assignment({ ticket }) {
-  if (!ticket.unassigned_reason) return ticket.assignee || '—';
-  return (
-    <div>
-      <span className="rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">Unassigned</span>
-      <p className="mt-1 text-xs text-slate-500">{routingLabels[ticket.unassigned_reason]}</p>
-    </div>
-  );
+async function getPilotQueue(signal) {
+  const results = new Map();
+  // Fetch the authorised pilot queue page by page so the four filters cover more
+  // than the first API page without expanding the data scope.
+  for (let offset = 0; !signal.aborted; offset += PAGE_SIZE) {
+    const { data } = await authenticatedApiRequest({ url: API + '/tickets?offset=' + offset, signal });
+    if (!Array.isArray(data?.tickets)) throw new Error('Invalid queue response.');
+    const previousSize = results.size;
+    for (const ticket of data.tickets) if (ticket.id) results.set(ticket.id, ticket);
+    if (!data.has_more) break;
+    if (results.size === previousSize) throw new Error('Ticket pagination did not advance.');
+  }
+  return [...results.values()];
+}
+
+function Status({ ticket }) {
+  const status = statusOf(ticket);
+  return <span className={'gk-badge gk-status-' + status}>{statuses[status] || 'Unknown'}</span>;
+}
+
+function Loading({ label = 'Loading tickets…' }) {
+  return <section className="gk-card gk-loading" aria-busy="true" role="status" aria-label={label}>
+    <span className="sr-only">{label}</span><i /><i /><i />
+  </section>;
+}
+function Failure({ error, onRetry }) {
+  return <div className="gk-error" role="alert"><span><CircleAlert size={20} aria-hidden="true" />{error}</span>
+    <button type="button" className="gk-button" onClick={onRetry}>Retry</button>
+  </div>;
+}
+
+function Filter({ label, value, onChange, choices }) {
+  return <select className="gk-select" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+    {choices.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+  </select>;
 }
 
 function TicketQueue() {
-  const [queue, setQueue] = useState('all');
-  const [offset, setOffset] = useState(0);
+  const [mode, setMode] = useState('supplies');
+  const [filters, setFilters] = useState(defaultFilters);
   const [revision, setRevision] = useState(0);
-  const state = useTicketData(`${API}/tickets?queue=${queue}&offset=${offset}`, revision);
-  const tickets = state?.data?.tickets;
-  return (
-    <section className={panel} aria-label="Gurukulam ticket queue">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {['all', 'unassigned'].map((value) => (
-          <button key={value} type="button" aria-pressed={queue === value}
-            className={`${button} ${queue === value ? 'bg-qpms-600 text-white' : ''}`}
-            onClick={() => { setQueue(value); setOffset(0); }}>
-            {value === 'all' ? 'All tickets' : 'Unassigned'}
-          </button>
-        ))}
-        <button type="button" className={`${button} ml-auto`} onClick={() => setRevision(revision + 1)}>Refresh</button>
+  const [page, setPage] = useState(0);
+  const state = useReadOnlyData(getPilotQueue, revision);
+  const source = state?.data || [];
+  const scope = mode === 'supplies' ? source.filter(isSupply) : source;
+  const months = [...new Set(scope.map(monthKey).filter(Boolean))].sort().reverse();
+  const schools = [...new Map(scope.map((t) => [t.school_code, t.school])).entries()].sort((a,b) => a[1].localeCompare(b[1]));
+  const staff = [...new Set(scope.map(officer).filter((n) => n !== '—' && n !== 'Unassigned'))].sort();
+  const filtered = scope.filter((t) =>
+    (!filters.month || monthKey(t) === filters.month)
+    && (!filters.school || t.school_code === filters.school)
+    && (!filters.assignee || officer(t) === filters.assignee)
+    && (!filters.status || statusOf(t) === filters.status));
+  const changingFilter = (key) => (value) => { setFilters((current) => ({ ...current, [key]: value })); setPage(0); };
+  const changeQueue = (value) => { setMode(value); setFilters(defaultFilters); setPage(0); };
+  const refresh = () => { setPage(0); setRevision((n) => n + 1); };
+  const filteredView = Object.values(filters).some(Boolean);
+  const link = (t) => gurukulamQueuePath + '/tickets/' + encodeURIComponent(t.id);
+  return <div className="gk-page gk-queue">
+    <header className="gk-heading">
+      <div><h1>Gurukulam Ticketing System</h1><p>Read-only monitoring queue across authorised schools.</p></div>
+      <button className="gk-button" type="button" onClick={refresh}><RefreshCw size={15} aria-hidden="true" />Refresh</button>
+    </header>
+    <section className="gk-card gk-filters" aria-label="Ticket filters">
+      <div className="gk-chips"><span>Queue Filter:</span>
+        {[['all','All Tickets'],['supplies','Cleaning Supplies Shortage']].map(([value, name]) =>
+          <button className="gk-chip" type="button" key={value} aria-pressed={mode === value} onClick={() => changeQueue(value)}>{name}</button>)}
       </div>
-      {!state && <p role="status">Loading tickets…</p>}
-      {state?.error && <p role="alert" className="text-red-700 dark:text-red-400">{state.error}</p>}
-      {tickets?.length === 0 && <p role="status">{queue === 'unassigned' ? 'No unassigned tickets.' : 'No tickets yet.'}</p>}
-      {tickets?.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full whitespace-nowrap text-left text-sm">
-            <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <tr>
-                {['Ticket', 'Status', 'School', 'Area', 'Assignee', 'Age', 'Evidence'].map((label) => (
-                  <th key={label} scope="col" className="px-3 py-3">{label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {tickets.map((ticket) => (
-                <tr key={ticket.id}>
-                  <td className="px-3 py-3">
-                    <Link className="font-bold text-qpms-600 underline dark:text-blue-300" to={`${gurukulamQueuePath}/tickets/${ticket.id}`}>{ticket.reference}</Link>
-                    <p className="max-w-60 truncate text-slate-500" title={ticket.issue}>{ticket.issue}</p>
-                  </td>
-                  <td className="px-3 py-3 font-semibold capitalize">{ticket.cancelled_at ? 'Cancelled by requester' : ticket.status}</td>
-                  <td className="px-3 py-3">{ticket.school}<p className="text-xs text-slate-500">{ticket.school_code}</p></td>
-                  <td className="px-3 py-3">{ticket.area}</td>
-                  <td className="px-3 py-3"><Assignment ticket={ticket} /></td>
-                  <td className="px-3 py-3">{age(ticket)}</td>
-                  <td className="px-3 py-3">{[ticket.has_before && 'Before', ticket.has_after && 'After'].filter(Boolean).join(', ') || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {(offset > 0 || state?.data?.has_more) && (
-        <div className="mt-4 flex gap-2">
-          <button type="button" className={button} disabled={!offset} onClick={() => setOffset(offset - PAGE_SIZE)}>Previous</button>
-          <button type="button" className={button} disabled={!state?.data?.has_more} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button>
-        </div>
-      )}
+      <div className="gk-filter-grid">
+        <Filter label="Filter by Month" value={filters.month} onChange={changingFilter('month')}
+          choices={[['','Month: All Months'], ...months.map((m) => [m, monthLabel(m)])]} />
+        <Filter label="Filter by School" value={filters.school} onChange={changingFilter('school')}
+          choices={[['','School: All Schools'], ...schools]} />
+        <Filter label="Filter by FO" value={filters.assignee} onChange={changingFilter('assignee')}
+          choices={[['','FO: All FOs'], ...staff.map((name) => [name, name]), ['Unassigned','Unassigned']]} />
+        <Filter label="Filter by Status" value={filters.status} onChange={changingFilter('status')}
+          choices={[['','Status: All'], ...Object.entries(statuses)]} />
+      </div>
     </section>
-  );
+    {!state && <Loading />}
+    {state?.error && <Failure error={state.error} onRetry={refresh} />}
+    {state?.data && filtered.length === 0 && <section className="gk-card gk-empty" role="status">
+      {mode === 'supplies' ? <CircleCheck className="gk-empty-good" size={36} aria-hidden="true" /> : <ClipboardList size={36} aria-hidden="true" />}
+      <h2>{mode === 'supplies' ? 'No cleaning supplies shortages' : 'No tickets found'}</h2>
+      <p>{filteredView ? 'No tickets match the selected filters.' : mode === 'supplies'
+        ? 'No shortage tickets have been reported for the authorised schools.' : 'New tickets will appear here when a school raises one.'}</p>
+    </section>}
+    {filtered.length > 0 && <section className="gk-card gk-table-panel" aria-label="Gurukulam ticket queue">
+      <div className="gk-table-scroll">
+        <table className="gk-table">
+          <thead><tr>{['Ticket ID','School','Month',mode === 'supplies' ? 'Delivery Status' : 'Issue / Category',
+            'Assigned FO','Status','Updated Time'].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+          <tbody>{filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((ticket) => <tr key={ticket.id}>
+            <td><Link className="gk-ticket-id" to={link(ticket)}>{ticket.reference}</Link></td>
+            <td className="gk-school-cell">{ticket.school}</td>
+            <td>{monthLabel(monthKey(ticket))}</td>
+            <td className="gk-issue-cell">{mode === 'supplies' ? 'Not Received reported'
+              : <><strong>{ticket.area}</strong><span title={ticket.issue}>{ticket.issue}</span></>}</td>
+            <td className={ticket.unassigned_reason ? 'gk-officer-unassigned' : ''}>{officer(ticket)}
+              {ticket.unassigned_reason && <small>{routingLabels[ticket.unassigned_reason] || 'Assignment unavailable'}</small>}</td>
+            <td><Status ticket={ticket} /></td>
+            <td className="gk-time">{formattedTime(updates(ticket))}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {filtered.length > PAGE_SIZE && <nav className="gk-pagination" aria-label="Ticket pages">
+        <button className="gk-button" disabled={!page} onClick={() => setPage((n) => n - 1)}>Previous</button>
+        <span>Page {page + 1} of {Math.ceil(filtered.length / PAGE_SIZE)}</span>
+        <button className="gk-button" disabled={(page + 1) * PAGE_SIZE >= filtered.length} onClick={() => setPage((n) => n + 1)}>Next</button>
+      </nav>}
+    </section>}
+  </div>;
 }
 
 function Evidence({ ticketId, kind }) {
@@ -150,74 +222,115 @@ function Evidence({ ticketId, kind }) {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const control = new AbortController();
-    let objectUrl;
-    authenticatedApiRequest({
-      url: `${API}/tickets/${encodeURIComponent(ticketId)}/evidence/${kind}`,
-      responseType: 'blob',
-      signal: control.signal,
-    }).then(({ data }) => {
-      if (control.signal.aborted) return;
-      objectUrl = URL.createObjectURL(data);
-      setState({ objectUrl, revision });
-    }).catch(() => {
-      if (!control.signal.aborted) setState({ revision, error: true });
-    });
-    return () => {
-      control.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
+    let url;
+    authenticatedApiRequest({ url: evidenceUrl(ticketId, kind), responseType: 'blob', signal: control.signal })
+      .then(({ data }) => {
+        if (control.signal.aborted) return;
+        url = URL.createObjectURL(data);
+        setState({ url, revision });
+      })
+      .catch(() => { if (!control.signal.aborted) setState({ error: true, revision }); });
+    return () => { control.abort(); if (url) URL.revokeObjectURL(url); };
   }, [ticketId, kind, revision]);
   const current = state?.revision === revision ? state : null;
-  return (
-    <figure>
-      <figcaption className="mb-2 font-semibold capitalize">{kind} photo</figcaption>
-      {!current && <p role="status">Loading photo…</p>}
-      {current?.error && <button type="button" className={button} onClick={() => setRevision(revision + 1)}>Retry photo</button>}
-      {current?.objectUrl && <img className="max-h-80 max-w-full rounded-lg object-contain" src={current.objectUrl} alt={`${kind} evidence`} />}
-    </figure>
-  );
+  const label = kind === 'before' ? 'Reported photo' : 'Completion photo';
+  return <figure className="gk-evidence">
+    <figcaption><Paperclip size={16} aria-hidden="true" />{label}</figcaption>
+    {!current && <p role="status">Loading photo…</p>}
+    {current?.error && <button type="button" className="gk-button" onClick={() => setRevision((n) => n + 1)}>Retry photo</button>}
+    {current?.url && <a href={current.url} target="_blank" rel="noreferrer" aria-label={'Open ' + label.toLowerCase()}><img src={current.url} alt={label} /></a>}
+  </figure>;
+}
+
+function DetailContent({ ticket }) {
+  const [pdfState, setPdfState] = useState('');
+  const pdfDialog = useRef(null);
+  const supply = isSupply(ticket);
+  const kinds = evidenceKinds(ticket);
+  const fields = [
+    ['School', ticket.school], ['District', ticket.district], ['Area', ticket.area],
+    ...(supply ? [['Review month', monthLabel(monthKey(ticket))], ['Reported delivery status', 'Not Received']] : []),
+    ['Assigned FO', officer(ticket)], ['Status', statuses[statusOf(ticket)]],
+  ].filter(([,value]) => value);
+  const events = [
+    [supply ? 'Monthly check submitted' : 'Ticket raised', ticket.created_at],
+    ['Field Officer started work', ticket.accepted_at],
+    ['Field Officer closed the ticket', ticket.closed_at],
+    ['Requester cancelled the ticket', ticket.cancelled_at],
+  ].filter(([,time]) => time);
+  const download = async () => {
+    if (pdfState === 'busy') return;
+    setPdfState('busy');
+    try {
+      const photos = await Promise.all(kinds.map(async (kind) => {
+        const { data } = await authenticatedApiRequest({ url: evidenceUrl(ticket.id, kind), responseType: 'blob' });
+        return { label: kind === 'before' ? 'Reported photo' : 'Completion photo', blob: data };
+      }));
+      await downloadGurukulamTicketPdf(ticket.reference,
+        [...fields, ['Issue', ticket.issue], ...events.map(([label,time]) => [label, formattedTime(time)]),
+          ...(ticket.resolution ? [['Resolution', ticket.resolution]] : [])], photos);
+      setPdfState('done');
+      pdfDialog.current?.showModal();
+    } catch { setPdfState('error'); }
+  };
+  return <>
+    <header className="gk-heading">
+      <div><div className="gk-detail-title"><h1>{ticket.reference}</h1>
+        <span className="gk-badge gk-status-accepted">{supply ? 'Cleaning Supplies Shortage' : ticket.area}</span><Status ticket={ticket} />
+      </div><p>{[ticket.school, supply ? monthLabel(monthKey(ticket)) : ticket.district, 'Assigned FO: ' + officer(ticket)].filter(Boolean).join(' · ')}</p></div>
+      <div className="gk-detail-actions"><span className="gk-read-only"><Eye size={18} aria-hidden="true" />Read-only Help Desk</span>
+        <button type="button" className="gk-button gk-primary" onClick={download} disabled={pdfState === 'busy'}>
+          <FileDown size={18} aria-hidden="true" />{pdfState === 'busy' ? 'Preparing PDF…' : 'Download PDF'}
+        </button>
+      </div>
+    </header>
+    {pdfState === 'error' && <Failure error="The PDF could not be prepared. Check your connection and try again." onRetry={download} />}
+    <dialog className="gk-card gk-pdf-dialog" ref={pdfDialog} aria-labelledby="gk-pdf-title">
+      <h2 id="gk-pdf-title">PDF Report Ready · {ticket.reference}</h2>
+      <p>{pdfState === 'done' ? 'The PDF was downloaded with the ticket details and any authorised photos.' : ''}</p>
+      <form method="dialog"><button className="gk-button gk-primary" type="submit">Done</button></form>
+    </dialog>
+    <div className="gk-detail-grid">
+      <div className="gk-card-column">
+        <section className="gk-card gk-detail-card"><h2>{supply ? 'Monthly Supplies Review' : 'Ticket Details'}</h2>
+          <div className="gk-inset"><dl className="gk-facts">{fields.map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div>
+          {ticket.issue && <p className="gk-issue-text">{ticket.issue}</p>}
+        </section>
+        <section className="gk-card gk-detail-card"><h2>Authorised Attachments</h2>
+          {kinds.length ? kinds.map((kind) => <Evidence key={kind} ticketId={ticket.id} kind={kind} />)
+            : <p className="gk-inset">No attachments are available for this ticket.</p>}
+        </section>
+      </div>
+      <div className="gk-card-column">
+        <section className="gk-card gk-detail-card"><h2>{supply ? 'Delivery History' : 'Ticket History'}</h2>
+          <ol className="gk-history">{events.map(([label,time]) => <li key={label}><strong>{label}</strong><span>{formattedTime(time)}</span></li>)}</ol>
+        </section>
+        <section className="gk-card gk-detail-card"><h2>Closure Details</h2>
+          <div className="gk-inset gk-closure">
+            <strong>{ticket.cancelled_at ? 'Cancelled by requester' : ticket.closed_at ? 'Closed by Field Officer' : 'Pending Field Officer verification'}</strong>
+            {ticket.closed_at && <p>{formattedTime(ticket.closed_at)}</p>}
+            {!ticket.closed_at && !ticket.cancelled_at && <p>Only the assigned Field Officer can verify and close this ticket.</p>}
+            {ticket.resolution && <p className="gk-issue-text">{ticket.resolution}</p>}
+          </div>
+        </section>
+      </div>
+    </div>
+  </>;
 }
 
 function TicketDetail({ ticketId }) {
   const [revision, setRevision] = useState(0);
-  const state = useTicketData(`${API}/tickets/${encodeURIComponent(ticketId)}`, revision);
-  const ticket = state?.data?.ticket;
-  return (
-    <section className={`${panel} space-y-5`}>
-      <Link className="text-sm font-semibold text-qpms-600 underline dark:text-blue-300" to={gurukulamQueuePath}>Back to queue</Link>
-      {!state && <p role="status">Loading ticket…</p>}
-      {state?.error && (
-        <div className="space-y-2">
-          <p role="alert">{state.error}</p>
-          <button className={button} type="button" onClick={() => setRevision(revision + 1)}>Retry</button>
-        </div>
-      )}
-      {ticket && (
-        <>
-          <h2 className="text-xl font-bold">{ticket.reference}</h2>
-          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              ['School', `${ticket.school} (${ticket.school_code})`],
-              ['District', ticket.district], ['Zone', ticket.zone], ['Area', ticket.area],
-              ['Status', ticket.cancelled_at ? 'Cancelled by requester' : <span className="capitalize">{ticket.status}</span>],
-              ...(ticket.cancelled_at ? [['Cancelled at', new Date(ticket.cancelled_at).toLocaleString()]] : []),
-              ['Assignee', <Assignment ticket={ticket} />],
-              ['Age', age(ticket)], ['Raised', new Date(ticket.created_at).toLocaleString()],
-              ['Closed', ticket.closed_at && new Date(ticket.closed_at).toLocaleString()],
-            ].filter(([, value]) => value).map(([label, value]) => (
-              <div key={label}><dt className="text-xs font-semibold text-slate-500">{label}</dt><dd>{value}</dd></div>
-            ))}
-          </dl>
-          <div><h3 className="font-bold">Issue</h3><p className="whitespace-pre-wrap break-words">{ticket.issue}</p></div>
-          {ticket.resolution && <div><h3 className="font-bold">Resolution</h3><p className="whitespace-pre-wrap break-words">{ticket.resolution}</p></div>}
-          <div className="grid gap-4 sm:grid-cols-2">
-            {ticket.has_before && <Evidence ticketId={ticketId} kind="before" />}
-            {ticket.has_after && <Evidence ticketId={ticketId} kind="after" />}
-          </div>
-        </>
-      )}
-    </section>
-  );
+  const [load] = useState(() => async (signal) => {
+    const { data } = await authenticatedApiRequest({ url: API + '/tickets/' + encodeURIComponent(ticketId), signal });
+    return data?.ticket;
+  });
+  const state = useReadOnlyData(load, revision);
+  return <div className="gk-page gk-detail">
+    <Link className="gk-back" to={gurukulamQueuePath}><ArrowLeft size={16} aria-hidden="true" />Back to queue</Link>
+    {!state && <Loading label="Loading ticket…" />}
+    {state && !state.data && <Failure error={state.error || 'Ticket not found.'} onRetry={() => setRevision((n) => n + 1)} />}
+    {state?.data && <DetailContent ticket={state.data} />}
+  </div>;
 }
 
 export default function GurukulamTicketingPage() {
@@ -225,16 +338,8 @@ export default function GurukulamTicketingPage() {
   const { user } = useAuth();
   const access = useGurukulamHeadOfficeGate();
   if (access.pending) return <p role="status">Checking Gurukulam access…</p>;
-  if (!access.allowed) {
-    return <p role="alert">AP Gurukulam ticketing is unavailable for this account.</p>;
-  }
-  return (
-    <div className="space-y-5" key={user.id}>
-      <header>
-        <h1 className="text-2xl font-bold">AP Gurukulam</h1>
-        <p className="text-sm text-slate-500">Head Office ticket monitoring</p>
-      </header>
-      {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} /> : <TicketQueue />}
-    </div>
-  );
+  if (!access.allowed) return <p role="alert">AP Gurukulam ticketing is unavailable for this account.</p>;
+  return <div className="gk-surface" key={user.id}>
+    {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} /> : <TicketQueue />}
+  </div>;
 }
