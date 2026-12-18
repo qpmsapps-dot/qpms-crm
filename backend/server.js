@@ -1465,11 +1465,16 @@ app.get('/api/hospital-client/tickets/:ticketId/attachments/:attachmentId/sign-d
 });
 
 const gurukulamPilotSchool = process.env.GURUKULAM_PILOT_SCHOOL_CODE?.trim();
+const gurukulamAdminDemoFo = process.env.ENABLE_GURUKULAM_ADMIN_DEMO === 'true'
+  && process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true'
+  && process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool
+  ? process.env.GURUKULAM_ADMIN_DEMO_FO_EMPLOYEE_CODE?.trim() : undefined;
 if (process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool) {
   app.use(GURUKULAM_TICKET_PATH, createGurukulamTicketRouter({
     anonClient: supabaseAnon,
     serviceClient: serviceRoleSupabase,
     pilotSchool: gurukulamPilotSchool,
+    adminDemo: Boolean(gurukulamAdminDemoFo),
     deviceEnrollment: process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true',
     phoneAuth: supabaseAnon ? () => createClient(supabaseUrl, supabaseAnonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -7611,6 +7616,7 @@ if (process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true') {
     createGurukulamAdminDraftRouter({
       getClient: requireServiceRoleSupabase,
       isAdmin: isPlatformAdmin,
+      adminDemo: gurukulamAdminDemoFo ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo } : undefined,
       principalPilotSchool: process.env.ENABLE_GURUKULAM_TICKETING === 'true' &&
         process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&
         process.env.ENABLE_GURUKULAM_PRINCIPAL_ENROLLMENT_UI === 'true'

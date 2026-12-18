@@ -30,7 +30,7 @@ function requiredText(value, label) {
   return text;
 }
 
-async function photoForStorage(value, required = false) {
+export async function photoForStorage(value, required = false) {
   if (value == null && !required) return null;
   if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_PHOTO_BYTES / 3) * 4
     || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
@@ -57,7 +57,7 @@ async function photoForStorage(value, required = false) {
 const DEVICE_SESSION = /^apgd_[0-9a-f]{64}$/;
 
 export function createGurukulamTicketRouter({
-  anonClient, serviceClient, phoneAuth, pilotSchool, deviceEnrollment = false,
+  anonClient, serviceClient, phoneAuth, pilotSchool, deviceEnrollment = false, adminDemo = false,
 }) {
   if (deviceEnrollment && !pilotSchool) {
     throw new Error('Gurukulam device enrollment requires a configured pilot school.');
@@ -182,6 +182,7 @@ export function createGurukulamTicketRouter({
         input: {
           ...input,
           pilot_school: pilotSchool ?? null,
+          ...(adminDemo && pilotSchool && request.params.surface === 'fo' && { admin_demo: true }),
           ...(request.params.surface === 'requester' && { session_school: request.gurukulamRequesterSchool }),
         },
       });
