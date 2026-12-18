@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import QRCode from 'qrcode';
 import { photoForStorage } from './gurukulamTicketRoutes.js';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -25,7 +26,7 @@ export function parseGurukulamBulkCandidates(body = {}) {
   });
 }
 
-export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo }) {
+export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo, adminDemoDevice = false }) {
   const router = Router();
   router.use((req, res, next) => {
     if (!req.profile?.id || req.profile.is_active !== true || req.profile.web_access_enabled === false || !isAdmin(req.profile)) {
@@ -98,6 +99,28 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
       return res.status(503).json({ message: 'Principal activation is not ready.' });
     }
   });
+  const manageDemoDevice=(action)=>async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if (!adminDemo || !adminDemoDevice) return res.status(404).json({message:'Maple Grove QR setup is not enabled.'});
+    if (!req.authUser?.id || req.authUser.is_anonymous) return res.status(403).json({message:'Platform admin sign-in is required.'});
+    if (req.body?.confirmed !== true) return res.status(400).json({message:'Confirm the demo device action.'});
+    try {
+      const code=action==='issue'?'apg_demo_'+randomBytes(32).toString('hex'):null;
+      const qr=code?await QRCode.toDataURL(code,{width:280,margin:3,errorCorrectionLevel:'M'}):null;
+      const {error}=await getClient().rpc('gurukulam_manage_maple_grove_demo_device',{
+        p_actor:req.profile.id,p_auth:req.authUser.id,p_action:action,
+        p_code_hash:code===null?null:createHash('sha256').update(code).digest('hex'),
+      });
+      if (error?.code==='42501') return res.status(403).json({message:'Platform admin access is required.'});
+      if (error) return res.status(503).json({message:'Demo device action not confirmed.'});
+      return res.json(code?{code,qr,expires_in_minutes:20}:{revoked:true});
+    } catch {
+      return res.status(503).json({message:'Demo device action not confirmed.'});
+    }
+  };
+  router.post('/demo-device/issue',manageDemoDevice('issue'));
+  router.post('/demo-device/revoke',manageDemoDevice('revoke'));
+
   router.post('/demo-ticket', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     if (!adminDemo) return res.status(404).json({ message: 'Admin demo is not enabled.' });
@@ -133,6 +156,7 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
         schools: data.filter((school) => school.code !== 'MAPLE-GROVE-DEMO'),
         activation_school_code: rosterActivationSchool ?? null,
         ...(adminDemo && { admin_demo_enabled: true }),
+        ...(adminDemo && adminDemoDevice && { admin_demo_device_enabled: true }),
       });
     } catch {
       return res.status(503).json({ message: 'School options are not available.' });

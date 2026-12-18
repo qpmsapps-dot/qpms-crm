@@ -13,6 +13,9 @@ const feedback = {
 };
 
 export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
+  const [demoQrEnabled,setDemoQrEnabled]=useState(false);
+  const [demoQr,setDemoQr]=useState(null);
+  const [qrMessage,setQrMessage]=useState('');
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [demoImage, setDemoImage] = useState(null);
   const [demoInputKey, setDemoInputKey] = useState(0);
@@ -33,9 +36,10 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
 
   useEffect(() => {
     let mounted = true;
-    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo }) => {
+    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo, admin_demo_device_enabled: demoDevice }) => {
       if (mounted) {
         setDemoEnabled(demo === true);
+        setDemoQrEnabled(demoDevice === true);
         setSchools(Array.isArray(options) ? options : []);
         setActivationSchoolCode(pilotSchoolCode ?? null);
       }
@@ -72,6 +76,25 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function manageDemoQr(action) {
+    if (busy || !demoQrEnabled) return;
+    if (!window.confirm(action === 'issue'
+      ? 'Generate a one-time demo QR? This replaces your previous demo QR or phone session.'
+      : 'Revoke access for your Maple Grove demo phone?')) return;
+    setBusy(true);
+    setDemoQr(null);
+    setQrMessage('');
+    try {
+      const result=await gurukulamAdminDraft('demo-device/'+action,{confirmed:true});
+      if (action==='issue' && /^apg_demo_[a-f0-9]{64}$/.test(result?.code ?? '') &&
+          /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(result?.qr ?? '')) setDemoQr(result);
+      else if (action==='revoke' && result?.revoked) setQrMessage('Demo phone access revoked.');
+      else setQrMessage('Could not confirm the demo device action.');
+    } catch(e) {
+      setQrMessage(e.response?.data?.message || 'Could not confirm the demo device action.');
+    } finally { setBusy(false); }
   }
 
   async function submitDemo() {
@@ -157,6 +180,20 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
       {demoEnabled && <section className={box} aria-label="Maple Grove admin demo">
         <h3 className="text-sm font-bold text-slate-950">Maple Grove Demo School</h3>
         <p className="mt-2 text-sm text-slate-600">Internal demo only. This sends one labelled demo ticket to the assigned pilot FO under your admin account.</p>
+        {demoQrEnabled && <div className="my-3 rounded-xl border border-slate-200 p-3">
+          <h4 className="font-semibold">Android demo setup</h4>
+          <p className="text-sm text-slate-600">Create a one-time QR for your own demo phone. It cannot give access to a real school.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={() => manageDemoQr('issue')} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">Generate demo QR</button>
+            <button type="button" disabled={busy} onClick={() => manageDemoQr('revoke')} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">Revoke demo phone</button>
+          </div>
+          {demoQr && <div className="mt-3" role="status">
+            <img src={demoQr.qr} alt="One-time Maple Grove demo setup QR" width={240} height={240} className="max-w-full" />
+            <p className="text-sm">Scan from the demo screen within 20 minutes. Don’t share the QR.</p>
+            <details className="mt-2 text-sm"><summary>Show setup code for use on this same phone</summary><code className="break-all">{demoQr.code}</code></details>
+          </div>}
+          {qrMessage && <p role="status" className="mt-2 text-sm">{qrMessage}</p>}
+        </div>}
         <label className={label + ' mt-3'}>Demo image (JPEG or PNG)
           <input key={demoInputKey} className={input} type="file" disabled={busy || Boolean(demoReference)}
             accept="image/jpeg,image/png" onChange={(event) => {
