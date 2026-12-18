@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +15,7 @@ import '../../services/app_config.dart';
 const enableGurukulamRequester = bool.fromEnvironment(
   'ENABLE_GURUKULAM_TICKETING',
 );
+const _deviceEnrollment = ClientAppConfig.gurukulamDeviceEnrollment;
 
 const _canvas = Color(0xffe6ecf4);
 const _ink = Color(0xff191b23);
@@ -33,6 +35,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   final _issue = TextEditingController();
   final _scroll = ScrollController();
   final _picker = ImagePicker();
+  static const _secureStorage = FlutterSecureStorage();
+  static const _deviceSessionKey =
+      'gurukulam.device-session.${ClientAppConfig.backendApiUrl}';
+  bool _restorePending = _deviceEnrollment;
   String? _session;
   String? _requester;
   Map<String, dynamic>? _school;
@@ -49,14 +55,35 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   bool _busy = false;
   bool _hasMore = false;
 
-  Future<Uint8List> _request(String path, {Map<String, dynamic>? body}) async {
-    final root = ClientAppConfig.backendApiUrl.replaceFirst(RegExp(r'/+$'), '');
+  @override
+  void initState() {
+    super.initState();
+    if (_deviceEnrollment) unawaited(_restoreDeviceSession());
+  }
+
+  Future<Uint8List> _request(
+    String path, {
+    Map<String, dynamic>? body,
+    String? accessToken,
+  }) async {
+    final root = ClientAppConfig.backendApiUrl.replaceFirst(
+      RegExp(r'/+$'),
+      '',
+    );
     final url = Uri.parse(
       '$root/api/client-ticketing/gurukulam/requester/$path',
     );
+    if (_deviceEnrollment &&
+        (url.scheme != 'https' ||
+            !url.host.contains('.') ||
+            url.host.endsWith('.localhost') ||
+            InternetAddress.tryParse(url.host) != null ||
+            url.userInfo.isNotEmpty)) {
+      throw const FormatException('An HTTPS ticketing API is required.');
+    }
     final request = await _http.openUrl(body == null ? 'GET' : 'POST', url);
     request.followRedirects = false;
-    final session = _session;
+    final session = accessToken ?? _session;
     if (session != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $session');
     }
@@ -70,7 +97,14 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
         .timeout(const Duration(seconds: 30));
     final payload = bytes.takeBytes();
     if (response.statusCode != 200) {
-      if (session != null &&
+      if (session != null && response.statusCode == 401 && _deviceEnrollment) {
+        if (mounted) {
+          _restorePending = false;
+          _resetSession();
+        }
+        await _secureStorage.delete(key: _deviceSessionKey);
+      } else if (session != null &&
+          !_deviceEnrollment &&
           [401, 403].contains(response.statusCode) &&
           mounted) {
         _resetSession();
@@ -86,7 +120,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   Future<Map<String, dynamic>> _json(
     String path, {
     Map<String, dynamic>? body,
-  }) async => jsonDecode(utf8.decode(await _request(path, body: body)));
+    String? accessToken,
+  }) async => jsonDecode(
+    utf8.decode(await _request(path, body: body, accessToken: accessToken)),
+  );
 
   Future<void> _run(Future<void> Function() task) async {
     if (_busy) return;
@@ -113,20 +150,76 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       );
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    await _json('sign-in', body: {'mobile': mobile});
+    String? deviceSession;
+    if (_deviceEnrollment) {
+      final random = Random.secure();
+      final hex = List.generate(
+        32,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      deviceSession = 'apgd_$hex';
+    } else {
+      await _json('sign-in', body: {'mobile': mobile});
+    }
     if (!mounted) return;
     final verified = await showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _VerificationDialog(
-        verify: (code) =>
-            _json('verify', body: {'mobile': mobile, 'code': code}),
+        deviceEnrollment: _deviceEnrollment,
+        verify: (code) async {
+          if (deviceSession == null) {
+            return _json('verify', body: {'mobile': mobile, 'code': code});
+          }
+          // Save before sending so an interrupted response can be recovered.
+          await _secureStorage.write(
+            key: _deviceSessionKey,
+            value: deviceSession,
+          );
+          return _json(
+            'enroll',
+            body: {
+              'mobile': mobile,
+              'code': code,
+              'device_session': deviceSession,
+            },
+          );
+        },
       ),
     );
-    if (!mounted || verified == null) return;
-    _session = verified['token'] as String;
+    if (verified == null) {
+      if (deviceSession != null) {
+        await _secureStorage.delete(key: _deviceSessionKey);
+      }
+      return;
+    }
+    if (!mounted) return;
+    _session = deviceSession ?? verified['token'] as String;
     _requester = verified['requester_id'] as String;
     await _load();
+  });
+
+  Future<void> _restoreDeviceSession() => _run(() async {
+    final token = await _secureStorage.read(key: _deviceSessionKey);
+    if (!mounted) return;
+    if (token == null) {
+      _restorePending = false;
+      return;
+    }
+    final verified = await _json('session', accessToken: token);
+    if (!mounted) return;
+    _restorePending = false;
+    _session = token;
+    _requester = verified['requester_id'] as String;
+    await _load();
+  });
+
+  Future<void> _signOut() => _run(() async {
+    if (_deviceEnrollment) {
+      await _json('sign-out', body: {});
+      await _secureStorage.delete(key: _deviceSessionKey);
+    }
+    if (mounted) _resetSession();
   });
 
   void _resetSession() {
@@ -161,6 +254,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       if (_receipt != null) {
         await prefs.remove(_pendingKey);
         _requestId = null;
+        if (_deviceEnrollment &&
+            !['open', 'accepted'].contains(_receipt?['status'])) {
+          _receipt = null;
+        }
       }
     }
     await _loadTickets();
@@ -226,8 +323,9 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           );
     if (!mounted) return;
     final ticket = result['ticket'] as Map<String, dynamic>;
-    _receipt = ticket;
-    if (['open', 'accepted'].contains(ticket['status'])) {
+    final open = ['open', 'accepted'].contains(ticket['status']);
+    _receipt = !_deviceEnrollment || open ? ticket : null;
+    if (open) {
       _tickets.removeWhere((row) => row['id'] == ticket['id']);
       _tickets.insert(0, ticket);
     }
@@ -365,7 +463,7 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
             if (inList)
               IconButton(
                 tooltip: 'Sign out',
-                onPressed: _busy ? null : _resetSession,
+                onPressed: _busy ? null : _signOut,
                 icon: const Icon(Icons.logout),
               ),
           ],
@@ -430,7 +528,12 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                       style: const TextStyle(color: Color(0xffba1a1a)),
                     ),
                   ),
-                if (!signedIn)
+                if (_restorePending)
+                  OutlinedButton(
+                    onPressed: _busy ? null : _restoreDeviceSession,
+                    child: const Text('Retry saved session'),
+                  )
+                else if (!signedIn)
                   _login()
                 else if (_school == null)
                   OutlinedButton(
@@ -706,8 +809,12 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
 }
 
 class _VerificationDialog extends StatefulWidget {
-  const _VerificationDialog({required this.verify});
+  const _VerificationDialog({
+    required this.verify,
+    required this.deviceEnrollment,
+  });
   final Future<Map<String, dynamic>> Function(String code) verify;
+  final bool deviceEnrollment;
 
   @override
   State<_VerificationDialog> createState() => _VerificationDialogState();
@@ -717,9 +824,10 @@ class _VerificationDialogState extends State<_VerificationDialog> {
   String _code = '';
   String? _error;
   bool _checking = false;
+  int get _codeLength => widget.deviceEnrollment ? 32 : 6;
 
   Future<void> _submitCode() async {
-    if (_checking || _code.length != 6) return;
+    if (_checking || _code.length != _codeLength) return;
     setState(() {
       _checking = true;
       _error = null;
@@ -741,18 +849,31 @@ class _VerificationDialogState extends State<_VerificationDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Verify Registered Mobile Number'),
+    title: Text(
+      widget.deviceEnrollment
+          ? 'Enroll This Device'
+          : 'Verify Registered Mobile Number',
+    ),
     content: TextField(
       autofocus: true,
       enabled: !_checking,
-      keyboardType: TextInputType.number,
-      autofillHints: const [AutofillHints.oneTimeCode],
+      keyboardType: widget.deviceEnrollment
+          ? TextInputType.visiblePassword
+          : TextInputType.number,
+      obscureText: widget.deviceEnrollment,
+      autofillHints: widget.deviceEnrollment
+          ? const []
+          : const [AutofillHints.oneTimeCode],
       inputFormatters: [
-        FilteringTextInputFormatter.digitsOnly,
-        LengthLimitingTextInputFormatter(6),
+        widget.deviceEnrollment
+            ? FilteringTextInputFormatter.allow(RegExp(r'[a-fA-F0-9]'))
+            : FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(_codeLength),
       ],
       decoration: InputDecoration(
-        labelText: 'Verification Code',
+        labelText: widget.deviceEnrollment
+            ? 'Enrollment Code'
+            : 'Verification Code',
         errorText: _error,
       ),
       onChanged: (value) => setState(() => _code = value),
@@ -764,13 +885,15 @@ class _VerificationDialogState extends State<_VerificationDialog> {
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: _checking || _code.length != 6 ? null : _submitCode,
+        onPressed: _checking || _code.length != _codeLength
+            ? null
+            : _submitCode,
         child: _checking
             ? const SizedBox.square(
                 dimension: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Verify'),
+            : Text(widget.deviceEnrollment ? 'Enroll' : 'Verify'),
       ),
     ],
   );

@@ -1470,6 +1470,7 @@ if (process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool) {
     anonClient: supabaseAnon,
     serviceClient: serviceRoleSupabase,
     pilotSchool: gurukulamPilotSchool,
+    deviceEnrollment: process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true',
     phoneAuth: supabaseAnon ? () => createClient(supabaseUrl, supabaseAnonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     }).auth : null,
