@@ -204,13 +204,13 @@ grant execute on function public.gurukulam_ticket_api(uuid,text,text,jsonb) to s
 
 -- This synthetic school can never become a live requester destination.
 create function gurukulam.deny_demo_requester() returns trigger
-language plpgsql set search_path = '' as $
+language plpgsql set search_path = '' as $$
 begin
   if new.school_code = 'MAPLE-GROVE-DEMO'
     then raise check_violation using message = 'Admin demo school cannot have requester access.'; end if;
   return new;
 end;
-$;
+$$;
 revoke all on function gurukulam.deny_demo_requester() from public, anon, authenticated;
 create trigger deny_demo_requester before insert or update of school_code
 on gurukulam.requesters for each row execute function gurukulam.deny_demo_requester();
@@ -279,8 +279,8 @@ begin
     return (select to_jsonb(v) from gurukulam.ticket_rows v where v.id=v_existing.id);
   end if;
 
-  if exists (select 1 from gurukulam.tickets where school_code=demo and status in ('open','accepted'))
-    then raise sqlstate 'PT409' using message = 'Close the existing demo ticket before raising another.'; end if;
+  if (select count(*) from gurukulam.tickets where school_code=demo and status in ('open','accepted')) >= 20
+    then raise sqlstate 'PT409' using message = 'The demo queue is full. Close a demo ticket and try again.'; end if;
   insert into gurukulam.tickets(school_code,area_id,requester_auth_id,request_id,issue,assignee_id,before_photo)
     values (demo,v_area,p_auth,p_request,issue,v_fo,v_photo) returning id into v_id;
   -- Deliberately omit alerts: Dev opens or refreshes Tickets during the demo.
