@@ -23,9 +23,10 @@ await db.exec(read('ap_gurukulam_ticketing.sql'));
 await db.exec(read('ap_gurukulam_pilot.sql'));
 await db.exec(read('ap_gurukulam_maple_grove_admin_demo.sql'));
 await db.exec(read('ap_gurukulam_maple_grove_demo_device.sql'));
-const U={admin:randomUUID(), staff:randomUUID(), dev:randomUUID(), other:randomUUID(), head:randomUUID(), school:randomUUID()};
+await db.exec(read('ap_gurukulam_maple_grove_multiple_devices.sql'));
+const U={admin:randomUUID(), staff:randomUUID(), dev:randomUUID(), other:randomUUID(), head:randomUUID(), school:randomUUID(), secondAdmin:randomUUID()};
 const P=Object.fromEntries(Object.keys(U).map(key=>[key,randomUUID()]));
-for(const [key, role, employee] of [['admin','ADMIN','ADMIN'],['staff','Employee','STAFF'],['dev','FO','EXPECTED-FO'],['other','FO','OTHER-FO'],['head','AP Gurukulam Head Office','HO']]) {
+for(const [key, role, employee] of [['admin','ADMIN','ADMIN'],['secondAdmin','ADMIN','SECOND-ADMIN'],['staff','Employee','STAFF'],['dev','FO','EXPECTED-FO'],['other','FO','OTHER-FO'],['head','AP Gurukulam Head Office','HO']]) {
   await db.query("insert into profiles values($1,$2,true,$4='FO',true,'active',$4,$3,$3,$3)",[P[key],U[key],employee,role]);
 }
 await db.exec("update gurukulam.clients set active=true where code='AP_GURUKULAM';");
@@ -51,7 +52,7 @@ const adminAuth=(req,res,next)=>{
   const key=req.get('x-test-auth');
   if(!key)return res.sendStatus(401);
   req.authUser={id:U[key]};
-  req.profile={id:P[key],is_active:true,web_access_enabled:true,role:key==='admin'?'ADMIN':'Employee'};
+  req.profile={id:P[key],is_active:true,web_access_enabled:true,role:['admin','secondAdmin'].includes(key)?'ADMIN':'Employee'};
   next();
 };
 const config={getClient:()=>({rpc}),isAdmin:p=>p.role==='ADMIN'};
@@ -73,27 +74,42 @@ try {
   const deviceOther='apgmd_'+'9'.repeat(64);
   const mobilePost=(path,payload,token=deviceToken)=>fetch(base+path,{method:'POST',
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(payload)});
-  const makeQr=()=>post('/admin/demo-device/issue',{confirmed:true},'admin').then(async response=>{
+  const makeQr=(label='Vijayawada rehearsal')=>post('/admin/demo-device/issue',{confirmed:true,label},'admin').then(async response=>{
     assert.equal(response.status,200);
     const result=await response.json();
     assert.match(result.code,/^apg_demo_[a-f0-9]{64}$/);
     assert.match(result.qr,/^data:image\/png;base64,/);
-    return result.code;
+    assert.equal(result.label,label);
+    assert.ok(result.id);
+    return result;
   });
-  assert.equal((await post('/admin/demo-device/issue',{confirmed:true},'staff')).status,403);
+  assert.equal((await post('/admin/demo-device/issue',{confirmed:true,label:'Unauthorized phone'},'staff')).status,403);
   assert.equal((await post('/admin/demo-device/issue',{},'admin')).status,400);
   assert.equal((await post('/off/demo-device/issue',{confirmed:true},'admin')).status,404);
   assert.equal((await get('/device-off/session',deviceToken)).status,404);
   assert.equal((await get('/device/session',deviceToken)).status,401);
-  const firstQr=await makeQr();
+  const firstQr=(await makeQr()).code;
   await db.exec('update gurukulam.maple_grove_demo_devices set expires_at=now()-interval \'1 second\'');
   assert.equal((await mobilePost('/device/enroll',{code:firstQr,device_token:deviceToken})).status,401);
-  const setupCode=await makeQr();
+  const primary=await makeQr('Team phone A');
+  const secondary=await makeQr('Team phone B');
+  const setupCode=primary.code;
+  assert.notEqual(primary.id,secondary.id);
+  const pending=(await (await post('/admin/demo-device/list',{},'admin')).json()).devices;
+  assert.deepEqual(pending.map(x=>x.label).sort(),['Team phone A','Team phone B']);
+  assert.equal(pending[0].status,'waiting_for_scan');
+  assert.equal(Object.hasOwn(pending[0],'code_hash'),false);
   const enroll=await mobilePost('/device/enroll',{code:setupCode,device_token:deviceToken});
   assert.deepEqual(await enroll.json(),{school:'Maple Grove Demo School'});
   assert.equal((await mobilePost('/device/enroll',{code:setupCode,device_token:deviceOther})).status,401);
   assert.deepEqual(await (await get('/device/session',deviceToken)).json(),{school:'Maple Grove Demo School'});
   assert.equal((await get('/device/session',deviceOther)).status,401);
+  assert.equal((await mobilePost('/device/enroll',{code:secondary.code,device_token:deviceOther})).status,200);
+  assert.equal((await get('/device/session',deviceToken)).status,200);
+  assert.equal((await get('/device/session',deviceOther)).status,200);
+  assert.equal((await post('/admin/demo-device/revoke',{confirmed:true,device_id:primary.id},'secondAdmin')).status,404);
+  const otherView=await (await post('/admin/demo-device/list',{},'secondAdmin')).json();
+  assert.deepEqual(otherView.devices,[]);
   assert.equal((await mobilePost('/device/tickets',{...body,school_code:'PILOT'})).status,400);
 
   assert.equal((await post('/admin/demo-ticket',body)).status,401);
@@ -109,7 +125,7 @@ try {
   const receipt=await submit.json();
   assert.equal(submit.status,200,JSON.stringify(receipt));
   assert.deepEqual(await (await mobilePost('/device/tickets',body)).json(),receipt);
-  const secondResponse=await mobilePost('/device/tickets',{...body,request_id:randomUUID()});
+  const secondResponse=await mobilePost('/device/tickets',{...body,request_id:randomUUID()},deviceOther);
   assert.equal(secondResponse.status,200);
   const second=await secondResponse.json();
   assert.notEqual(second.reference,receipt.reference);
@@ -140,13 +156,18 @@ try {
   assert.deepEqual(audit.rows,[{school_code:'MAPLE-GROVE-DEMO',requester_auth_id:U.admin,status:'closed'}]);
   const count=await db.query("select count(*)::int n from gurukulam.requesters");
   assert.equal(count.rows[0].n,1);
-  assert.equal((await post('/admin/demo-device/revoke',{confirmed:true},'admin')).status,200);
+  assert.equal((await post('/admin/demo-device/revoke',{confirmed:true,device_id:primary.id},'admin')).status,200);
   assert.equal((await get('/device/session',deviceToken)).status,401);
   assert.equal((await mobilePost('/device/tickets',body)).status,401);
-  assert.equal((await mobilePost('/device/enroll',{code:await makeQr(),device_token:deviceOther})).status,200);
+  assert.equal((await get('/device/session',deviceOther)).status,200);
+  const legacy=await rpc('gurukulam_manage_maple_grove_demo_device',{p_actor:P.admin,p_auth:U.admin,p_action:'issue',p_code_hash:'1'.repeat(64)});
+  assert.equal(legacy.error,null);
+  const legacyRevoke=await rpc('gurukulam_manage_maple_grove_demo_device',{p_actor:P.admin,p_auth:U.admin,p_action:'revoke',p_code_hash:null});
+  assert.equal(legacyRevoke.error,null);
+  assert.equal((await get('/device/session',deviceOther)).status,200);
   assert.equal((await mobilePost('/device/sign-out',{},deviceOther)).status,200);
   assert.equal((await get('/device/session',deviceOther)).status,401);
   const privileges=await db.query("select has_function_privilege('authenticated','public.gurukulam_maple_grove_demo_device(text,text,text,text,text,uuid,text)','execute') direct");
   assert.equal(privileges.rows[0].direct,false);
-  console.log('QR issue, expiry, one-time redemption, restore, repeat tickets, FO closure, and revoke passed.');
+  console.log('Two QRs and two sessions worked independently; expiry, replay, FO closure, per-phone revoke, and cross-admin denial passed.');
 } finally { appServer.close(); await db.close(); }

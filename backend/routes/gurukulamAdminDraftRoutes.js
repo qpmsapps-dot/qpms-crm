@@ -103,21 +103,35 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
     res.set('Cache-Control','private, no-store');
     if (!adminDemo || !adminDemoDevice) return res.status(404).json({message:'Maple Grove QR setup is not enabled.'});
     if (!req.authUser?.id || req.authUser.is_anonymous) return res.status(403).json({message:'Platform admin sign-in is required.'});
-    if (req.body?.confirmed !== true) return res.status(400).json({message:'Confirm the demo device action.'});
+    const {confirmed,label,device_id:deviceId}=req.body ?? {};
+    if (action!=='list' && confirmed!==true) return res.status(400).json({message:'Confirm the demo device action.'});
+    if (action==='issue' && (typeof label!=='string' || !label.trim() || label.trim().length>60)) {
+      return res.status(400).json({message:'Give this demo phone a name of up to 60 characters.'});
+    }
+    if (action==='revoke' && (typeof deviceId!=='string' ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(deviceId))) {
+      return res.status(400).json({message:'Choose the demo phone to revoke.'});
+    }
     try {
       const code=action==='issue'?'apg_demo_'+randomBytes(32).toString('hex'):null;
       const qr=code?await QRCode.toDataURL(code,{width:280,margin:3,errorCorrectionLevel:'M'}):null;
-      const {error}=await getClient().rpc('gurukulam_manage_maple_grove_demo_device',{
+      const {data,error}=await getClient().rpc('gurukulam_manage_maple_grove_demo_slots',{
         p_actor:req.profile.id,p_auth:req.authUser.id,p_action:action,
-        p_code_hash:code===null?null:createHash('sha256').update(code).digest('hex'),
+        ...(action==='issue' && {p_label:label.trim(),p_code_hash:createHash('sha256').update(code).digest('hex')}),
+        ...(action==='revoke' && {p_device_id:deviceId}),
       });
       if (error?.code==='42501') return res.status(403).json({message:'Platform admin access is required.'});
-      if (error) return res.status(503).json({message:'Demo device action not confirmed.'});
-      return res.json(code?{code,qr,expires_in_minutes:20}:{revoked:true});
+      if (error?.code==='PT404') return res.status(404).json({message:'Demo phone not found.'});
+      if (error?.code==='PT409') return res.status(409).json({message:error.message});
+      if (error || !data) return res.status(503).json({message:'Demo device action not confirmed.'});
+      if (action==='list') return res.json({devices:data});
+      if (action==='revoke') return res.json({revoked:true});
+      return res.json({id:data.id,label:label.trim(),code,qr,expires_in_minutes:20});
     } catch {
       return res.status(503).json({message:'Demo device action not confirmed.'});
     }
   };
+  router.post('/demo-device/list',manageDemoDevice('list'));
   router.post('/demo-device/issue',manageDemoDevice('issue'));
   router.post('/demo-device/revoke',manageDemoDevice('revoke'));
 
