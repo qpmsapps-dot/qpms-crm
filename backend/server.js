@@ -41,6 +41,7 @@ import { createHospitalTicketRouter } from './routes/hospitalTicketRoutes.js';
 import { createGurukulamTicketRouter, GURUKULAM_TICKET_PATH } from './routes/gurukulamTicketRoutes.js';
 import { startGurukulamAssignmentPush } from './services/gurukulamAssignmentPush.js';
 import { gurukulamEmployeeInviteError } from './services/gurukulamEmployeeInvite.js';
+import { createGurukulamDemoDeviceRouter } from './routes/gurukulamDemoDeviceRoutes.js';
 import { createGurukulamAdminDraftRouter } from './routes/gurukulamAdminDraftRoutes.js';
 import { createClientTicketingManagementRouter } from './routes/clientTicketingManagementRoutes.js';
 import { registerPreSalesRoutes } from './routes/preSalesRoutes.js';
@@ -1465,11 +1466,17 @@ app.get('/api/hospital-client/tickets/:ticketId/attachments/:attachmentId/sign-d
 });
 
 const gurukulamPilotSchool = process.env.GURUKULAM_PILOT_SCHOOL_CODE?.trim();
+const gurukulamAdminDemoDevice = process.env.ENABLE_GURUKULAM_DEMO_DEVICE_QR === 'true';
 const gurukulamAdminDemoFo = process.env.ENABLE_GURUKULAM_ADMIN_DEMO === 'true'
   && process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true'
   && process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool
   ? process.env.GURUKULAM_ADMIN_DEMO_FO_EMPLOYEE_CODE?.trim() : undefined;
 if (process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool) {
+  app.use(GURUKULAM_TICKET_PATH + '/demo-device', createGurukulamDemoDeviceRouter({
+    serviceClient: serviceRoleSupabase,
+    config: gurukulamAdminDemoFo && gurukulamAdminDemoDevice
+      ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo } : undefined,
+  }));
   app.use(GURUKULAM_TICKET_PATH, createGurukulamTicketRouter({
     anonClient: supabaseAnon,
     serviceClient: serviceRoleSupabase,
@@ -7616,6 +7623,7 @@ if (process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true') {
     createGurukulamAdminDraftRouter({
       getClient: requireServiceRoleSupabase,
       isAdmin: isPlatformAdmin,
+      adminDemoDevice: gurukulamAdminDemoDevice,
       adminDemo: gurukulamAdminDemoFo ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo } : undefined,
       principalPilotSchool: process.env.ENABLE_GURUKULAM_TICKETING === 'true' &&
         process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&
