@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { photoForStorage } from './gurukulamTicketRoutes.js';
 import { createHash, randomBytes } from 'node:crypto';
 
 const invalid = (message) => Object.assign(new Error(message), { status: 400 });
@@ -24,7 +25,7 @@ export function parseGurukulamBulkCandidates(body = {}) {
   });
 }
 
-export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool }) {
+export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo }) {
   const router = Router();
   router.use((req, res, next) => {
     if (!req.profile?.id || req.profile.is_active !== true || req.profile.web_access_enabled === false || !isAdmin(req.profile)) {
@@ -97,13 +98,42 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
       return res.status(503).json({ message: 'Principal activation is not ready.' });
     }
   });
+  router.post('/demo-ticket', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!adminDemo) return res.status(404).json({ message: 'Admin demo is not enabled.' });
+    if (!req.authUser?.id || req.authUser.is_anonymous) return res.status(403).json({ message: 'Platform admin sign-in is required.' });
+    const { request_id, photo } = req.body ?? {};
+    if (Object.keys(req.body ?? {}).some((key) => !['request_id', 'photo'].includes(key)) ||
+        typeof request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request_id)) {
+      return res.status(400).json({ message: 'Supply a demo photo and a valid request ID only.' });
+    }
+    try {
+      const evidence = await photoForStorage(photo, true);
+      const { data, error } = await getClient().rpc('gurukulam_submit_admin_demo_ticket', {
+        p_actor: req.profile.id, p_auth: req.authUser.id, p_pilot: adminDemo.pilot,
+        p_expected_fo: adminDemo.fo, p_request: request_id, p_photo: evidence,
+      });
+      if (error?.code === '42501') return res.status(403).json({ message: 'Platform admin access is required.' });
+      if (error?.code === 'PT409') return res.status(409).json({ message: error.message });
+      if (error || !data?.reference) return res.status(503).json({ message: 'The demo ticket was not confirmed. Retry with the same photo.' });
+      return res.json({ reference: data.reference });
+    } catch (error) {
+      return res.status(error.status === 400 ? 400 : 503).json({
+        message: error.status === 400 ? error.message : 'The demo ticket was not confirmed. Retry with the same photo.',
+      });
+    }
+  });
   router.post('/schools', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
       const { data, error } = await getClient().rpc('gurukulam_principal_draft_schools', { p_actor: req.profile.id });
       if (error?.code === '42501') return res.status(403).json({ message: 'Platform admin access is required.' });
       if (error || !Array.isArray(data)) return res.status(503).json({ message: 'School options are not available.' });
-      return res.json({ schools: data, activation_school_code: rosterActivationSchool ?? null });
+      return res.json({
+        schools: data.filter((school) => school.code !== 'MAPLE-GROVE-DEMO'),
+        activation_school_code: rosterActivationSchool ?? null,
+        ...(adminDemo && { admin_demo_enabled: true }),
+      });
     } catch {
       return res.status(503).json({ message: 'School options are not available.' });
     }
