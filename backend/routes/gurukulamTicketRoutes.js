@@ -1,6 +1,7 @@
 import express from 'express';
 import sharp from 'sharp';
 import { createHash, randomBytes } from 'node:crypto';
+import { mountGurukulamClientReview } from './gurukulamClientReview.js';
 
 export const GURUKULAM_TICKET_PATH = '/api/client-ticketing/gurukulam';
 const SURFACES = new Set(['requester', 'fo', 'head-office']);
@@ -210,6 +211,21 @@ export function createGurukulamTicketRouter({
     res.json({ signed_out: true });
   });
 
+  mountGurukulamClientReview(router, '/requester', {
+    serviceClient,
+    authorize(req, res) {
+      if (!req.gurukulamDeviceSession) {
+        res.status(403).json({ message: 'Device enrollment is required for school review.' });
+        return null;
+      }
+      return {
+        p_mode: 'requester', p_device: hashToken(req.gurukulamDeviceSession),
+        p_pilot: pilotSchool, p_expected_fo: null,
+      };
+    },
+    onError(_res, error) { return ticketData({ error }, 'client review'); },
+  });
+
   async function supplies(req, res, action, input = {}) {
     if (!req.gurukulamDeviceSession) {
       return res.status(403).json({ message: 'Device enrollment is required for monthly supplies.' });
@@ -291,3 +307,4 @@ export function createGurukulamTicketRouter({
   });
   return router;
 }
+
