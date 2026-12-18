@@ -69,8 +69,22 @@ test('device enrollment disables OTP and delegates requester data to the scoped 
     pilot_school: school, session_digest: digest(token), operation: 'list',
     input: { offset: 0, unassigned: false },
   }]);
+  assert.equal((await request('requester/supplies', { month: '2027-01-02', status: 'received' }, token)).status, 400);
+  assert.equal((await request('requester/supplies', null, token)).status, 200);
+  assert.deepEqual(calls.at(-1), ['gurukulam_requester_supplies', {
+    pilot_school: school, session_digest: digest(token), action: 'list',
+  }]);
+  for (const status of ['received', 'not_received']) {
+    assert.equal((await request('requester/supplies', {
+      month: '2027-01-01', status, school_code: 'DEVICE-FIXTURE-B',
+    }, token)).status, 200);
+    assert.deepEqual(calls.at(-1), ['gurukulam_requester_supplies', {
+      pilot_school: school, session_digest: digest(token), action: 'submit',
+      supply_month: '2027-01-01', decision: status,
+    }]);
+  }
   scope = { ...response, school_code: 'DEVICE-FIXTURE-B' };
-  assert.equal((await request('requester/tickets', null, token)).status, 401);
+  assert.equal((await request('requester/supplies', null, token)).status, 401);
   assert.equal(calls.at(-1)[0], 'gurukulam_requester_device');
 
   assert.equal((await request('fo/tickets', null, 'fixture-fo-token')).status, 200);

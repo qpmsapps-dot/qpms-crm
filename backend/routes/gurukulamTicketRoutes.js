@@ -185,6 +185,10 @@ export function createGurukulamTicketRouter({
           ...(request.params.surface === 'requester' && { session_school: request.gurukulamRequesterSchool }),
         },
       });
+    return ticketData({ data, error }, operation);
+  }
+
+  function ticketData({ data, error }, operation) {
     if (error) {
       if (/^PT(?:400|401|403|404|409)$/.test(error.code || '')) {
         throw Object.assign(new Error(error.message), { status: Number(error.code.slice(2)) });
@@ -203,6 +207,26 @@ export function createGurukulamTicketRouter({
     if (!deviceEnrollment) return res.status(404).json({ message: 'Device enrollment is unavailable.' });
     await requesterDevice('sign-out', req.gurukulamDeviceSession);
     res.json({ signed_out: true });
+  });
+
+  async function supplies(req, res, action, input = {}) {
+    if (!req.gurukulamDeviceSession) {
+      return res.status(403).json({ message: 'Device enrollment is required for monthly supplies.' });
+    }
+    const result = await serviceClient.rpc('gurukulam_requester_supplies', {
+      pilot_school: pilotSchool, session_digest: hashToken(req.gurukulamDeviceSession),
+      action, ...input,
+    });
+    res.json(ticketData(result, 'supplies'));
+  }
+  router.get('/requester/supplies', (req, res) => supplies(req, res, 'list'));
+  router.post('/requester/supplies', (req, res) => {
+    const { month, status } = req.body ?? {};
+    if (typeof month !== 'string' || !/^[1-9]\d{3}-(0[1-9]|1[0-2])-01$/.test(month) ||
+        !['received', 'not_received'].includes(status)) {
+      throw invalid('Choose a supplies status for an available month.');
+    }
+    return supplies(req, res, 'submit', { supply_month: month, decision: status });
   });
 
   router.get('/:surface/access', async (req, res) => res.json(await invoke(req, 'access')));
