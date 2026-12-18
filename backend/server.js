@@ -1466,6 +1466,9 @@ app.get('/api/hospital-client/tickets/:ticketId/attachments/:attachmentId/sign-d
 });
 
 const gurukulamPilotSchool = process.env.GURUKULAM_PILOT_SCHOOL_CODE?.trim();
+const configuredMapleGroveDemoEmail = process.env.GURUKULAM_MAPLE_GROVE_PASSWORD_EMAIL?.trim().toLowerCase();
+const gurukulamAdminDemoPasswordEmail = process.env.ENABLE_GURUKULAM_MAPLE_GROVE_PASSWORD_DEMO === 'true'
+  && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredMapleGroveDemoEmail ?? '') ? configuredMapleGroveDemoEmail : undefined;
 const gurukulamAdminDemoDevice = process.env.ENABLE_GURUKULAM_DEMO_DEVICE_QR === 'true';
 const gurukulamAdminDemoFo = process.env.ENABLE_GURUKULAM_ADMIN_DEMO === 'true'
   && process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true'
@@ -1474,8 +1477,11 @@ const gurukulamAdminDemoFo = process.env.ENABLE_GURUKULAM_ADMIN_DEMO === 'true'
 if (process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool) {
   app.use(GURUKULAM_TICKET_PATH + '/demo-device', createGurukulamDemoDeviceRouter({
     serviceClient: serviceRoleSupabase,
+    passwordAuth: supabaseAnon ? () => createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    }).auth : null,
     config: gurukulamAdminDemoFo && gurukulamAdminDemoDevice
-      ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo } : undefined,
+      ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo, passwordEmail: gurukulamAdminDemoPasswordEmail } : undefined,
   }));
   app.use(GURUKULAM_TICKET_PATH, createGurukulamTicketRouter({
     anonClient: supabaseAnon,
@@ -7624,6 +7630,7 @@ if (process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true') {
       getClient: requireServiceRoleSupabase,
       isAdmin: isPlatformAdmin,
       adminDemoDevice: gurukulamAdminDemoDevice,
+      adminDemoPasswordEmail: gurukulamAdminDemoPasswordEmail,
       adminDemo: gurukulamAdminDemoFo ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo } : undefined,
       principalPilotSchool: process.env.ENABLE_GURUKULAM_TICKETING === 'true' &&
         process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&

@@ -26,7 +26,7 @@ export function parseGurukulamBulkCandidates(body = {}) {
   });
 }
 
-export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo, adminDemoDevice = false }) {
+export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo, adminDemoDevice = false, adminDemoPasswordEmail }) {
   const router = Router();
   router.use((req, res, next) => {
     if (!req.profile?.id || req.profile.is_active !== true || req.profile.web_access_enabled === false || !isAdmin(req.profile)) {
@@ -98,6 +98,23 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
     } catch {
       return res.status(503).json({ message: 'Principal activation is not ready.' });
     }
+  });
+  router.post('/demo-device/password-access',async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if (!adminDemo || !adminDemoDevice || !adminDemoPasswordEmail) return res.status(404).json({message:'Maple Grove password testing is not enabled.'});
+    if (!req.authUser?.id || req.authUser.is_anonymous) return res.status(403).json({message:'Platform admin sign-in is required.'});
+    const {action,confirmed}=req.body??{};
+    if (!['enable','disable'].includes(action)||confirmed!==true)
+      return res.status(400).json({message:'Confirm the Maple Grove test login action.'});
+    try {
+      const {data,error}=await getClient().rpc('gurukulam_bind_maple_grove_password',{
+        p_actor:req.profile.id,p_actor_auth:req.authUser.id,p_email:adminDemoPasswordEmail,p_action:action,
+      });
+      if(error?.code==='42501') return res.status(403).json({message:'Platform admin access is required.'});
+      if(['PT404','PT409'].includes(error?.code)) return res.status(Number(error.code.slice(2))).json({message:error.message});
+      if(error||!data) return res.status(503).json({message:'Maple Grove test access was not confirmed.'});
+      return res.json(data);
+    } catch { return res.status(503).json({message:'Maple Grove test access was not confirmed.'}); }
   });
   const manageDemoDevice=(action)=>async(req,res)=>{
     res.set('Cache-Control','private, no-store');
@@ -171,6 +188,7 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
         activation_school_code: rosterActivationSchool ?? null,
         ...(adminDemo && { admin_demo_enabled: true }),
         ...(adminDemo && adminDemoDevice && { admin_demo_device_enabled: true }),
+        ...(adminDemo && adminDemoDevice && adminDemoPasswordEmail && { admin_demo_password_enabled: true }),
       });
     } catch {
       return res.status(503).json({ message: 'School options are not available.' });

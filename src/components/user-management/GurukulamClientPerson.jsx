@@ -14,6 +14,7 @@ const feedback = {
 
 export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   const [demoQrEnabled,setDemoQrEnabled]=useState(false);
+  const [passwordDemoAvailable,setPasswordDemoAvailable]=useState(false);
   const [demoQr,setDemoQr]=useState(null);
   const [demoPhoneName,setDemoPhoneName]=useState('');
   const [demoPhones,setDemoPhones]=useState([]);
@@ -38,10 +39,11 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
 
   useEffect(() => {
     let mounted = true;
-    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo, admin_demo_device_enabled: demoDevice }) => {
+    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo, admin_demo_device_enabled: demoDevice, admin_demo_password_enabled: demoPassword }) => {
       if (mounted) {
         setDemoEnabled(demo === true);
         setDemoQrEnabled(demoDevice === true);
+        setPasswordDemoAvailable(demoPassword === true);
         setSchools(Array.isArray(options) ? options : []);
         setActivationSchoolCode(pilotSchoolCode ?? null);
       }
@@ -113,6 +115,21 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
       await loadDemoPhones();
     } catch(e) {
       setQrMessage(e.response?.data?.message || 'Could not confirm the demo device action.');
+    } finally { setBusy(false); }
+  }
+
+  async function manageDemoPassword(action) {
+    if (busy || !passwordDemoAvailable || !window.confirm(action === 'enable'
+      ? 'Enable the configured Maple Grove test login? No school account is changed and no email is sent.'
+      : 'Disable the test password login and sign out its devices?')) return;
+    setBusy(true);
+    setQrMessage('');
+    try {
+      const result=await gurukulamAdminDraft('demo-device/password-access',{action,confirmed:true});
+      setQrMessage(result.enabled === true ? 'Test sign-in enabled. Demo ID: 0000000001.'
+        : 'Demo password sign-in disabled.');
+    } catch(e) {
+      setQrMessage(e.response?.data?.message || 'Could not confirm the test sign-in change.');
     } finally { setBusy(false); }
   }
 
@@ -229,6 +246,14 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
                 aria-label={'Revoke '+phone.label} className="rounded-lg border border-slate-200 px-3 py-1 text-sm">Revoke</button>
             </div>)}
           </div>
+          {passwordDemoAvailable && <div className="my-3 border-t border-slate-200 pt-3">
+            <h4 className="font-semibold">Demo password sign-in</h4>
+            <p className="text-sm text-slate-600">Only the configured test account can sign in. Demo ID: 0000000001.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={()=>manageDemoPassword('enable')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Enable demo password</button>
+              <button type="button" disabled={busy} onClick={()=>manageDemoPassword('disable')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Disable demo password</button>
+            </div>
+          </div>}
           {qrMessage && <p role="status" className="mt-2 text-sm">{qrMessage}</p>}
         </div>}
         <label className={label + ' mt-3'}>Demo image (JPEG or PNG)

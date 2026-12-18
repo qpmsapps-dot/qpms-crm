@@ -25,6 +25,14 @@ class _AppClient extends Fake implements HttpClient {
         : url.pathSegments.last;
     paths.add(path);
     return _AppRequest((json, headers) {
+      if (path == 'password-sign-in') {
+        expect(url.pathSegments, contains('demo-device'));
+        expect(json['login_id'], '0000000001');
+        expect(json['password'], 'fixture-password');
+        session = json['device_token'] as String;
+        expect(session, matches(r'^apgmp_[a-f0-9]{64}$'));
+        return {'requester_id': 'maple-grove-demo-credential'};
+      }
       if (path == 'enroll') {
         session = json['device_session'] as String;
         return {'requester_id': 'maple-grove-principal'};
