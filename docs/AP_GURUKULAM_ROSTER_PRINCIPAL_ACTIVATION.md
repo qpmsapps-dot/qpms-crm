@@ -1,0 +1,9 @@
+# Activate a roster Principal
+
+Invite User → Gurukulam Client Person → select the existing pilot school → confirm its saved Principal → Activate Principal. The name/mobile fields are not used during activation; the existing canonical draft and exact verified Auth phone are checked server-side. No SMS is sent by activation. Enter the returned code only on the Principal’s phone in the Gurukulam Client app. The device setup code expires in 20 minutes; the existing device session lifetime is unchanged (24 hours). A duplicate activation does not replace an active or inactive requester or regenerate a code.
+
+Pilot only: Duppalavalasa, Srikakulam. The FO assignment and existing requester isolation are unchanged. The database rejects inactive schools, missing routing or areas, absent/unverified/ambiguous Auth, and identities associated with an employee profile. A confirmation checkbox is not phone verification.
+
+Before rollout, test the proposal in a disposable database and apply `ap_gurukulam_roster_principal_activation.sql` only after the earlier school master, ticketing pilot and device enrollment proposals. Keep `ENABLE_GURUKULAM_ROSTER_ACTIVATION` off until a verified non-staff identity on the saved phone and the signed device-enrollment Client APK are ready. The activation route also requires the existing server ticketing flag, the requester device enrollment flag and the exact configured Duppalavalasa school code. Only an authorized platform admin can activate. The demo enrollment endpoint remains separate. Do not test with someone else’s phone.
+
+Disabling the flag blocks new activations only. To take away granted device access, follow the trusted operator revocation procedure. Check the expiry and revoke the device when the pilot ends. No bulk school or Principal activation is included.

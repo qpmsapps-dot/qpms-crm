@@ -19,14 +19,20 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [schoolCode, setSchoolCode] = useState('');
+  const [activationSchoolCode, setActivationSchoolCode] = useState(null);
+  const [confirmActivation, setConfirmActivation] = useState(false);
+  const [activation, setActivation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
     let mounted = true;
-    gurukulamAdminDraft('schools', {}).then(({ schools: options }) => {
-      if (mounted) setSchools(Array.isArray(options) ? options : []);
+    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode }) => {
+      if (mounted) {
+        setSchools(Array.isArray(options) ? options : []);
+        setActivationSchoolCode(pilotSchoolCode ?? null);
+      }
     }).catch(() => {
       if (mounted) setLoadError('Could not load Gurukulam schools. Reopen this tab to retry.');
     }).finally(() => { if (mounted) setLoading(false); });
@@ -34,6 +40,34 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   }, []);
 
   const school = schools.find((item) => item.code === schoolCode);
+  function selectSchool(code) {
+    setSchoolCode(code);
+    setConfirmActivation(false);
+    setActivation(null);
+    setError('');
+    setNotice('');
+  }
+
+  async function activatePrincipal() {
+    if (busy || !school || school.code !== activationSchoolCode || !confirmActivation || activation) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await gurukulamAdminDraft('principals/activate', {
+        school_code: school.code,
+        confirm_activation: true,
+      });
+      if (!/^[0-9a-f]{32}$/.test(result?.enrollment_code ?? '')) throw new Error('No setup code was returned. Check the activation status before retrying.');
+      setActivation(result);
+      setConfirmActivation(false);
+    } catch (e) {
+      setError(e.message || 'Could not activate this Principal.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
@@ -57,7 +91,8 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         setNotice(row.status === 'saved'
           ? 'Principal registered for this school. App access is not enabled.'
           : 'This Principal is already registered for this school. No changes made.');
-        setFullName(''); setMobile(''); setSchoolCode('');
+        setFullName(''); setMobile('');
+        setConfirmActivation(false); setActivation(null);
       } else {
         setError(feedback[row?.status] || 'No registration was saved. Check the school and mobile number.');
       }
@@ -86,7 +121,7 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
           </label>
           <label className={label}>School Name *
             <select className={input} required disabled={loading || Boolean(loadError) || !schools.length}
-              value={schoolCode} onChange={(event) => setSchoolCode(event.target.value)}>
+              value={schoolCode} onChange={(event) => selectSchool(event.target.value)}>
               <option value="">{loading ? 'Loading schools…' : schools.length ? 'Select school' : 'No schools available'}</option>
               {schools.map((item) => <option key={item.code} value={item.code}>{item.name}, {item.district}</option>)}
             </select>
@@ -108,6 +143,33 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         </dl>
       </section>
       <p className="text-sm text-slate-600">Registration saves the draft. App access is enabled separately.</p>
+      {school && school.code === activationSchoolCode && (
+        <section className={box} aria-label="Activate saved Principal">
+          <h3 className="text-sm font-bold text-slate-950">Activate Principal</h3>
+          <p className="mt-2 text-sm text-slate-600">
+            Uses the saved Principal for {school.name}, {school.district}. The saved mobile number must already be verified.
+          </p>
+          {activation ? (
+            <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm" role="status">
+              <p className="font-semibold">Setup code issued. Valid for {activation.expires_in_minutes} minutes.</p>
+              <code className="mt-1 block break-all">{activation.enrollment_code}</code>
+              <p>Give this only to the Principal. They enter it in the Gurukulam Client app.</p>
+            </div>
+          ) : (
+            <>
+              <label className="mt-3 flex items-start gap-2 text-sm text-slate-800">
+                <input type="checkbox" className="mt-1" disabled={busy} checked={confirmActivation}
+                  onChange={(event) => setConfirmActivation(event.target.checked)} />
+                I confirm this is the Principal for the selected school.
+              </label>
+              <button type="button" disabled={busy || !confirmActivation} onClick={activatePrincipal}
+                className="focus-ring mt-3 rounded-xl bg-qpms-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+                {busy ? 'Please wait…' : 'Activate Principal'}
+              </button>
+            </>
+          )}
+        </section>
+      )}
       {error && <p className="text-sm text-rose-700" role="alert">{error}</p>}
       {notice && <p className="text-sm font-semibold text-emerald-700" role="status">{notice}</p>}
       <div className="sticky bottom-0 -mx-5 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4">
