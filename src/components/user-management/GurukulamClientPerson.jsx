@@ -13,6 +13,10 @@ const feedback = {
 };
 
 export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
+  const [demoEnabled, setDemoEnabled] = useState(false);
+  const [demoImage, setDemoImage] = useState(null);
+  const [demoReference, setDemoReference] = useState('');
+  const [demoError, setDemoError] = useState('');
   const [schools, setSchools] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -28,8 +32,9 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
 
   useEffect(() => {
     let mounted = true;
-    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode }) => {
+    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo }) => {
       if (mounted) {
+        setDemoEnabled(demo === true);
         setSchools(Array.isArray(options) ? options : []);
         setActivationSchoolCode(pilotSchoolCode ?? null);
       }
@@ -66,6 +71,25 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitDemo() {
+    if (busy || !demoImage || demoReference) return;
+    setBusy(true);
+    setDemoError('');
+    try {
+      const photo = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read the selected image.'));
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.readAsDataURL(demoImage.file);
+      });
+      const { reference } = await gurukulamAdminDraft('demo-ticket', { request_id: demoImage.requestId, photo });
+      if (!reference) throw new Error('The demo ticket was not confirmed. Retry with the same photo.');
+      setDemoReference(reference);
+    } catch (e) {
+      setDemoError(e.response?.data?.message || e.message || 'Could not raise the demo ticket.');
+    } finally { setBusy(false); }
   }
 
   async function submit(event) {
@@ -129,6 +153,22 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         </fieldset>
         {loadError && <p className="mt-3 text-sm text-rose-700" role="alert">{loadError}</p>}
       </section>
+      {demoEnabled && <section className={box} aria-label="Maple Grove admin demo">
+        <h3 className="text-sm font-bold text-slate-950">Maple Grove Demo School</h3>
+        <p className="mt-2 text-sm text-slate-600">Internal demo only. This sends one labelled demo ticket to the assigned pilot FO under your admin account.</p>
+        <label className={label + ' mt-3'}>Demo image (JPEG or PNG)
+          <input className={input} type="file" disabled={busy || Boolean(demoReference)}
+            accept="image/jpeg,image/png" onChange={(event) => {
+              const file = event.target.files?.[0];
+              setDemoError(file?.size > 2097152 ? 'Choose an image up to 2 MB.' : '');
+              setDemoImage(file && file.size <= 2097152 ? { file, requestId: crypto.randomUUID() } : null);
+            }} />
+        </label>
+        <button type="button" disabled={busy || !demoImage || Boolean(demoReference)} onClick={submitDemo}
+          className="focus-ring mt-3 rounded-xl bg-qpms-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">Raise demo ticket</button>
+        {demoReference && <p className="mt-3 text-sm font-semibold text-emerald-700" role="status">{demoReference} was submitted. Refresh Tickets in the FO app.</p>}
+        {demoError && <p className="mt-3 text-sm text-rose-700" role="alert">{demoError}</p>}
+      </section>}
       <section className={box}>
         <h3 className="text-sm font-bold text-slate-950">Review &amp; Register</h3>
         <dl className="mt-3 space-y-3 text-sm">
