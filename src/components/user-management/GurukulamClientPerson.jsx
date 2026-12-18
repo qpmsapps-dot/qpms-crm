@@ -15,6 +15,8 @@ const feedback = {
 export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   const [demoQrEnabled,setDemoQrEnabled]=useState(false);
   const [demoQr,setDemoQr]=useState(null);
+  const [demoPhoneName,setDemoPhoneName]=useState('');
+  const [demoPhones,setDemoPhones]=useState([]);
   const [qrMessage,setQrMessage]=useState('');
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [demoImage, setDemoImage] = useState(null);
@@ -78,20 +80,37 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
     }
   }
 
-  async function manageDemoQr(action) {
+  async function loadDemoPhones() {
+    try {
+      const result=await gurukulamAdminDraft('demo-device/list',{});
+      setDemoPhones(Array.isArray(result.devices)?result.devices:[]);
+    } catch {
+      setQrMessage('Could not refresh the demo phone list.');
+    }
+  }
+
+  useEffect(() => {
+    if (demoQrEnabled) void loadDemoPhones();
+  },[demoQrEnabled]);
+
+  async function manageDemoQr(action,phone=null) {
     if (busy || !demoQrEnabled) return;
-    if (!window.confirm(action === 'issue'
-      ? 'Generate a one-time demo QR? This replaces your previous demo QR or phone session.'
-      : 'Revoke access for your Maple Grove demo phone?')) return;
+    if (action==='issue' && !demoPhoneName.trim()) return;
+    if (action==='revoke' && !window.confirm('Revoke access for '+phone.label+'? Other phones stay signed in.')) return;
     setBusy(true);
-    setDemoQr(null);
     setQrMessage('');
     try {
-      const result=await gurukulamAdminDraft('demo-device/'+action,{confirmed:true});
-      if (action==='issue' && /^apg_demo_[a-f0-9]{64}$/.test(result?.code ?? '') &&
-          /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(result?.qr ?? '')) setDemoQr(result);
-      else if (action==='revoke' && result?.revoked) setQrMessage('Demo phone access revoked.');
-      else setQrMessage('Could not confirm the demo device action.');
+      const result=await gurukulamAdminDraft('demo-device/'+action,action==='issue'
+        ? {confirmed:true,label:demoPhoneName.trim()} : {confirmed:true,device_id:phone.id});
+      if (action==='issue' && result?.id && /^apg_demo_[a-f0-9]{64}$/.test(result?.code ?? '') &&
+          /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(result?.qr ?? '')) {
+        setDemoQr(result);
+        setDemoPhoneName('');
+      } else if (action==='revoke' && result?.revoked) {
+        setDemoQr((shown)=>shown?.id===phone.id?null:shown);
+        setQrMessage('Access revoked for '+phone.label+'.');
+      } else setQrMessage('Could not confirm the demo device action.');
+      await loadDemoPhones();
     } catch(e) {
       setQrMessage(e.response?.data?.message || 'Could not confirm the demo device action.');
     } finally { setBusy(false); }
@@ -182,16 +201,34 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         <p className="mt-2 text-sm text-slate-600">Internal demo only. This sends one labelled demo ticket to the assigned pilot FO under your admin account.</p>
         {demoQrEnabled && <div className="my-3 rounded-xl border border-slate-200 p-3">
           <h4 className="font-semibold">Android demo setup</h4>
-          <p className="text-sm text-slate-600">Create a one-time QR for your own demo phone. It cannot give access to a real school.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" disabled={busy} onClick={() => manageDemoQr('issue')} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">Generate demo QR</button>
-            <button type="button" disabled={busy} onClick={() => manageDemoQr('revoke')} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">Revoke demo phone</button>
-          </div>
+          <p className="text-sm text-slate-600">Create one QR per demo phone. Other phones stay signed in.</p>
+          <label className={label + ' mt-3'}>Demo phone name
+            <input className={input} maxLength={60} placeholder="e.g. Vijayawada demo phone" value={demoPhoneName}
+              onChange={(event)=>setDemoPhoneName(event.target.value)} disabled={busy} />
+          </label>
+          <button type="button" disabled={busy || !demoPhoneName.trim()} onClick={() => manageDemoQr('issue')}
+            className="mt-3 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-60">Generate demo QR</button>
           {demoQr && <div className="mt-3" role="status">
+            <p className="font-semibold">{demoQr.label}</p>
             <img src={demoQr.qr} alt="One-time Maple Grove demo setup QR" width={240} height={240} className="max-w-full" />
             <p className="text-sm">Scan from the demo screen within 20 minutes. Don’t share the QR.</p>
             <details className="mt-2 text-sm"><summary>Show setup code for use on this same phone</summary><code className="break-all">{demoQr.code}</code></details>
           </div>}
+          <div className="mt-4 border-t border-slate-200 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h5 className="font-semibold">Demo phones</h5>
+              <button type="button" disabled={busy} onClick={loadDemoPhones} className="text-sm text-qpms-700">Refresh</button>
+            </div>
+            {!demoPhones.length && <p className="text-sm text-slate-600">No pending or signed-in demo phones.</p>}
+            {demoPhones.map((phone) => <div key={phone.id} className="mt-2 flex items-center justify-between gap-2">
+              <div className="min-w-0 text-sm">
+                <p className="break-words font-semibold">{phone.label}</p>
+                <p className="text-slate-600">{phone.status==='signed_in'?'Signed in':'Waiting to scan'}</p>
+              </div>
+              <button type="button" disabled={busy} onClick={()=>manageDemoQr('revoke',phone)}
+                aria-label={'Revoke '+phone.label} className="rounded-lg border border-slate-200 px-3 py-1 text-sm">Revoke</button>
+            </div>)}
+          </div>
           {qrMessage && <p role="status" className="mt-2 text-sm">{qrMessage}</p>}
         </div>}
         <label className={label + ' mt-3'}>Demo image (JPEG or PNG)
