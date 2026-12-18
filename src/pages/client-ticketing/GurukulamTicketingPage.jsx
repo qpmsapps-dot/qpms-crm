@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context.js';
 import { authenticatedApiRequest } from '../../services/api.js';
+import { isPlatformAdmin } from '../../utils/authRoles.js';
 
 export const gurukulamQueuePath = '/hospital-ticketing/gurukulam';
 export const gurukulamEnabled = import.meta.env.VITE_ENABLE_GURUKULAM_TICKETING === 'true';
@@ -18,22 +19,32 @@ const routingLabels = {
 const panel = 'rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-950';
 const button = 'rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-700';
 
-export function useGurukulamHeadOfficeAccess() {
+function useGurukulamHeadOfficeGate() {
   const { user } = useAuth();
-  const id = gurukulamEnabled && isGurukulamHeadOffice(user) && !user?.isDemoReadOnly ? user?.id : null;
-  const [verifiedId, setVerifiedId] = useState(null);
+  const id = gurukulamEnabled && (isGurukulamHeadOffice(user) || isPlatformAdmin(user))
+    && !user?.isDemoReadOnly ? user?.id : null;
+  const [resolved, setResolved] = useState(null);
   useEffect(() => {
     if (!id) return undefined;
     const control = new AbortController();
-    setVerifiedId(null);
+    setResolved(null);
     authenticatedApiRequest({ url: `${API}/access`, signal: control.signal })
       .then(({ data }) => {
-        if (!control.signal.aborted && data.allowed) setVerifiedId(id);
+        if (!control.signal.aborted) setResolved({ id, allowed: data.allowed === true });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!control.signal.aborted) setResolved({ id, allowed: false });
+      });
     return () => control.abort();
   }, [id]);
-  return Boolean(id && id === verifiedId);
+  return {
+    allowed: Boolean(id && resolved?.id === id && resolved.allowed),
+    pending: Boolean(id && resolved?.id !== id),
+  };
+}
+
+export function useGurukulamHeadOfficeAccess() {
+  return useGurukulamHeadOfficeGate().allowed;
 }
 
 function age(ticket) {
@@ -212,7 +223,9 @@ function TicketDetail({ ticketId }) {
 export default function GurukulamTicketingPage() {
   const { ticketId } = useParams();
   const { user } = useAuth();
-  if (!gurukulamEnabled || !isGurukulamHeadOffice(user) || !user?.id || user.isDemoReadOnly) {
+  const access = useGurukulamHeadOfficeGate();
+  if (access.pending) return <p role="status">Checking Gurukulam access…</p>;
+  if (!access.allowed) {
     return <p role="alert">AP Gurukulam ticketing is unavailable for this account.</p>;
   }
   return (
