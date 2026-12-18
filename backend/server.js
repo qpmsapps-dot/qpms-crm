@@ -7615,6 +7615,10 @@ if (process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true') {
         process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&
         process.env.ENABLE_GURUKULAM_PRINCIPAL_ENROLLMENT_UI === 'true'
         ? gurukulamPilotSchool : undefined,
+      rosterActivationSchool: process.env.ENABLE_GURUKULAM_TICKETING === 'true' &&
+        process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&
+        process.env.ENABLE_GURUKULAM_ROSTER_ACTIVATION === 'true'
+        ? gurukulamPilotSchool : undefined,
     }));
 }
 

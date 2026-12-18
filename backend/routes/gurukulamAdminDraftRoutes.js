@@ -24,7 +24,7 @@ export function parseGurukulamBulkCandidates(body = {}) {
   });
 }
 
-export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool }) {
+export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool }) {
   const router = Router();
   router.use((req, res, next) => {
     if (!req.profile?.id || req.profile.is_active !== true || req.profile.web_access_enabled === false || !isAdmin(req.profile)) {
@@ -76,13 +76,34 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
       return res.status(503).json({ message: 'Gurukulam pilot enrollment is not ready.' });
     }
   });
+  router.post('/principals/activate', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!rosterActivationSchool) return res.status(404).json({ message: 'Principal activation is not enabled.' });
+    if (req.body?.confirm_activation !== true || req.body?.school_code !== rosterActivationSchool) {
+      return res.status(400).json({ message: 'Select the pilot school and confirm Principal activation.' });
+    }
+    try {
+      const code = randomBytes(16).toString('hex');
+      const { error } = await getClient().rpc('gurukulam_activate_roster_principal', {
+        p_actor: req.profile.id, p_school: rosterActivationSchool,
+        p_code_hash: createHash('sha256').update(code).digest('hex'),
+      });
+      if (error?.code === '42501') return res.status(403).json({ message: 'Platform admin access is required.' });
+      if (error?.code === 'PT412') return res.status(422).json({ message: 'The saved Principal’s mobile number needs a verified, non-staff sign-in account before activation.' });
+      if (error?.code === 'PT409') return res.status(409).json({ message: 'Check the saved Principal, school routing or existing device access. No existing access was replaced.' });
+      if (error) return res.status(503).json({ message: 'Principal activation is not ready.' });
+      return res.json({ enrollment_code: code, expires_in_minutes: 20 });
+    } catch {
+      return res.status(503).json({ message: 'Principal activation is not ready.' });
+    }
+  });
   router.post('/schools', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
       const { data, error } = await getClient().rpc('gurukulam_principal_draft_schools', { p_actor: req.profile.id });
       if (error?.code === '42501') return res.status(403).json({ message: 'Platform admin access is required.' });
       if (error || !Array.isArray(data)) return res.status(503).json({ message: 'School options are not available.' });
-      return res.json({ schools: data });
+      return res.json({ schools: data, activation_school_code: rosterActivationSchool ?? null });
     } catch {
       return res.status(503).json({ message: 'School options are not available.' });
     }
