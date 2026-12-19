@@ -18,6 +18,7 @@ import { useAuth } from '../context/auth-context.js';
 import { findMockUser } from '../data/mockUsers.js';
 import { usePageTitle } from '../hooks/usePageTitle.js';
 import { isDemoReadOnlyUser } from '../utils/demoAccess.js';
+import { gurukulamQueuePath, isGurukulamTicketsOnly } from '../utils/gurukulamWebWorkspace.js';
 
 const socialLinks = [
   { label: 'LinkedIn', href: 'https://www.linkedin.com/company/qpms-india/', icon: Linkedin },
@@ -104,6 +105,10 @@ export default function Login() {
         setWelcomeUser(nextUser);
         setIsWelcoming(true);
         window.setTimeout(() => {
+          if (isGurukulamTicketsOnly(nextUser)) {
+            navigate(gurukulamQueuePath, { replace: true });
+            return;
+          }
           const returnLocation = location.state?.from;
           const returnPath = returnLocation?.pathname
             ? `${returnLocation.pathname}${returnLocation.search || ''}${returnLocation.hash || ''}`

@@ -4,10 +4,11 @@ import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context.js';
 import { authenticatedApiRequest } from '../../services/api.js';
 import { isPlatformAdmin } from '../../utils/authRoles.js';
+import { isGurukulamTicketsOnly, gurukulamQueuePath } from '../../utils/gurukulamWebWorkspace.js';
 import { downloadGurukulamTicketPdf } from './gurukulamTicketPdf.js';
 import './gurukulamTicketing.css';
 
-export const gurukulamQueuePath = '/hospital-ticketing/gurukulam';
+export { gurukulamQueuePath };
 export const gurukulamEnabled = import.meta.env.VITE_ENABLE_GURUKULAM_TICKETING === 'true';
 export const isGurukulamHeadOffice = (user) =>
   (user?.rawRole || user?.role) === 'AP Gurukulam Head Office';
@@ -22,7 +23,7 @@ const routingLabels = {
 
 function useGurukulamHeadOfficeGate() {
   const { user } = useAuth();
-  const id = gurukulamEnabled && (isGurukulamHeadOffice(user) || isPlatformAdmin(user))
+  const id = gurukulamEnabled && (isGurukulamHeadOffice(user) || isGurukulamTicketsOnly(user) || isPlatformAdmin(user))
     && !user?.isDemoReadOnly ? user?.id : null;
   const [resolved, setResolved] = useState(null);
   useEffect(() => {

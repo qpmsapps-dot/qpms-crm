@@ -1,19 +1,21 @@
 import { useState } from 'react';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar.jsx';
 import Sidebar from '../components/Sidebar.jsx';
 import { useAuth } from '../context/auth-context.js';
 import { canAccessRoute } from '../utils/authRoles.js';
 import { isDemoUser } from '../utils/demoAccess.js';
-import { gurukulamQueuePath, isGurukulamHeadOffice } from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
+import { isGurukulamHeadOffice } from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
+import { gurukulamQueuePath, isGurukulamTicketRoute, isGurukulamTicketsOnly } from '../utils/gurukulamWebWorkspace.js';
 import {retailMisRole,retailMisHome} from '../../backend/shared/retailMisAccess.js';
 
 export default function MainLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [operationsNavCollapsed, setOperationsNavCollapsed] = useState(true);
   const [theme, setTheme] = useState('light');
-  const { user, session, authStatus, authError } = useAuth();
+  const { user, session, authStatus, authError, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   if (authStatus === 'loading') {
     return (
@@ -29,6 +31,27 @@ export default function MainLayout() {
 
   if (user.requiresPasswordChange) {
     return <Navigate to="/set-password" replace />;
+  }
+
+  if (isGurukulamTicketsOnly(user)) {
+    if (!isGurukulamTicketRoute(location.pathname)) {
+      return <Navigate to={gurukulamQueuePath} replace />;
+    }
+    // Do not mount the general workspace, sidebar, search, or its notification requests.
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+          <Link to={gurukulamQueuePath} className="font-bold text-qpms-700">myQPMS · Gurukulam Tickets</Link>
+          <div className="flex items-center gap-4">
+            <span className="text-sm text-slate-600">{user.name}</span>
+            <button className="focus-ring rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold" onClick={async () => { await logout({ localOnly: true }); navigate('/login', { replace: true }); }} type="button">Sign out</button>
+          </div>
+        </header>
+        <main className="w-full px-3 py-4 sm:px-4 lg:px-5 xl:px-6">
+          <Outlet context={{ theme: 'light' }} />
+        </main>
+      </div>
+    );
   }
 
   if (isGurukulamHeadOffice(user) &&
