@@ -73,6 +73,8 @@ function profileToUser(profile, sessionUser) {
     status: profile?.status || 'Active',
     webAccessEnabled: profile?.web_access_enabled === true,
     authProvider: 'supabase',
+    // Administrative Auth metadata only. Never read a workspace from user_metadata or profile metadata.
+    gurukulamTicketsOnly: sessionUser?.app_metadata?.qpms_web_workspace === 'gurukulam_tickets_only',
     requiresPasswordChange: profile?.requires_password_change === true,
     metadata,
     is_demo: profile?.is_demo === true || metadata.is_demo === true,
@@ -375,10 +377,10 @@ export function AuthProvider({ children }) {
     return nextUser;
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async ({ localOnly = false } = {}) => {
     if (isSupabaseConfigured && supabase && !isDemoReadOnlyUser(user)) {
       intentionalSignOutRef.current = true;
-      await supabase.auth.signOut();
+      await supabase.auth.signOut(localOnly ? { scope: 'local' } : undefined);
     }
     if (isSupabaseConfigured && supabase) {
       configureAuthSession(supabase).setSession(null, 'SIGNED_OUT');
