@@ -37,6 +37,19 @@ class _AppClient extends Fake implements HttpClient {
         : url.pathSegments.last;
     paths.add(path);
     return _AppRequest((json, headers) {
+      if (path == 'password-sign-in' &&
+          url.pathSegments.contains('requester')) {
+        expect(url.pathSegments, isNot(contains('demo-device')));
+        expect(
+          json.keys,
+          unorderedEquals(['mobile', 'password', 'device_session']),
+        );
+        expect(json['mobile'], '6000000000');
+        expect(json['password'], 'test-principal-password');
+        session = json['device_session'] as String;
+        expect(session, matches(r'^apgd_[a-f0-9]{64}$'));
+        return {'requester_id': 'school-principal'};
+      }
       if (path == 'password-sign-in') {
         expect(url.pathSegments, contains('demo-device'));
         expect(json['login_id'], '0000000001');
@@ -211,6 +224,11 @@ class _AppResponse extends Stream<List<int>> implements HttpClientResponse {
 Future<void> _enroll(WidgetTester tester) async {
   await tester.pumpWidget(const MaterialApp(home: GurukulamRequesterScreen()));
   await tester.pumpAndSettle();
+  final enrollmentMode = find.text('Use enrollment code');
+  if (enrollmentMode.evaluate().isNotEmpty) {
+    await tester.tap(enrollmentMode);
+    await tester.pumpAndSettle();
+  }
   await tester.enterText(find.byType(TextField), '0000000000');
   await tester.tap(find.text('Sign In'));
   await tester.pump();
@@ -230,8 +248,44 @@ void main() {
   const enrollment = bool.fromEnvironment(
     'GURUKULAM_REQUESTER_DEVICE_ENROLLMENT',
   );
+  const principalPassword = bool.fromEnvironment(
+    'ENABLE_GURUKULAM_PRINCIPAL_PASSWORD',
+  );
   const supplies =
       enrollment && bool.fromEnvironment('ENABLE_GURUKULAM_MONTHLY_SUPPLIES');
+  testWidgets(
+    'Principal password sign-in uses only the real requester API and restores the device',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+      final client = _AppClient();
+      await HttpOverrides.runZoned(() async {
+        const app = MaterialApp(home: GurukulamRequesterScreen());
+        await tester.pumpWidget(app);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Registered Mobile Number'),
+          '6000000000',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('principal-password')),
+          'test-principal-password',
+        );
+        await tester.tap(find.text('Sign In'));
+        await tester.pumpAndSettle();
+        expect(find.text('Open Tickets'), findsOneWidget);
+        expect(client.paths.first, 'password-sign-in');
+        expect(client.paths, isNot(contains('enroll')));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(app);
+        await tester.pumpAndSettle();
+        expect(client.paths, contains('session'));
+        expect(find.text('Open Tickets'), findsOneWidget);
+      }, createHttpClient: (_) => client);
+    },
+    skip: !enrollment || !principalPassword,
+  );
+
   testWidgets(
     'Enrollment avoids OTP and a reopened screen uses the saved session',
     (tester) async {
@@ -355,7 +409,9 @@ void main() {
         await tester.ensureVisible(confirm);
         await tester.tap(confirm);
         await tester.pumpAndSettle();
-        await tester.tap(confirm);
+        await tester.tap(
+          find.descendant(of: find.byType(AlertDialog), matching: confirm),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Closure confirmed.'), findsOneWidget);
         expect(client.closureConfirmed, true);

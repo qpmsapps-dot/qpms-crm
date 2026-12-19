@@ -2,6 +2,7 @@ import express from 'express';
 import sharp from 'sharp';
 import { createHash, randomBytes } from 'node:crypto';
 import { mountGurukulamClientReview } from './gurukulamClientReview.js';
+import { mountPrincipalEmailRequester } from './gurukulamPrincipalEmail.js';
 
 export const GURUKULAM_TICKET_PATH = '/api/client-ticketing/gurukulam';
 const SURFACES = new Set(['requester', 'fo', 'head-office']);
@@ -58,12 +59,13 @@ export async function photoForStorage(value, required = false) {
 const DEVICE_SESSION = /^apgd_[0-9a-f]{64}$/;
 
 export function createGurukulamTicketRouter({
-  anonClient, serviceClient, phoneAuth, pilotSchool, deviceEnrollment = false, adminDemo = false,
+  anonClient, serviceClient, phoneAuth, pilotSchool, deviceEnrollment = false, adminDemo = false, principalEmail = false,
 }) {
   if (deviceEnrollment && !pilotSchool) {
     throw new Error('Gurukulam device enrollment requires a configured pilot school.');
   }
   const router = express.Router();
+  mountPrincipalEmailRequester(router, { enabled: principalEmail, pilotSchool, deviceEnrollment, serviceClient, anonClient, passwordAuth: phoneAuth });
   async function requesterAuth(action, phone = null, actor = null, token = null) {
     const result = await serviceClient.rpc('gurukulam_requester_auth', {
       action, phone, actor, token_hash: token == null ? null : hashToken(token),

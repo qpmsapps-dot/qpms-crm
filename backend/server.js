@@ -43,6 +43,7 @@ import { startGurukulamAssignmentPush } from './services/gurukulamAssignmentPush
 import { gurukulamEmployeeInviteError } from './services/gurukulamEmployeeInvite.js';
 import { createGurukulamDemoDeviceRouter } from './routes/gurukulamDemoDeviceRoutes.js';
 import { createGurukulamAdminDraftRouter } from './routes/gurukulamAdminDraftRoutes.js';
+import { principalSetupUrl } from './routes/gurukulamPrincipalEmail.js';
 import { createClientTicketingManagementRouter } from './routes/clientTicketingManagementRoutes.js';
 import { registerPreSalesRoutes } from './routes/preSalesRoutes.js';
 import { registerTenderRoutes } from './routes/tenderRoutes.js';
@@ -1466,6 +1467,12 @@ app.get('/api/hospital-client/tickets/:ticketId/attachments/:attachmentId/sign-d
 });
 
 const gurukulamPilotSchool = process.env.GURUKULAM_PILOT_SCHOOL_CODE?.trim();
+const gurukulamPrincipalEmailRedirect = process.env.ENABLE_GURUKULAM_PRINCIPAL_EMAIL === 'true'
+  && process.env.ENABLE_GURUKULAM_TICKETING === 'true'
+  && process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true'
+  && process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' && gurukulamPilotSchool
+  ? principalSetupUrl(process.env.GURUKULAM_PRINCIPAL_EMAIL_ORIGIN, allowedOrigins)
+  : null;
 const configuredMapleGroveDemoEmail = process.env.GURUKULAM_MAPLE_GROVE_PASSWORD_EMAIL?.trim().toLowerCase();
 const gurukulamAdminDemoPasswordEmail = process.env.ENABLE_GURUKULAM_MAPLE_GROVE_PASSWORD_DEMO === 'true'
   && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredMapleGroveDemoEmail ?? '') ? configuredMapleGroveDemoEmail : undefined;
@@ -1488,6 +1495,7 @@ if (process.env.ENABLE_GURUKULAM_TICKETING === 'true' && gurukulamPilotSchool) {
     serviceClient: serviceRoleSupabase,
     pilotSchool: gurukulamPilotSchool,
     adminDemo: Boolean(gurukulamAdminDemoFo),
+    principalEmail: Boolean(gurukulamPrincipalEmailRedirect),
     deviceEnrollment: process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true',
     phoneAuth: supabaseAnon ? () => createClient(supabaseUrl, supabaseAnonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -6966,7 +6974,20 @@ app.post(
       };
       const syncedAt = new Date().toISOString();
 
+      // Look up exclusions after enumerating Auth users, so even in-flight Principal
+      // invites are kept out of the employee import. Tolerate the old schema only
+      // before the feature is enabled; apply the proposal before enabling it.
+      const excluded = await client.rpc('gurukulam_principal_email_profile_exclusions');
+      if (excluded.error && (gurukulamPrincipalEmailRedirect ||
+          !['PGRST202', '42883'].includes(excluded.error.code))) {
+        throw new Error('Could not verify employee profile sync scope.');
+      }
+      const principalIds = new Set(excluded.data ?? []);
       for (const authUser of authUsers) {
+        if (principalIds.has(authUser.id)) {
+          summary.skipped_users += 1;
+          continue;
+        }
         const existing = profilesByAuthUserId.get(String(authUser.id));
         try {
           if (existing) {
@@ -7631,6 +7652,8 @@ if (process.env.ENABLE_GURUKULAM_PRINCIPAL_DRAFT_IMPORT === 'true') {
       isAdmin: isPlatformAdmin,
       adminDemoDevice: gurukulamAdminDemoDevice,
       adminDemoPasswordEmail: gurukulamAdminDemoPasswordEmail,
+      principalEmailSchool: gurukulamPrincipalEmailRedirect ? gurukulamPilotSchool : undefined,
+      principalEmailRedirect: gurukulamPrincipalEmailRedirect,
       adminDemo: gurukulamAdminDemoFo ? { pilot: gurukulamPilotSchool, fo: gurukulamAdminDemoFo } : undefined,
       principalPilotSchool: process.env.ENABLE_GURUKULAM_TICKETING === 'true' &&
         process.env.GURUKULAM_REQUESTER_DEVICE_ENROLLMENT === 'true' &&

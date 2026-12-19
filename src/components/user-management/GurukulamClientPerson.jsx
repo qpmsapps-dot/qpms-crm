@@ -27,6 +27,9 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   const [schools, setSchools] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [inviteSchool, setInviteSchool] = useState(null);
+  const [email, setEmail] = useState('');
+  const [inviteStatus, setInviteStatus] = useState(null);
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [schoolCode, setSchoolCode] = useState('');
@@ -39,11 +42,12 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
 
   useEffect(() => {
     let mounted = true;
-    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo, admin_demo_device_enabled: demoDevice, admin_demo_password_enabled: demoPassword }) => {
+    gurukulamAdminDraft('schools', {}).then(({ schools: options, activation_school_code: pilotSchoolCode, admin_demo_enabled: demo, admin_demo_device_enabled: demoDevice, admin_demo_password_enabled: demoPassword, principal_email_invite_enabled: emailInvite, principal_email_invite_school_code: emailSchool }) => {
       if (mounted) {
         setDemoEnabled(demo === true);
         setDemoQrEnabled(demoDevice === true);
         setPasswordDemoAvailable(demoPassword === true);
+        setInviteSchool(emailInvite === true ? emailSchool : null);
         setSchools(Array.isArray(options) ? options : []);
         setActivationSchoolCode(pilotSchoolCode ?? null);
       }
@@ -54,7 +58,37 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
   }, []);
 
   const school = schools.find((item) => item.code === schoolCode);
+  const canInviteHere = Boolean(inviteSchool && school?.code === inviteSchool);
+
+  async function sendPrincipalInvite() {
+    if (busy || !canInviteHere) return;
+    const address = email.trim();
+    const name = fullName.trim();
+    const phone = mobile.trim();
+    if (!name || !/^[6-9]\d{9}$/.test(phone) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setInviteStatus({ error: 'Enter the Principal’s name, valid Indian mobile number and email.' });
+      return;
+    }
+    if (!window.confirm('Send a Principal password setup email to ' + address + ' for ' + school.name + '?')) return;
+    setBusy(true);
+    setInviteStatus(null);
+    try {
+      const data = await gurukulamAdminDraft('principals/invite', {
+        school_code: school.code, full_name: name, mobile: phone, email: address, confirmed: true,
+      });
+      if (data?.invited !== true) throw new Error('Invitation not confirmed');
+      setInviteStatus({ success: 'Setup email requested. The Principal can set a password and sign in on mobile.' });
+      setEmail('');
+    } catch (error) {
+      setInviteStatus({ error: error.response?.status === 409
+        ? 'The saved draft, account or invitation conflicts. No existing access was replaced.'
+        : 'Could not confirm the invitation. Ask an administrator to check before retrying.' });
+    } finally { setBusy(false); }
+  }
+
   function selectSchool(code) {
+    setInviteStatus(null);
+    setEmail('');
     setSchoolCode(code);
     setConfirmActivation(false);
     setActivation(null);
@@ -213,6 +247,22 @@ export default function GurukulamClientPerson({ renderInviteTypes, onClose }) {
         </fieldset>
         {loadError && <p className="mt-3 text-sm text-rose-700" role="alert">{loadError}</p>}
       </section>
+      {inviteSchool && <section className={box} aria-label="Principal email invitation">
+        <h3 className="text-sm font-bold text-slate-950">Email Invitation</h3>
+        <p className="mt-2 text-sm text-slate-600">Send a password setup link for the selected Principal. Register Person still only saves a draft.</p>
+        {school && !canInviteHere && <p className="mt-2 text-sm text-slate-600">Email onboarding is not enabled for this school.</p>}
+        <label className={label + ' mt-3'}>Principal Email Address
+          <input className={input} type="text" inputMode="email" maxLength={254} value={email} disabled={busy || !canInviteHere}
+            onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }}
+            onChange={(event) => { setEmail(event.target.value); setInviteStatus(null); }} placeholder="Enter Principal email" />
+        </label>
+        <button type="button" disabled={busy || !canInviteHere || !email.trim()} onClick={sendPrincipalInvite}
+          className="focus-ring mt-3 rounded-xl bg-qpms-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+          Send Setup Invite
+        </button>
+        {inviteStatus?.error && <p className="mt-3 text-sm text-rose-700" role="alert">{inviteStatus.error}</p>}
+        {inviteStatus?.success && <p className="mt-3 text-sm font-semibold text-emerald-700" role="status">{inviteStatus.success}</p>}
+      </section>}
       {demoEnabled && <section className={box} aria-label="Maple Grove admin demo">
         <h3 className="text-sm font-bold text-slate-950">Maple Grove Demo School</h3>
         <p className="mt-2 text-sm text-slate-600">Internal demo only. This sends one labelled demo ticket to the assigned pilot FO under your admin account.</p>

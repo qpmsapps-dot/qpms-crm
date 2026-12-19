@@ -18,6 +18,9 @@ const enableGurukulamRequester = bool.fromEnvironment(
   'ENABLE_GURUKULAM_TICKETING',
 );
 const _deviceEnrollment = ClientAppConfig.gurukulamDeviceEnrollment;
+const _principalPasswordFeature = bool.fromEnvironment(
+  'ENABLE_GURUKULAM_PRINCIPAL_PASSWORD',
+);
 const _monthlySupplies = bool.fromEnvironment(
   'ENABLE_GURUKULAM_MONTHLY_SUPPLIES',
 );
@@ -87,7 +90,12 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
   final _scroll = ScrollController();
   final _picker = ImagePicker();
   static const _secureStorage = FlutterSecureStorage();
+  bool _principalPasswordMode = true;
   bool get _demo => widget.mapleGrovePasswordDemo;
+  bool get _canUsePrincipalPassword =>
+      !_demo && _deviceEnrollment && _principalPasswordFeature;
+  bool get _usesPassword =>
+      _demo || (_canUsePrincipalPassword && _principalPasswordMode);
   bool get _usesDeviceSession => _demo || _deviceEnrollment;
   bool get _canReview => _usesDeviceSession && _clientReview;
   _TicketTab _ticketTab = _TicketTab.open;
@@ -215,6 +223,10 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
       await _signInMapleGrove(mobile);
       return;
     }
+    if (_usesPassword) {
+      await _signInPrincipal(mobile);
+      return;
+    }
     String? deviceSession;
     if (_deviceEnrollment) {
       final random = Random.secure();
@@ -263,6 +275,35 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
     _requester = verified['requester_id'] as String;
     await _load();
   });
+
+  Future<void> _signInPrincipal(String mobile) async {
+    final password = _password.text;
+    if (password.isEmpty) throw const FormatException('Enter your password.');
+    try {
+      final random = Random.secure();
+      final hex = List.generate(
+        32,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      final token = 'apgd_$hex';
+      final result = await _json(
+        'password-sign-in',
+        body: {'mobile': mobile, 'password': password, 'device_session': token},
+      );
+      final requester = result['requester_id'];
+      if (requester is! String || requester.isEmpty) {
+        throw const FormatException('Could not confirm your school session.');
+      }
+      // Only a confirmed session is stored; the password never is.
+      await _secureStorage.write(key: _deviceSessionKey, value: token);
+      if (!mounted) return;
+      _session = token;
+      _requester = requester;
+    } finally {
+      if (mounted) _password.clear();
+    }
+    await _load();
+  }
 
   Future<void> _signInMapleGrove(String loginId) async {
     if (_password.text.isEmpty) {
@@ -858,7 +899,9 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(10),
           ],
-          textInputAction: _demo ? TextInputAction.next : TextInputAction.done,
+          textInputAction: _usesPassword
+              ? TextInputAction.next
+              : TextInputAction.done,
           decoration: InputDecoration(
             labelText: _demo
                 ? 'Mobile Number or Demo ID'
@@ -868,16 +911,18 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
                 : 'Enter 10-digit mobile number',
           ),
           onSubmitted: (_) {
-            if (_demo) {
+            if (_usesPassword) {
               FocusScope.of(context).nextFocus();
             } else {
               _signIn();
             }
           },
         ),
-        if (_demo)
+        if (_usesPassword)
           TextField(
-            key: const ValueKey('maple-grove-password'),
+            key: ValueKey(
+              _demo ? 'maple-grove-password' : 'principal-password',
+            ),
             controller: _password,
             enabled: !_busy,
             obscureText: true,
@@ -892,6 +937,22 @@ class _GurukulamRequesterScreenState extends State<GurukulamRequesterScreen> {
           onPressed: _busy ? null : _signIn,
           child: const Text('Sign In'),
         ),
+        if (_canUsePrincipalPassword)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    setState(() {
+                      _principalPasswordMode = !_principalPasswordMode;
+                      _password.clear();
+                      _error = null;
+                    });
+                  },
+            child: Text(
+              _principalPasswordMode ? 'Use enrollment code' : 'Use password',
+            ),
+          ),
       ],
     ),
   );

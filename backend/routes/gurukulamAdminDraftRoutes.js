@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
+import { principalInviteHandler } from './gurukulamPrincipalEmail.js';
 import { photoForStorage } from './gurukulamTicketRoutes.js';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -26,7 +27,7 @@ export function parseGurukulamBulkCandidates(body = {}) {
   });
 }
 
-export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo, adminDemoDevice = false, adminDemoPasswordEmail }) {
+export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalPilotSchool, rosterActivationSchool, adminDemo, adminDemoDevice = false, adminDemoPasswordEmail, principalEmailSchool, principalEmailRedirect }) {
   const router = Router();
   router.use((req, res, next) => {
     if (!req.profile?.id || req.profile.is_active !== true || req.profile.web_access_enabled === false || !isAdmin(req.profile)) {
@@ -34,6 +35,9 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
     }
     next();
   });
+  router.post('/principals/invite', principalInviteHandler({
+    getClient, school: principalEmailSchool, redirectTo: principalEmailRedirect,
+  }));
   const bulk = (commit) => async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
@@ -186,6 +190,9 @@ export function createGurukulamAdminDraftRouter({ getClient, isAdmin, principalP
       return res.json({
         schools: data.filter((school) => school.code !== 'MAPLE-GROVE-DEMO'),
         activation_school_code: rosterActivationSchool ?? null,
+        ...(principalEmailSchool && principalEmailRedirect && {
+          principal_email_invite_enabled: true, principal_email_invite_school_code: principalEmailSchool,
+        }),
         ...(adminDemo && { admin_demo_enabled: true }),
         ...(adminDemo && adminDemoDevice && { admin_demo_device_enabled: true }),
         ...(adminDemo && adminDemoDevice && adminDemoPasswordEmail && { admin_demo_password_enabled: true }),
