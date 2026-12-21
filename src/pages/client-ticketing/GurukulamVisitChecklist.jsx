@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { authenticatedApiRequest } from '../../services/api.js';
 import { gurukulamChecklistDemoVisit } from './gurukulamVisitChecklistDemo.js';
+import { gurukulamChecklistMapsUrl } from '../../utils/gurukulamWebWorkspace.js';
 import './gurukulamTicketing.css';
 
 const api = '/api/client-ticketing/gurukulam/head-office/visit-checklist';
@@ -12,9 +13,9 @@ const formatTime = (date) => date && Number.isFinite(Date.parse(date))
 const displayAnswer = { yes: 'Yes', no: 'No', not_applicable: 'Not applicable' };
 const coordinate = (number) => Number.isFinite(number) ? number.toFixed(6) : '—';
 
-export default function GurukulamVisitChecklist() {
+export default function GurukulamVisitChecklist({ previewOnly = false }) {
   const [showDemo, setShowDemo] = useState(false);
-  const demo = import.meta.env.DEV && showDemo;
+  const demo = previewOnly || (import.meta.env.DEV && showDemo);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState(null);
@@ -41,10 +42,10 @@ export default function GurukulamVisitChecklist() {
     <header className="flex flex-wrap items-start justify-between gap-4 pb-4">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Gurukulam Checklist</h1>
-        <p className="text-sm text-slate-600">Read-only site visit submissions for authorised schools.</p>
+        <p className="text-sm text-slate-600">{demo ? 'Preview how submitted school visits will appear.' : 'Read-only site visit submissions for authorised schools.'}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {import.meta.env.DEV && <button className="gk-button" type="button" aria-pressed={demo}
+        {import.meta.env.DEV && !previewOnly && <button className="gk-button" type="button" aria-pressed={demo}
           onClick={() => { setOffset(0); setShowDemo(!demo); }}>
           {demo ? 'Back to real visits' : 'Preview mock visit'}
         </button>}
@@ -52,7 +53,7 @@ export default function GurukulamVisitChecklist() {
       </div>
     </header>
     {demo && <p role="status" className="gk-card mb-4 p-4">
-      <strong>DEMO ONLY:</strong> Fictional visit, answers and sample coordinates. No record was saved.
+      <strong>DEMO ONLY:</strong> The visit and answers are fictional. The pin is an example supplied for the meeting, not a recorded FO location.
     </p>}
     {!current && <p role="status">Loading checklist submissions…</p>}
     {current?.error && <p role="alert" className="gk-error">{current.error}</p>}
@@ -64,12 +65,18 @@ export default function GurukulamVisitChecklist() {
           <tr>{['School','Field Officer','Submitted','GPS at submission','Checklist answers'].map((column) =>
             <th key={column} scope="col" className="px-4 py-3">{column}</th>)}</tr>
         </thead>
-        <tbody>{current.data.submissions.map((visit) => <tr key={visit.id} className="border-b border-slate-200 align-top">
+        <tbody>{current.data.submissions.map((visit) => {
+          const mapsUrl = gurukulamChecklistMapsUrl(visit.latitude, visit.longitude);
+          return <tr key={visit.id} className="border-b border-slate-200 align-top">
           <th scope="row" className="px-4 py-3 font-semibold">{visit.school}</th>
           <td className="px-4 py-3">{visit.officer}</td>
           <td className="px-4 py-3">{formatTime(visit.submitted_at)}</td>
           <td className="px-4 py-3">
-            <span className="whitespace-nowrap font-mono">{coordinate(visit.latitude)}, {coordinate(visit.longitude)}</span>
+            {mapsUrl ? <a href={mapsUrl} target="_blank" rel="noopener noreferrer"
+              className="whitespace-nowrap font-mono font-semibold text-blue-700 underline"
+              aria-label={demo ? 'Open sample location in Google Maps (new tab)' : 'Open submitted location in Google Maps (new tab)'}>
+              {coordinate(visit.latitude)}, {coordinate(visit.longitude)}
+            </a> : <span>—</span>}
             <div className="text-xs text-slate-600">{formatTime(visit.captured_at)} · ±{Math.ceil(visit.accuracy_m)} m</div>
           </td>
           <td className="px-4 py-3">
@@ -81,7 +88,8 @@ export default function GurukulamVisitChecklist() {
               </div>)}</dl>
             </details>
           </td>
-        </tr>)}</tbody>
+        </tr>;
+        })}</tbody>
       </table>
     </div>}
     {(offset > 0 || current?.data?.has_more) && <nav className="mt-4 flex gap-3" aria-label="Checklist report pages">
