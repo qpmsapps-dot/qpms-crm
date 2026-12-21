@@ -213,8 +213,10 @@ export function createGurukulamTicketRouter({
   router.get('/head-office/fo-tracking/access', (req, res) => invokeDutyTracking(req, res, 'head-office', 'access'));
   router.get('/head-office/fo-tracking', (req, res) =>
     invokeDutyTracking(req, res, 'head-office', 'list', {date: req.query.date}));
+  router.post('/head-office/fo-tracking/verify-site', (req, res) =>
+    invokeDutyTracking(req, res, 'head-office', 'verify-site', {school_code: req.body?.school_code}));
   router.get('/fo/duty-tracking', (req, res) => invokeDutyTracking(req, res, 'fo', 'status'));
-  for (const action of ['start-day','location','check-in','check-out','end-day']) {
+  for (const action of ['start-day','location','register-site','check-in','check-out','end-day']) {
     router.post('/fo/duty-tracking/' + action, (req, res) => {
       const {latitude,longitude,accuracy_m,captured_at_ms,mocked,school_code,visit_id} = req.body ?? {};
       return invokeDutyTracking(req, res, 'fo', action, action === 'end-day' ? {} :
