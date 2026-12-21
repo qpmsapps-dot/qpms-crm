@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CircleAlert, CircleCheck, ClipboardList, Eye, FileDown, Paperclip, RefreshCw } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context.js';
 import { authenticatedApiRequest } from '../../services/api.js';
 import { isPlatformAdmin } from '../../utils/authRoles.js';
-import { isGurukulamTicketsOnly, gurukulamQueuePath } from '../../utils/gurukulamWebWorkspace.js';
+import { isGurukulamTicketsOnly, isGurukulamChecklistView, isGurukulamChecklistMeetingDemo, gurukulamChecklistEnabled, gurukulamQueuePath } from '../../utils/gurukulamWebWorkspace.js';
 import { downloadGurukulamTicketPdf } from './gurukulamTicketPdf.js';
 import './gurukulamTicketing.css';
+import GurukulamVisitChecklist from './GurukulamVisitChecklist.jsx';
 
 export { gurukulamQueuePath };
 export const gurukulamEnabled = import.meta.env.VITE_ENABLE_GURUKULAM_TICKETING === 'true';
@@ -336,11 +337,13 @@ function TicketDetail({ ticketId }) {
 
 export default function GurukulamTicketingPage() {
   const { ticketId } = useParams();
+  const { pathname, search } = useLocation();
   const { user } = useAuth();
   const access = useGurukulamHeadOfficeGate();
   if (access.pending) return <p role="status">Checking Gurukulam access…</p>;
   if (!access.allowed) return <p role="alert">AP Gurukulam ticketing is unavailable for this account.</p>;
   return <div className="gk-surface" key={user.id}>
-    {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} /> : <TicketQueue />}
+    {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} /> :
+      isGurukulamChecklistView(pathname, search, user) ? <GurukulamVisitChecklist previewOnly={!gurukulamChecklistEnabled && isGurukulamChecklistMeetingDemo(user)} /> : <TicketQueue />}
   </div>;
 }
