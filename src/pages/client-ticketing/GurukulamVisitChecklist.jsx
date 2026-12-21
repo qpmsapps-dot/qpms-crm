@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { authenticatedApiRequest } from '../../services/api.js';
+import { gurukulamChecklistDemoVisit } from './gurukulamVisitChecklistDemo.js';
 import './gurukulamTicketing.css';
 
 const api = '/api/client-ticketing/gurukulam/head-office/visit-checklist';
@@ -12,13 +13,17 @@ const displayAnswer = { yes: 'Yes', no: 'No', not_applicable: 'Not applicable' }
 const coordinate = (number) => Number.isFinite(number) ? number.toFixed(6) : '—';
 
 export default function GurukulamVisitChecklist() {
+  const [showDemo, setShowDemo] = useState(false);
+  const demo = import.meta.env.DEV && showDemo;
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState(null);
   const requestKey = offset + ':' + revision;
-  const current = response?.requestKey === requestKey ? response : null;
+  const current = demo ? { data: { submissions: [gurukulamChecklistDemoVisit], has_more: false } }
+    : response?.requestKey === requestKey ? response : null;
   const reload = () => { setOffset(0); setRevision((value) => value + 1); };
   useEffect(() => {
+    if (demo) return undefined;
     const controller = new AbortController();
     authenticatedApiRequest({ url: api + '?offset=' + offset, signal: controller.signal })
       .then(({ data }) => {
@@ -31,15 +36,24 @@ export default function GurukulamVisitChecklist() {
         }
       });
     return () => controller.abort();
-  }, [offset, requestKey]);
+  }, [demo, offset, requestKey]);
   return <section className="gk-page">
     <header className="flex flex-wrap items-start justify-between gap-4 pb-4">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Gurukulam Checklist</h1>
         <p className="text-sm text-slate-600">Read-only site visit submissions for authorised schools.</p>
       </div>
-      <button className="gk-button" type="button" onClick={reload}>Refresh</button>
+      <div className="flex flex-wrap gap-2">
+        {import.meta.env.DEV && <button className="gk-button" type="button" aria-pressed={demo}
+          onClick={() => { setOffset(0); setShowDemo(!demo); }}>
+          {demo ? 'Back to real visits' : 'Preview mock visit'}
+        </button>}
+        {!demo && <button className="gk-button" type="button" onClick={reload}>Refresh</button>}
+      </div>
     </header>
+    {demo && <p role="status" className="gk-card mb-4 p-4">
+      <strong>DEMO ONLY:</strong> Fictional visit, answers and sample coordinates. No record was saved.
+    </p>}
     {!current && <p role="status">Loading checklist submissions…</p>}
     {current?.error && <p role="alert" className="gk-error">{current.error}</p>}
     {current?.data?.submissions.length === 0 && <p className="gk-card p-4">No checklist submissions on this page.</p>}
@@ -59,10 +73,10 @@ export default function GurukulamVisitChecklist() {
             <div className="text-xs text-slate-600">{formatTime(visit.captured_at)} · ±{Math.ceil(visit.accuracy_m)} m</div>
           </td>
           <td className="px-4 py-3">
-            <details>
+            <details open={demo || undefined}>
               <summary className="cursor-pointer font-semibold">View answers</summary>
-              <dl className="mt-2 space-y-2">{visit.questions.map((question) => <div key={question.key}>
-                <dt>{question.label}</dt>
+              <dl className="mt-2 space-y-2">{visit.questions.map((question, index) => <div key={question.key}>
+                <dt>{index + 1}. {question.label}</dt>
                 <dd className="text-slate-600">{displayAnswer[visit.answers[question.key]] || '—'}</dd>
               </div>)}</dl>
             </details>
