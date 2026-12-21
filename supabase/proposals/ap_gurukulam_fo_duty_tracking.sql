@@ -42,6 +42,31 @@ grant select on gurukulam.fo_tracking_officers,gurukulam.fo_tracking_viewers,gur
   gurukulam.fo_tracking_visits to service_role;
 grant insert,update on gurukulam.fo_tracking_duties,gurukulam.fo_tracking_visits to service_role;
 
+-- School pins are submitted by assigned officers and independently verified once.
+-- Existing pins cannot be overwritten through the FO API.
+create table gurukulam.fo_tracking_sites (
+  school_code text primary key references gurukulam.schools(code) check(school_code <> 'MAPLE-GROVE-DEMO'),
+  submitted_by uuid not null references public.profiles(id),
+  latitude double precision not null check(latitude between -90 and 90),
+  longitude double precision not null check(longitude between -180 and 180),
+  accuracy_m double precision not null check(accuracy_m > 0 and accuracy_m <= 50),
+  captured_at timestamptz not null,
+  verified_by uuid references public.profiles(id),
+  verified_at timestamptz,
+  check((verified_by is null)=(verified_at is null)),
+  check(verified_by is distinct from submitted_by)
+);
+create table gurukulam.fo_tracking_site_reviewers (
+  profile_id uuid primary key references public.profiles(id) on delete cascade,
+  active boolean not null default false
+);
+alter table gurukulam.fo_tracking_sites enable row level security;
+alter table gurukulam.fo_tracking_site_reviewers enable row level security;
+revoke all on gurukulam.fo_tracking_sites,gurukulam.fo_tracking_site_reviewers from public,anon,authenticated;
+grant select on gurukulam.fo_tracking_sites,gurukulam.fo_tracking_site_reviewers to service_role;
+grant insert on gurukulam.fo_tracking_sites to service_role;
+grant update(verified_by,verified_at) on gurukulam.fo_tracking_sites to service_role;
+
 -- Existing router authenticates every actor; SQL independently checks the tracking grant.
 create function public.gurukulam_fo_duty_tracking(p_actor uuid,p_surface text,p_action text,p_input jsonb default '{}'::jsonb)
 returns jsonb language plpgsql security invoker set search_path='' as $duty$
@@ -52,6 +77,8 @@ declare
   report_day date;
   duty gurukulam.fo_tracking_duties%rowtype;
   visit gurukulam.fo_tracking_visits%rowtype;
+  site gurukulam.fo_tracking_sites%rowtype;
+  distance_m double precision;
   school text := p_input->>'school_code';
   lat double precision;
   lon double precision;
@@ -60,6 +87,18 @@ declare
 begin
   if not exists(select 1 from gurukulam.clients where code='AP_GURUKULAM' and active)
   then raise sqlstate 'PT404' using message='Gurukulam tracking is unavailable.'; end if;
+  if p_surface='head-office' and p_action='verify-site' then
+    select p.id into actor_profile from public.profiles p
+    join gurukulam.fo_tracking_site_reviewers g on g.profile_id=p.id
+    where p.auth_user_id=p_actor and p.is_active and lower(trim(p.status))='active'
+      and p.business='Gurukulam' and p.state='AP' and p.web_access_enabled and g.active;
+    if actor_profile is null then raise sqlstate 'PT403' using message='School pin reviewer access is required.'; end if;
+    update gurukulam.fo_tracking_sites s set verified_by=actor_profile,verified_at=t_now
+      where s.school_code=school and s.verified_at is null and s.submitted_by<>actor_profile
+        and exists(select 1 from gurukulam.schools r where r.code=school and r.active and r.client_code='AP_GURUKULAM');
+    if not found then raise sqlstate 'PT409' using message='No eligible pending school pin.'; end if;
+    return jsonb_build_object('school_code',school,'site_status','verified');
+  end if;
   if p_surface='head-office' and p_action in('access','list') then
     select p.id into actor_profile from public.profiles p join gurukulam.fo_tracking_viewers g on g.profile_id=p.id
     where p.auth_user_id=p_actor and p.is_active and lower(trim(p.status))='active' and p.web_access_enabled and g.active
@@ -95,7 +134,7 @@ begin
       and regexp_replace(upper(p.role),'[^A-Z0-9]','','g') in('FO','FIELDOFFICER'));
   end if;
   if p_surface is distinct from 'fo' or p_action is null
-    or p_action not in('status','start-day','location','check-in','check-out','end-day') then
+    or p_action not in('status','start-day','location','register-site','check-in','check-out','end-day') then
     raise sqlstate 'PT403' using message='Tracking action not allowed.';
   end if;
   select p.id into actor_profile from public.profiles p join gurukulam.fo_tracking_officers g on g.profile_id=p.id
@@ -105,6 +144,8 @@ begin
   if actor_profile is null then raise sqlstate 'PT403' using message='Field Officer tracking access is required.'; end if;
 
   perform pg_advisory_xact_lock(hashtextextended('gurukulam-fo-duty:' || actor_profile::text,0));
+  t_now := clock_timestamp();
+  ist_today := (t_now at time zone 'Asia/Kolkata')::date;
   select * into duty from gurukulam.fo_tracking_duties d where d.fo_profile_id=actor_profile and d.duty_date=ist_today;
   open_duty := duty.id is not null and duty.ended_at is null and duty.expires_at>t_now;
   if open_duty then
@@ -122,11 +163,11 @@ begin
     if p_action <> 'start-day' and not open_duty then
       raise sqlstate 'PT409' using message='Start Day before recording a location or school visit.';
     end if;
-    if p_action='check-in' and (visit.id is not null or not exists (
+    if p_action in('check-in','register-site') and ((p_action='check-in' and visit.id is not null) or not exists (
       select 1 from gurukulam.fo_assignments f join gurukulam.schools s on s.code=f.school_code
       where f.profile_id=actor_profile and f.active and s.active and s.client_code='AP_GURUKULAM'
         and s.code=school and s.code<>'MAPLE-GROVE-DEMO'
-    )) then raise sqlstate 'PT409' using message='Choose an assigned school and check out of any open visit first.'; end if;
+    )) then raise sqlstate 'PT409' using message='Choose an active assigned school. To check in, first close any open visit.'; end if;
     if p_action='check-out' and (visit.id is null or (p_input->>'visit_id') is distinct from visit.id::text) then
       raise sqlstate 'PT409' using message='No matching open school visit.';
     end if;
@@ -150,6 +191,29 @@ begin
         (p_action<>'start-day' and fix_at<duty.started_at) then
         raise sqlstate 'PT400' using message='Capture a fresh GPS reading during your duty.';
       end if;
+      if p_action in('register-site','check-in','check-out') then
+        if (p_input->>'accuracy_m')::numeric > 50 then
+          raise sqlstate 'PT400' using message='Move outdoors and wait for a more accurate GPS fix.';
+        end if;
+        if p_action='register-site' then
+          insert into gurukulam.fo_tracking_sites(school_code,submitted_by,latitude,longitude,accuracy_m,captured_at)
+          values(school,actor_profile,lat,lon,(p_input->>'accuracy_m')::double precision,fix_at)
+          on conflict(school_code) do nothing;
+        else
+          select * into site from gurukulam.fo_tracking_sites s
+            where s.school_code=case when p_action='check-out' then visit.school_code else school end;
+          if site.verified_at is null then
+            raise sqlstate 'PT409' using message='Add and verify the school GPS pin before checking in or out.';
+          end if;
+          distance_m := 6371000 * 2 * asin(sqrt(least(1.0,
+            power(sin(radians(lat-site.latitude)/2),2) +
+            cos(radians(site.latitude))*cos(radians(lat))*power(sin(radians(lon-site.longitude)/2),2)
+          )));
+          if distance_m > 150 then
+            raise sqlstate 'PT409' using message='You must be within 150 m of the registered school pin.';
+          end if;
+        end if;
+      end if;
       if p_action='start-day' then
         insert into gurukulam.fo_tracking_duties(fo_profile_id,duty_date,started_at,expires_at,last_latitude,last_longitude,last_recorded_at)
         values(actor_profile,ist_today,t_now,least(t_now+interval '16 hours',(ist_today+1)::timestamp at time zone 'Asia/Kolkata'),lat,lon,fix_at)
@@ -172,8 +236,11 @@ begin
     'last_location',jsonb_build_object('latitude',duty.last_latitude,'longitude',duty.last_longitude,'recorded_at',duty.last_recorded_at)) end,
     'open_visit',case when visit.id is null then null else jsonb_build_object(
       'id',visit.id,'school_code',visit.school_code,'checked_in_at',visit.checked_in_at) end,
-    'schools',case when p_action='status' then (select coalesce(jsonb_agg(jsonb_build_object('code',s.code,'name',s.name)
+    'schools',case when p_action in('status','register-site') then (select coalesce(jsonb_agg(jsonb_build_object(
+      'code',s.code,'name',s.name,'site_status',case when a.verified_at is not null then 'verified'
+        when a.school_code is not null then 'pending' else 'not_registered' end)
       order by s.name,s.code),'[]'::jsonb) from gurukulam.fo_assignments f join gurukulam.schools s on s.code=f.school_code
+      left join gurukulam.fo_tracking_sites a on a.school_code=s.code
       where f.profile_id=actor_profile and f.active and s.active and s.client_code='AP_GURUKULAM' and s.code<>'MAPLE-GROVE-DEMO')
       else '[]'::jsonb end);
 end;
