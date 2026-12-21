@@ -1,4 +1,4 @@
-// Fictional development-only fixture. Never send this record to an API or store it in Supabase.
+// Fictional read-only demo fixture. Never send this record to an API or store it in Supabase.
 export const gurukulamChecklistDemoVisit = {
   "id": "DEMO-VISIT-001",
   "school": "Maple Grove Demo School",
@@ -7,8 +7,8 @@ export const gurukulamChecklistDemoVisit = {
   "version": 1,
   "submitted_at": "2026-12-21T05:15:00Z",
   "captured_at": "2026-12-21T05:14:48Z",
-  "latitude": 17.700123,
-  "longitude": 83.200456,
+  "latitude": 18.285045,
+  "longitude": 83.872788,
   "accuracy_m": 12,
   "questions": [
     {
