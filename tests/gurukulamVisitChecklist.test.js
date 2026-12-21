@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { gurukulamChecklistDemoVisit as demo } from '../src/pages/client-ticketing/gurukulamVisitChecklistDemo.js';
 
 const proposal = (name) => readFile(new URL('../supabase/proposals/' + name + '.sql', import.meta.url), 'utf8');
 
@@ -68,16 +69,27 @@ test('Gurukulam checklist stores valid current device coordinates only, with sch
   assert.equal(inactive.version, null);
   assert.deepEqual(inactive.questions, []);
   assert.deepEqual(inactive.schools.map((school) => school.code), ['SCHOOL-A']);
-  await db.exec(`reset role;
-    insert into gurukulam.visit_checklist_templates values (1,true);
-    insert into gurukulam.visit_checklist_questions values (1,'synthetic_check','Example test question only',1);
-    set role service_role;
-  `);
+  await db.exec('reset role');
+  const template = await proposal('ap_gurukulam_visit_checklist_template_v1');
+  await db.exec(template);
+  await db.exec(template); // reapplying must not duplicate or activate the template
+  assert.deepEqual((await db.query('select version,active from gurukulam.visit_checklist_templates')).rows,
+    [{version: 1, active: false}]);
+  const approved = (await db.query('select key,label from gurukulam.visit_checklist_questions where version = 1 order by position')).rows;
+  assert.equal(approved.length, 20);
+  assert.deepEqual(approved, demo.questions);
+  assert.deepEqual(Object.keys(demo.answers), approved.map((q) => q.key));
+  assert.deepEqual(Object.values(demo.answers).reduce((counts, answer) => ({...counts, [answer]: (counts[answer] || 0) + 1}), {}),
+    {yes: 16, no: 3, not_applicable: 1});
+  assert.deepEqual((await db.query('select id from gurukulam.visit_checklist_submissions')).rows, []);
+  await db.exec('set role service_role');
+  assert.equal((await call(officer[1], 'fo', 'form')).version, null);
+  await db.exec('reset role; update gurukulam.visit_checklist_templates set active=true where version=1; set role service_role');
   const form = await call(officer[1], 'fo', 'form');
   assert.equal(form.version, 1);
-  assert.equal(form.questions[0].key, 'synthetic_check');
+  assert.deepEqual(form.questions, approved);
   const fix = {
-    school_code: 'SCHOOL-A', request_id: randomUUID(), version: 1, answers: { synthetic_check: 'yes' },
+    school_code: 'SCHOOL-A', request_id: randomUUID(), version: 1, answers: demo.answers,
     latitude: 17.5, longitude: 83.2, accuracy_m: 12, mocked: false, captured_at_ms: Date.now(),
   };
   const submit = (actor, changes = {}) => call(actor[1], 'fo', 'submit', { ...fix, ...changes });
