@@ -59,6 +59,7 @@ const DEVICE_SESSION = /^apgd_[0-9a-f]{64}$/;
 
 export function createGurukulamTicketRouter({
   anonClient, serviceClient, phoneAuth, pilotSchool, deviceEnrollment = false, adminDemo = false,
+  visitChecklist = process.env.ENABLE_GURUKULAM_VISIT_CHECKLIST === 'true',
 }) {
   if (deviceEnrollment && !pilotSchool) {
     throw new Error('Gurukulam device enrollment requires a configured pilot school.');
@@ -200,6 +201,48 @@ export function createGurukulamTicketRouter({
     }
     return data;
   }
+
+  async function invokeVisitChecklist(request, operation, input = {}) {
+    if (!visitChecklist) throw Object.assign(new Error('Gurukulam Checklist is not enabled.'), { status: 404 });
+    const result = await serviceClient.rpc('gurukulam_visit_checklist_api', {
+      actor_id: request.gurukulamActorId,
+      surface: operation === 'list' ? 'head-office' : 'fo',
+      operation,
+      input,
+    });
+    return ticketData(result, 'visit-checklist:' + operation);
+  }
+
+  router.get('/fo/visit-checklist', async (req, res) => {
+    res.json(await invokeVisitChecklist(req, 'form'));
+  });
+  router.post('/fo/visit-checklist', async (req, res) => {
+    const {
+      school_code, request_id, version, answers, latitude, longitude, accuracy_m, mocked, captured_at_ms,
+    } = req.body ?? {};
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(accuracy_m)
+      || !Number.isSafeInteger(captured_at_ms) || mocked !== false) {
+      throw invalid('Capture a current device GPS reading before submitting.');
+    }
+    if (typeof school_code !== 'string' || school_code.length < 1 || school_code.length > 128
+      || !Number.isSafeInteger(version) || version < 1 || version > 999999999
+      || !answers || typeof answers !== 'object' || Array.isArray(answers)
+      || Object.keys(answers).length > 50
+      || Object.entries(answers).some(([key, value]) =>
+        !/^[a-z][a-z0-9_]{0,39}$/.test(key) || !['yes', 'no', 'not_applicable'].includes(value))) {
+      throw invalid('Choose your school and complete the checklist.');
+    }
+    res.json(await invokeVisitChecklist(req, 'submit', {
+      school_code, request_id: uuid(request_id, 'Invalid checklist request ID.'), version, answers,
+      latitude, longitude, accuracy_m, mocked, captured_at_ms,
+    }));
+  });
+  router.get('/head-office/visit-checklist', async (req, res) => {
+    const offset = req.query.offset ?? '0';
+    if (typeof offset !== 'string' || !/^\\d{1,6}$/.test(offset)) throw invalid('Invalid checklist page.');
+    const rows = await invokeVisitChecklist(req, 'list', { offset: Number(offset) });
+    res.json({ submissions: rows.slice(0, 50), has_more: rows.length > 50 });
+  });
 
   router.get('/requester/session', (req, res) => {
     if (!deviceEnrollment) return res.status(404).json({ message: 'Device enrollment is unavailable.' });
