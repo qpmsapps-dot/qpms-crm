@@ -22,7 +22,8 @@ const supabaseClient = isSupabaseConfigured
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: typeof window === 'undefined' ||
+          !/^\/gurukulam\/set-password\/?$/.test(window.location.pathname),
       },
       realtime: {
         params: {

@@ -9,6 +9,7 @@ import AccountDeletion from '../pages/AccountDeletion.jsx';
 import Login from '../pages/Login.jsx';
 import Profile from '../pages/Profile.jsx';
 import SetPassword from '../pages/SetPassword.jsx';
+import GurukulamSetPassword from '../pages/GurukulamSetPassword.jsx';
 import TenderDemoLogin from '../pages/TenderDemoLogin.jsx';
 import TenderDemoWorkspace from '../pages/TenderDemoWorkspace.jsx';
 import Dashboard from '../pages/Dashboard.jsx';
@@ -104,6 +105,7 @@ const productionRoutes = [
       { index: true, element: <Navigate to="/login" replace /> },
       { path: 'login', element: <Login /> },
       { path: 'set-password', element: <SetPassword /> },
+      { path: 'gurukulam/set-password', element: <GurukulamSetPassword /> },
       { path: 'account-deletion', element: <AccountDeletion /> },
       ...(import.meta.env.VITE_STANDALONE_QR_TICKETS_ENABLED === 'true' ? [
         {path:'standalone/q/:token/verify',element:<StandalonePublicTicket verify key="verify"/>},
