@@ -9,7 +9,7 @@ The checklist is separate from Gurukulam Tickets, Monthly Supplies, and ordinary
 3. Verify Nagaraj's existing tickets-only Head Office grant; populate `gurukulam.visit_checklist_monitor_schools` with only the authorised school codes for that specific profile. No grant defaults, demo schools forbidden. Use a reviewed list; do not assign all schools by default.
 4. Apply `supabase/proposals/ap_gurukulam_visit_checklist.sql` after base Gurukulam ticketing and the tickets-only web grant exist, in a test environment first. This creates separate checklist tables and a service-role-only RPC. Apply `supabase/proposals/ap_gurukulam_visit_checklist_template_v1.sql` afterward; it loads version 1 inactive, with no demo rows or monitoring grants. Do not grant data table access to ordinary authenticated users.
 5. Keep endpoints/sites off until ready. Backend: `ENABLE_GURUKULAM_VISIT_CHECKLIST=true`; current Vite build: `VITE_ENABLE_GURUKULAM_VISIT_CHECKLIST=true`; signed FO Flutter app: `--dart-define=ENABLE_GURUKULAM_VISIT_CHECKLIST=true`. This is separate from the ticket/APK flags. When the app or server is unavailable, there is no coordinate-free fallback.
-6. Confirm with the business owner who may view precise coordinates and how long visit/location records are retained. The app captures location only when the officer taps Submit, not continuously. There is no external map or location export in this draft.
+6. Confirm with the business owner who may view precise coordinates and how long visit/location records are retained. The app captures location only when the officer taps Submit, not continuously. Clicking the recorded coordinates opens Google Maps in a new tab. It sends the coordinates to Google only on click; no location export is included.
 
 ## Review and device acceptance
 
@@ -22,12 +22,12 @@ The checklist is separate from Gurukulam Tickets, Monthly Supplies, and ordinary
 
 Rollback: turn off the checklist flags and keep stored submissions intact. Disable monitor school grants explicitly if necessary. No ticket changes are part of rollback.
 
-## Mock dashboard visit (development only)
+## Read-only meeting demo and local preview
 
-In the local development build with Checklist enabled, open the authorised Gurukulam Checklist view and select **Preview mock visit**. The preview is read-only, is separate from the real queue, and is not available in production builds. It does not require or create a database record. Use **Back to real visits** to leave the preview.
+In the local development build with Checklist enabled, open the authorised Gurukulam Checklist view and select **Preview mock visit**. The local preview is read-only and separate from the real queue. For the meeting, the same fictional visit is available in the live Gurukulam workspace only for the opted-in Nagaraj tickets-only account through 31 December while the production checklist flag is off. Neither the demo nor the Google Maps link grants access to the real checklist queue. It does not require or create a database record. Use **Back to real visits** to leave the preview.
 
 **DEMO-VISIT-001 · Maple Grove Demo School · Demo Field Officer · 21 Dec 2026, 10:45 AM IST**  
-Sample GPS: `17.700123, 83.200456` (±12 m), captured at 10:44:48 AM IST. The readings, visit and answers are fictional; not evidence from a real school.
+Sample GPS: `18.285045, 83.872788` (±12 m), captured at 10:44:48 AM IST. The supplied example pin is not a recording of an FO visit. The visit, timestamp and answers are fictional.
 
 **16 Yes · 3 No · 1 Not applicable**
 
