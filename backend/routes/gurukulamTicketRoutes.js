@@ -239,7 +239,7 @@ export function createGurukulamTicketRouter({
   });
   router.get('/head-office/visit-checklist', async (req, res) => {
     const offset = req.query.offset ?? '0';
-    if (typeof offset !== 'string' || !/^\\d{1,6}$/.test(offset)) throw invalid('Invalid checklist page.');
+    if (typeof offset !== 'string' || !/^[0-9]{1,6}$/.test(offset)) throw invalid('Invalid checklist page.');
     const rows = await invokeVisitChecklist(req, 'list', { offset: Number(offset) });
     res.json({ submissions: rows.slice(0, 50), has_more: rows.length > 50 });
   });
