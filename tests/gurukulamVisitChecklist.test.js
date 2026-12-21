@@ -117,7 +117,7 @@ test('Gurukulam checklist stores valid current device coordinates only, with sch
   assert.equal(rows[0].longitude, fix.longitude);
   assert.equal(rows[0].accuracy_m, fix.accuracy_m);
   assert.equal(rows[0].captured_at === undefined, false);
-  assert.equal(rows[0].questions[0].label, 'Example test question only');
+  assert.deepEqual(rows[0].questions, approved);
   await db.exec("reset role; update gurukulam.fo_assignments set active=false where school_code='SCHOOL-A'; set role service_role");
   await assert.rejects(submit(officer), { code: 'PT403' });
 });
