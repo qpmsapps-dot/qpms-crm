@@ -27,3 +27,19 @@ export function checklistCalendar(month, visits) {
     return {date, visits: grouped.get(date) || []};
   });
 }
+
+export function checklistSubmittedVisits(month, visits) {
+  return checklistCalendar(month, visits).flatMap(({visits: daily}) => daily)
+    .sort((a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at));
+}
+
+export function checklistVisitSummary(visit) {
+  const counts = {yes: 0, no: 0, not_applicable: 0};
+  const issues = [];
+  for (const q of visit.questions || []) {
+    const choice = visit.answers?.[q.key];
+    if (Object.hasOwn(counts, choice)) counts[choice] += 1;
+    if (choice === 'no') issues.push(q.label);
+  }
+  return {...counts, issues};
+}
