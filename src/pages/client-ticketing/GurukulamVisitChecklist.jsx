@@ -118,7 +118,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
       <div className="gk-card mb-4 flex flex-wrap items-center gap-3 p-4">
         <label className="font-semibold text-sm">Find a school
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
-            placeholder="Name, code or district" className="ml-2 rounded-lg border border-slate-300 p-2" />
+            placeholder="Name, reference or district" className="ml-2 rounded-lg border border-slate-300 p-2" />
         </label>
         {current?.data && <span className="text-sm">{displayedSchools.length} of {schools.length} schools</span>}
       </div>
@@ -126,7 +126,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
         to={checklistLink(month,demoSchool.code)}>{demoSchool.name}</Link> · Sample visit</p>}
       {current?.data && <div className="gk-card overflow-x-auto"><table className="min-w-full text-left text-sm">
         <caption className="sr-only">Gurukulam school roster</caption>
-        <thead className="border-b"><tr>{['School','District','School code'].map((h) =>
+        <thead className="border-b"><tr>{['School','District',previewOnly ? 'Roster reference' : 'School code'].map((h) =>
           <th scope="col" key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
         <tbody>{displayedSchools.map((s) => <tr key={s.code} className="border-b">
           <th scope="row" className="px-4 py-3"><Link to={checklistLink(month,s.code)}
