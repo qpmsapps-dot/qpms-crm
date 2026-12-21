@@ -4,7 +4,7 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context.js';
 import { authenticatedApiRequest } from '../../services/api.js';
 import { isPlatformAdmin } from '../../utils/authRoles.js';
-import { isGurukulamTicketsOnly, isGurukulamChecklistView, gurukulamQueuePath } from '../../utils/gurukulamWebWorkspace.js';
+import { isGurukulamTicketsOnly, isGurukulamChecklistView, isGurukulamChecklistMeetingDemo, gurukulamChecklistEnabled, gurukulamQueuePath } from '../../utils/gurukulamWebWorkspace.js';
 import { downloadGurukulamTicketPdf } from './gurukulamTicketPdf.js';
 import './gurukulamTicketing.css';
 import GurukulamVisitChecklist from './GurukulamVisitChecklist.jsx';
@@ -344,6 +344,6 @@ export default function GurukulamTicketingPage() {
   if (!access.allowed) return <p role="alert">AP Gurukulam ticketing is unavailable for this account.</p>;
   return <div className="gk-surface" key={user.id}>
     {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} /> :
-      isGurukulamChecklistView(pathname, search, user) ? <GurukulamVisitChecklist /> : <TicketQueue />}
+      isGurukulamChecklistView(pathname, search, user) ? <GurukulamVisitChecklist previewOnly={!gurukulamChecklistEnabled && isGurukulamChecklistMeetingDemo(user)} /> : <TicketQueue />}
   </div>;
 }
