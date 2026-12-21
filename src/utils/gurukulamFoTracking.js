@@ -54,6 +54,8 @@ export function readTrackingOfficers(data) {
       id: officer.id,
       name: officer.name,
       status: officer.status,
+      started_at: validTimestamp(officer.started_at) ? officer.started_at : null,
+      ended_at: validTimestamp(officer.ended_at) ? officer.ended_at : null,
       last_location: validTrackingLocation(officer.last_location) ? officer.last_location : null,
       school_visits: visits,
     };
