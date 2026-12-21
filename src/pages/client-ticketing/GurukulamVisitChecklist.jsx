@@ -1,41 +1,97 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { authenticatedApiRequest } from '../../services/api.js';
-import { checklistCalendar, checklistDate, isChecklistMonth } from '../../utils/gurukulamChecklistCalendar.js';
+import { checklistDate, checklistSubmittedVisits, checklistVisitSummary, isChecklistMonth } from '../../utils/gurukulamChecklistCalendar.js';
 import { gurukulamChecklistMapsUrl, gurukulamChecklistPath } from '../../utils/gurukulamWebWorkspace.js';
 import { gurukulamChecklistDemoVisit as sampleVisit } from './gurukulamVisitChecklistDemo.js';
 import './gurukulamTicketing.css';
 
 const api = '/api/client-ticketing/gurukulam/head-office/visit-checklist-dashboard';
 const localTime = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'});
-const dayFormat = new Intl.DateTimeFormat('en-IN', {timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short'});
 const monthFormat = new Intl.DateTimeFormat('en-IN', {timeZone: 'UTC', month: 'long', year: 'numeric'});
 const answers = {yes: 'Yes', no: 'No', not_applicable: 'Not applicable'};
 const demoSchool = {code: sampleVisit.school_code, name: sampleVisit.school};
 const formatTime = (value) => value && Number.isFinite(Date.parse(value)) ? localTime.format(new Date(value)) + ' IST' : '—';
 
-function checklistLink(month, school) {
+function checklistLink(month, school, visitId) {
   const query = new URLSearchParams({month});
   if (school) query.set('school', school);
+  if (visitId) query.set('visit', visitId);
   return gurukulamChecklistPath + '&' + query;
 }
 
-function Visit({visit, demo}) {
+const answerStyle = {
+  yes: 'bg-emerald-50 text-emerald-800',
+  no: 'bg-rose-50 text-rose-800',
+  not_applicable: 'bg-slate-100 text-slate-700',
+};
+const mapStyle = 'inline-flex rounded-md border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50';
+const actionStyle = 'inline-flex rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800';
+
+function AnswerCounts({summary}) {
+  return <div className="flex flex-wrap gap-2" aria-label="Checklist answer totals">
+    {Object.entries(answers).map(([key, label]) => <span key={key}
+      className={'rounded-full px-3 py-1 text-xs font-semibold ' + answerStyle[key]}>
+      {summary[key]} {key === 'not_applicable' ? 'N/A' : label}
+    </span>)}
+  </div>;
+}
+
+function MapLink({visit, demo}) {
   const map = gurukulamChecklistMapsUrl(visit.latitude, visit.longitude);
-  return <article className="rounded-lg border border-slate-200 p-3">
-    <p><strong>{visit.officer}</strong> · {formatTime(visit.submitted_at)}</p>
-    {map && <p className="mt-1">
-      <a href={map} target="_blank" rel="noopener noreferrer" className="font-mono font-semibold text-blue-700 underline">
-        {visit.latitude.toFixed(6)}, {visit.longitude.toFixed(6)}
-      </a> <span className="text-xs text-slate-600">{demo ? 'Sample pin' : 'GPS captured ' + formatTime(visit.captured_at)}</span>
+  return map && <a href={map} target="_blank" rel="noopener noreferrer" className={mapStyle}
+    aria-label={demo ? 'Open sample pin in Google Maps (new tab)' : 'Open visit location in Google Maps (new tab)'}>
+    Open in Maps
+  </a>;
+}
+
+function VisitCard({visit, demo, month, schoolCode}) {
+  const summary = checklistVisitSummary(visit);
+  return <article className="gk-card p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h3 className="font-bold text-slate-900">{formatTime(visit.submitted_at)}</h3>
+        <p className="text-sm text-slate-600">{visit.officer}</p></div>
+      <AnswerCounts summary={summary} />
+    </div>
+    {summary.issues.length > 0 && <p className="mt-3 text-sm text-slate-700">
+      <strong>Needs attention: </strong>{summary.issues.slice(0, 3).join(', ')}
+      {summary.issues.length > 3 ? ' +' + (summary.issues.length - 3) + ' more' : ''}
     </p>}
-    <details className="mt-2">
-      <summary className="cursor-pointer font-semibold">View {visit.questions.length} checklist answers</summary>
-      <ol className="mt-2 list-decimal space-y-1 pl-6">
-        {visit.questions.map((q) => <li key={q.key}>{q.label}: <strong>{answers[visit.answers[q.key]] || '—'}</strong></li>)}
-      </ol>
-    </details>
+    <div className="mt-4 flex flex-wrap gap-2">
+      <Link className={actionStyle} to={checklistLink(month, schoolCode, visit.id)}>View checklist</Link>
+      <MapLink visit={visit} demo={demo} />
+    </div>
   </article>;
+}
+
+function VisitDetail({visit, demo, month, schoolCode}) {
+  const summary = checklistVisitSummary(visit);
+  return <section className="gk-card p-5">
+    <Link to={checklistLink(month, schoolCode)} className="text-sm font-semibold text-blue-700 underline">← Back to school visits</Link>
+    <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+      <div><h2 className="text-lg font-bold text-slate-900">Checklist answers</h2>
+        <p className="text-sm text-slate-700">{formatTime(visit.submitted_at)} · {visit.officer}</p></div>
+      <AnswerCounts summary={summary} />
+    </div>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <MapLink visit={visit} demo={demo} />
+      {gurukulamChecklistMapsUrl(visit.latitude,visit.longitude) && <span className="text-sm font-mono text-slate-700">
+        {visit.latitude.toFixed(6)}, {visit.longitude.toFixed(6)}{demo ? ' · Sample pin' : ''}
+      </span>}
+    </div>
+    <ol className="mt-4 divide-y divide-slate-200 border-t border-slate-200">
+      {(visit.questions || []).map((q, index) => {
+        const answer = visit.answers?.[q.key];
+        return <li key={q.key} className={'grid grid-cols-[1fr_auto] items-center gap-3 rounded px-3 py-3 text-sm ' +
+          (answer === 'no' ? 'bg-rose-50/70' : '')}>
+          <span>{index + 1}. {q.label}</span>
+          <strong className={'rounded-full px-2.5 py-1 text-xs ' + (answerStyle[answer] || 'bg-slate-100 text-slate-700')}>
+            {answers[answer] || '—'}
+          </strong>
+        </li>;
+      })}
+    </ol>
+  </section>;
 }
 
 export default function GurukulamVisitChecklist({previewOnly = false}) {
@@ -44,6 +100,8 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
   const [response, setResponse] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const schoolCode = params.get('school') || '';
+  const visitId = params.get('visit') || '';
+  useEffect(() => { window.scrollTo(0, 0); }, [schoolCode, visitId]);
   const today = checklistDate();
   const requestedMonth = params.get('month');
   const month = isChecklistMonth(requestedMonth) ? requestedMonth : today.slice(0, 7);
@@ -84,7 +142,8 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
   const school = demoVisit ? demoSchool : previewOnly
     ? schools.find((s) => s.code === schoolCode) : current?.data?.school;
   const visits = demoVisit ? [sampleVisit] : current?.data?.submissions || [];
-  const days = checklistCalendar(month, visits);
+  const submissions = checklistSubmittedVisits(month, visits);
+  const chosenVisit = visitId ? submissions.find((visit) => visit.id === visitId) : null;
   const displayedSchools = schools.filter((s) =>
     [s.name,s.code,s.district].some((value) => String(value || '').toLowerCase().includes(search.trim().toLowerCase())));
   function selectMonth(value) {
@@ -92,6 +151,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
     const next = new URLSearchParams(params);
     next.set('view', 'checklist');
     next.set('month', value);
+    next.delete('visit');
     setParams(next);
   }
   return <section className="gk-page">
@@ -99,7 +159,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
       <div>
         {schoolCode && <Link to={checklistLink(month)} className="font-semibold text-blue-700 underline">← All schools</Link>}
         <h1 className="text-2xl font-bold text-slate-900">{school?.name || 'Gurukulam Checklist'}</h1>
-        <p className="text-sm text-slate-600">{schoolCode ? 'Day-wise school checklists' : 'Select a school to see its day-wise checklists.'}</p>
+        <p className="text-sm text-slate-600">{schoolCode ? 'Submitted checklists for the selected month' : 'Select a school to see its day-wise checklists.'}</p>
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-sm font-semibold">Month
@@ -136,20 +196,19 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
       </table>{!displayedSchools.length && <p className="p-4">No schools match your search.</p>}</div>}
     </>}
     {schoolCode && !school && current?.data && <p role="alert" className="gk-error">School not found in this roster.</p>}
-    {school && <div className="gk-card overflow-x-auto">
-      <h2 className="p-4 text-lg font-semibold">{monthFormat.format(new Date(month + '-01T00:00:00Z'))}</h2>
-      <table className="min-w-full text-left text-sm">
-        <caption className="sr-only">Date-wise checklist submissions for {school.name}</caption>
-        <thead className="border-b"><tr><th scope="col" className="px-4 py-3">Date</th>
-          <th scope="col" className="px-4 py-3">Checklist submissions</th></tr></thead>
-        <tbody>{days.map(({date,visits: daily}) => <tr key={date} className="border-b align-top">
-          <th scope="row" className="whitespace-nowrap px-4 py-3">{dayFormat.format(new Date(date + 'T00:00:00Z'))}</th>
-          <td className="space-y-2 px-4 py-3">{daily.length ? daily.map((visit) =>
-            <Visit key={visit.id} visit={visit} demo={previewOnly} />) : <span className="text-slate-600">
-              {date > today ? 'Upcoming' : previewOnly ? 'No demo submission' : 'No checklist submitted'}
-            </span>}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>}
+    {school && visitId && (chosenVisit ?
+      <VisitDetail visit={chosenVisit} demo={previewOnly} month={month} schoolCode={schoolCode} /> :
+      <section className="gk-card p-4"><p role="alert">This checklist was not found in the selected month.</p>
+        <Link className="font-semibold text-blue-700 underline" to={checklistLink(month, schoolCode)}>Back to school visits</Link>
+      </section>)}
+    {school && !visitId && <section>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">{monthFormat.format(new Date(month + '-01T00:00:00Z'))}</h2>
+        <span className="text-sm text-slate-600">{submissions.length} submitted {submissions.length === 1 ? 'visit' : 'visits'}</span>
+      </div>
+      {submissions.length === 0 ? <p className="gk-card p-4">No checklists submitted this month.</p> :
+        <div className="space-y-3">{submissions.map((visit) =>
+          <VisitCard key={visit.id} visit={visit} demo={previewOnly} month={month} schoolCode={schoolCode} />)}</div>}
+    </section>}
   </section>;
 }
