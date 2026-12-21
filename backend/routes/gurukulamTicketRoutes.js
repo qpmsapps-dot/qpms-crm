@@ -244,6 +244,31 @@ export function createGurukulamTicketRouter({
     res.json({ submissions: rows.slice(0, 50), has_more: rows.length > 50 });
   });
 
+  router.get('/head-office/visit-checklist-dashboard', async (req, res) => {
+    if (req.query.mode === 'demo') {
+      const result = await serviceClient.rpc('gurukulam_checklist_demo_roster', {
+        p_actor: req.gurukulamActorId,
+      });
+      return res.json(ticketData(result, 'visit-checklist-demo-roster'));
+    }
+    if (!visitChecklist || req.query.mode !== 'live') {
+      return res.status(404).json({ message: 'The real checklist is not enabled.' });
+    }
+    const school = req.query.school_code ?? null;
+    const month = req.query.month ?? null;
+    const offset = req.query.offset ?? '0';
+    if (typeof offset !== 'string' || !/^\\d{1,6}$/.test(offset) ||
+      (school !== null && (typeof school !== 'string' || !school || school.length > 128 ||
+        typeof month !== 'string' || !/^20\\d{2}-(?:0[1-9]|1[0-2])$/.test(month)))) {
+      throw invalid('Choose a school and a valid checklist month.');
+    }
+    const result = await serviceClient.rpc('gurukulam_checklist_month_report', {
+      p_actor: req.gurukulamActorId, p_school: school, p_month: school === null ? null : month,
+      p_offset: Number(offset),
+    });
+    return res.json(ticketData(result, 'visit-checklist-month-report'));
+  });
+
   router.get('/requester/session', (req, res) => {
     if (!deviceEnrollment) return res.status(404).json({ message: 'Device enrollment is unavailable.' });
     res.json({ requester_id: req.gurukulamActorId });
