@@ -202,8 +202,34 @@ export function createGurukulamTicketRouter({
     return data;
   }
 
+  const dutyTrackingEnabled = process.env.ENABLE_GURUKULAM_FO_DUTY_TRACKING === 'true';
+  async function invokeDutyTracking(req, res, surface, action, input = {}) {
+    if (!dutyTrackingEnabled) return res.status(404).json({message: 'Gurukulam FO tracking is not enabled.'});
+    const result = await serviceClient.rpc('gurukulam_fo_duty_tracking', {
+      p_actor: req.gurukulamActorId, p_surface: surface, p_action: action, p_input: input,
+    });
+    return res.json(ticketData(result, 'fo-duty-tracking:' + action));
+  }
+  router.get('/head-office/fo-tracking/access', (req, res) => invokeDutyTracking(req, res, 'head-office', 'access'));
+  router.get('/head-office/fo-tracking', (req, res) =>
+    invokeDutyTracking(req, res, 'head-office', 'list', {date: req.query.date}));
+  router.get('/fo/duty-tracking', (req, res) => invokeDutyTracking(req, res, 'fo', 'status'));
+  for (const action of ['start-day','location','check-in','check-out','end-day']) {
+    router.post('/fo/duty-tracking/' + action, (req, res) => {
+      const {latitude,longitude,accuracy_m,captured_at_ms,mocked,school_code,visit_id} = req.body ?? {};
+      return invokeDutyTracking(req, res, 'fo', action, action === 'end-day' ? {} :
+        {latitude,longitude,accuracy_m,captured_at_ms,mocked,school_code,visit_id});
+    });
+  }
+
   async function invokeVisitChecklist(request, operation, input = {}) {
     if (!visitChecklist) throw Object.assign(new Error('Gurukulam Checklist is not enabled.'), { status: 404 });
+    if (dutyTrackingEnabled && (operation === 'form' || operation === 'submit')) {
+      const result = await serviceClient.rpc('gurukulam_tracked_visit_checklist', {
+        p_actor: request.gurukulamActorId, p_action: operation, p_input: input,
+      });
+      return ticketData(result, 'tracked-visit-checklist:' + operation);
+    }
     const result = await serviceClient.rpc('gurukulam_visit_checklist_api', {
       actor_id: request.gurukulamActorId,
       surface: operation === 'list' ? 'head-office' : 'fo',
@@ -218,7 +244,7 @@ export function createGurukulamTicketRouter({
   });
   router.post('/fo/visit-checklist', async (req, res) => {
     const {
-      school_code, request_id, version, answers, latitude, longitude, accuracy_m, mocked, captured_at_ms,
+      school_code, request_id, version, answers, latitude, longitude, accuracy_m, mocked, captured_at_ms, visit_id,
     } = req.body ?? {};
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(accuracy_m)
       || !Number.isSafeInteger(captured_at_ms) || mocked !== false) {
@@ -235,6 +261,7 @@ export function createGurukulamTicketRouter({
     res.json(await invokeVisitChecklist(req, 'submit', {
       school_code, request_id: uuid(request_id, 'Invalid checklist request ID.'), version, answers,
       latitude, longitude, accuracy_m, mocked, captured_at_ms,
+      ...(dutyTrackingEnabled ? {visit_id: uuid(visit_id, 'Check in at a school before submitting.')} : {}),
     }));
   });
   router.get('/head-office/visit-checklist', async (req, res) => {
