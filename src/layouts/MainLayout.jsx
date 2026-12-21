@@ -6,7 +6,7 @@ import { useAuth } from '../context/auth-context.js';
 import { canAccessRoute } from '../utils/authRoles.js';
 import { isDemoUser } from '../utils/demoAccess.js';
 import { isGurukulamHeadOffice } from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
-import { gurukulamChecklistEnabled, gurukulamChecklistPath, gurukulamQueuePath, isGurukulamChecklistView, isGurukulamTicketRoute, isGurukulamTicketsOnly } from '../utils/gurukulamWebWorkspace.js';
+import { canViewGurukulamChecklist, gurukulamChecklistPath, gurukulamQueuePath, isGurukulamChecklistView, isGurukulamTicketRoute, isGurukulamTicketsOnly } from '../utils/gurukulamWebWorkspace.js';
 import {retailMisRole,retailMisHome} from '../../backend/shared/retailMisAccess.js';
 
 export default function MainLayout() {
@@ -38,6 +38,7 @@ export default function MainLayout() {
       return <Navigate to={gurukulamQueuePath} replace />;
     }
     // Keep the limited workspace independent of the general sidebar/search.
+    const showChecklistNav = canViewGurukulamChecklist(user);
     const checklist = isGurukulamChecklistView(location.pathname, location.search, user);
     const linkClass = (active) => 'block rounded-lg px-3 py-2 text-sm font-semibold ' +
       (active ? 'bg-blue-50 text-blue-800' : 'text-slate-700 hover:bg-slate-100');
@@ -50,8 +51,8 @@ export default function MainLayout() {
             <button className="focus-ring rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold" onClick={async () => { await logout({ localOnly: true }); navigate('/login', { replace: true }); }} type="button">Sign out</button>
           </div>
         </header>
-        <div className={gurukulamChecklistEnabled ? 'md:flex' : undefined}>
-          {gurukulamChecklistEnabled && <aside className="border-b border-slate-200 bg-white p-3 md:min-h-screen md:w-56 md:flex-none md:border-b-0 md:border-r">
+        <div className={showChecklistNav ? 'md:flex' : undefined}>
+          {showChecklistNav && <aside className="border-b border-slate-200 bg-white p-3 md:min-h-screen md:w-56 md:flex-none md:border-b-0 md:border-r">
             <nav aria-label="Gurukulam workspace" className="flex flex-wrap gap-2 md:block md:space-y-1">
               <Link className={linkClass(!checklist)} aria-current={!checklist ? 'page' : undefined}
                 to={gurukulamQueuePath}>Gurukulam Tickets</Link>
