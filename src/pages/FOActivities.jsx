@@ -6629,14 +6629,64 @@ function directionsRouteForGap(service, start, end, maps) {
   });
 }
 
-function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
+// One canvas keeps dense multi-day trails off the marker layer.
+function gpsEvidenceOverlay(maps, dots) {
+  const overlay = new maps.OverlayView();
+  const projectedDots = dots.map((dot) => ({ ...dot, position: new maps.LatLng(dot.position) }));
+  const canvas = document.createElement("canvas");
+  canvas.style.cssText = "position:absolute;pointer-events:none";
+  overlay.onAdd = () => overlay.getPanes().overlayLayer.appendChild(canvas);
+  overlay.onRemove = () => canvas.remove();
+  overlay.draw = () => {
+    const map = overlay.getMap();
+    const projection = overlay.getProjection();
+    if (!map?.getCenter() || !projection) return;
+    const center = projection.fromLatLngToDivPixel(map.getCenter());
+    const { clientWidth: width, clientHeight: height } = map.getDiv();
+    if (!center || !width || !height) return;
+    const left = center.x - width / 2;
+    const top = center.y - height / 2;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    Object.assign(canvas.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+    const ctx = canvas.getContext("2d");
+    ctx.scale(ratio, ratio);
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 0.8;
+    for (const { position, accepted } of projectedDots) {
+      const pixel = projection.fromLatLngToDivPixel(position);
+      if (!pixel) continue;
+      const x = pixel.x - left;
+      const y = pixel.y - top;
+      if (x < -4 || y < -4 || x > width + 4 || y > height + 4) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = accepted ? "#16a34a" : "#dc2626";
+      ctx.fill();
+      ctx.stroke();
+    }
+  };
+  return overlay;
+}
+
+function GoogleRouteMap({ officer, routeLogs, fromDate, toDate, viewport }) {
+  const viewKey = [officer?.foId || officer?.employeeCode, formatDateOnly(fromDate), formatDateOnly(toDate)].join("|");
+  const fittedKey = useRef(null);
+  const dots = useMemo(() => {
+    const stats = createRouteMapCoordinateStats();
+    return (routeLogs || []).flatMap((log) => {
+      const point = normalizeRouteMapCoordinate([Number(log?.latitude), Number(log?.longitude)], stats);
+      return point ? [{ position: googleLatLng(point), accepted: isValidGpsTrailLog(log) }] : [];
+    });
+  }, [routeLogs]);
   const points = useMemo(() => buildDetailMapPoints(officer, routeLogs), [officer, routeLogs]);
   const mapElementRef = useRef(null);
   const mapRef = useRef(null);
   const overlaysRef = useRef([]);
   const roadSnapRequestAvailableRef = useRef(true);
   const [mapStatus, setMapStatus] = useState(GOOGLE_MAPS_API_KEY ? "loading" : "missing-key");
-  const [routeViewMode, setRouteViewMode] = useState("road");
+  const [routeViewMode, setRouteViewMode] = useState("raw");
   const [snapResult, setSnapResult] = useState({
     status: "skipped",
     paths: [],
@@ -6696,7 +6746,7 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
     points.acceptedGpsPoints >= 2 &&
     points.gpsSegmentCount === 0 &&
     !points.storedPolylines.length;
-  const hasMapGeometry = renderedPolylinePointCount > 1 || points.markers.length > 0;
+  const hasMapGeometry = (routeViewMode !== "markers" && dots.length > 0) || renderedPolylinePointCount > 1 || points.markers.length > 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -6944,15 +6994,30 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
             const polyline = new maps.Polyline({
               path: googlePath,
               geodesic: true,
-              strokeColor: selectedRoute.source === "raw_gps" ? "#16a34a" : "#15803d",
-              strokeOpacity: selectedRoute.source === "raw_gps" ? 0.42 : 0.68,
+              strokeColor: "#2563eb",
+              strokeOpacity: 0.9,
               strokeWeight: selectedRoute.source === "raw_gps" ? 2 : 3,
               map: mapRef.current,
             });
             overlaysRef.current.push(polyline);
           });
 
-        reconstructedGaps.segments.forEach((segment) => {
+        if (routeViewMode !== "markers") {
+          if (!hasBounds && !points.markers.length && dots.length && !dots.some((dot) => dot.accepted)) {
+            dots.forEach(({ position }) => bounds.extend(position));
+            hasBounds = true;
+          }
+          const layer = gpsEvidenceOverlay(maps, dots);
+          layer.setMap(mapRef.current);
+          overlaysRef.current.push(layer);
+          dots.forEach(({ position, accepted }) => {
+            if (accepted) {
+              bounds.extend(position);
+              hasBounds = true;
+            }
+          });
+        }
+        if (routeViewMode !== "markers") reconstructedGaps.segments.forEach((segment) => {
           const googlePath = segment.path.map((point) => googleLatLng(point)).filter(Boolean);
           if (googlePath.length < 2) return;
           googlePath.forEach((latLng) => {
@@ -6976,13 +7041,14 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
           });
           polyline.addListener("click", (event) => {
             const infoWindow = new maps.InfoWindow({
+              disableAutoPan: true,
               content: unavailable
                 ? "<strong>Route Unavailable</strong><br/>Source: No Google Directions route"
                 : "<strong>Estimated Route</strong><br/>Source: Google Directions<br/>This section was reconstructed because GPS data was unavailable.",
               position: event.latLng,
             });
             infoWindow.open({ map: mapRef.current });
-            overlaysRef.current.push(infoWindow);
+            overlaysRef.current.push({ setMap: () => infoWindow.close() });
           });
           overlaysRef.current.push(polyline);
         });
@@ -7001,12 +7067,12 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
             label: {
               text: String(marker.label || ""),
               color: "#ffffff",
-              fontSize: "12px",
+              fontSize: "10px",
               fontWeight: "800",
             },
             icon: {
               path: maps.SymbolPath.CIRCLE,
-              scale: isStart || isEnd ? 12 : 11,
+              scale: isStart || isEnd ? 10 : 9,
               fillColor: isStart ? "#10b981" : isEnd ? "#ef4444" : "#1557ff",
               fillOpacity: 1,
               strokeColor: "#ffffff",
@@ -7016,12 +7082,21 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
           overlaysRef.current.push(mapMarker);
         });
 
-        if (hasBounds) {
-          mapRef.current.fitBounds(bounds, 48);
-        } else {
-          mapRef.current.setCenter(center);
-          mapRef.current.setZoom(11);
+        const map = mapRef.current;
+        if (fittedKey.current !== viewKey) {
+          if (viewport.current?.key === viewKey) {
+            map.moveCamera(viewport.current.camera);
+          } else if (hasBounds) {
+            map.fitBounds(bounds, 48);
+          }
+          if (hasBounds || viewport.current?.key === viewKey) fittedKey.current = viewKey;
         }
+        const idle = map.addListener("idle", () => {
+          if (fittedKey.current === viewKey) {
+            viewport.current = { key: viewKey, camera: { center: map.getCenter(), zoom: map.getZoom() } };
+          }
+        });
+        overlaysRef.current.push({ setMap: () => idle.remove() });
         setMapStatus("ready");
       } catch (error) {
         console.warn("[myQPMS FO] Google map unavailable.", error);
@@ -7032,7 +7107,12 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
     return () => {
       cancelled = true;
     };
-  }, [points, reconstructedGaps, selectedRoute]);
+  }, [points, reconstructedGaps, selectedRoute, dots, routeViewMode, viewKey, viewport]);
+
+  useEffect(() => () => {
+    overlaysRef.current.forEach((overlay) => overlay.setMap(null));
+    overlaysRef.current = [];
+  }, []);
 
   return (
     <div className="relative h-[340px] overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-inner">
@@ -7084,11 +7164,13 @@ function GoogleRouteMap({ officer, routeLogs, fromDate, toDate }) {
         <LegendDot color="bg-emerald-500" label="Start Day" />
         <LegendDot color="bg-blue-600" label="Site Visit" />
         <LegendDot color="bg-red-500" label="End Day" />
-        <RouteLegendLine color="#16a34a" label="Actual GPS" />
-        <RouteLegendLine color="#f97316" label="Estimated Route" dashed />
+        <LegendDot color="bg-green-600" label="Accepted GPS" />
+        <LegendDot color="bg-red-600" label="Rejected GPS" />
+        <RouteLegendLine color="#2563eb" label={selectedRoute.source === "raw_gps" ? "Actual GPS trail" : selectedRoute.label} />
+        <RouteLegendLine color="#f97316" label="Reconstructed gap" dashed />
         <RouteLegendLine color="#64748b" label="Route Unavailable" dotted />
         <p className="mt-2 text-[10px] font-bold uppercase text-slate-400">
-          {selectedRoute.label}
+          GPS trail checks only
         </p>
       </div>
     </div>
@@ -7279,6 +7361,7 @@ function FieldOfficerDetailsView({
     deepAfter: [],
     deepDocuments: [],
   });
+  const routeViewport = useRef(null);
   const [routeMapOpen, setRouteMapOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("activity");
   const [drillDownOpen, setDrillDownOpen] = useState(true);
@@ -8593,7 +8676,7 @@ function FieldOfficerDetailsView({
             </div>
             {routeMapOpen ? (
               <div className="mt-4">
-                <GoogleRouteMap officer={officer} routeLogs={routeLogs} fromDate={fromDate} toDate={toDate} />
+                <GoogleRouteMap viewport={routeViewport} officer={officer} routeLogs={routeLogs} fromDate={fromDate} toDate={toDate} />
               </div>
             ) : null}
           </section>
@@ -10527,7 +10610,7 @@ function FieldOfficerDetailsView({
                 </div>
               ))}
             </div>
-            {routeMapOpen ? <div className="mt-4"><GoogleRouteMap officer={officer} routeLogs={routeLogs} fromDate={fromDate} toDate={toDate} /></div> : null}
+            {routeMapOpen ? <div className="mt-4"><GoogleRouteMap viewport={routeViewport} officer={officer} routeLogs={routeLogs} fromDate={fromDate} toDate={toDate} /></div> : null}
           </section>
         </div>
       ) : null}
