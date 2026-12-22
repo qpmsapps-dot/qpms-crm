@@ -1,0 +1,30 @@
+name: Gurukulam Dev pilot release validation
+on:
+  pull_request:
+    paths:
+      - 'backend/routes/gurukulamTicketRoutes.js'
+      - 'backend/tests/gurukulamApprovedFoRoutes.test.mjs'
+      - 'supabase/proposals/ap_gurukulam*'
+      - 'src/**'
+      - 'tests/gurukulam*'
+      - '.github/workflows/gurukulam-dev-pilot-validation.yml'
+  workflow_dispatch:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: backend
+      - run: node --test tests/gurukulamFoDutyTracking.test.js tests/gurukulamFoTrackingWeb.test.js tests/gurukulamLiveDemoChecklist.test.js tests/gurukulamChecklistCalendar.test.js
+      - run: node --test tests/gurukulamApprovedFoRoutes.test.mjs
+        working-directory: backend
+      - run: npm run build
