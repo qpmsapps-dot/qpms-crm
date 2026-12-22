@@ -44,6 +44,7 @@ import { isDemoUser } from '../utils/demoAccess.js';
 import { useHospitalTicketAccess } from '../hooks/useHospitalTicketAccess.js';
 import { standalonePilotTicketsPath, useStandalonePilotTicketsAccess } from '../hooks/useStandalonePilotTicketsAccess.js';
 import { gurukulamQueuePath, isGurukulamHeadOffice, useGurukulamHeadOfficeAccess } from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
+import { gurukulamFoTrackingPath } from '../utils/gurukulamFoTracking.js';
 import Logo from './Logo.jsx';
 
 const TEMPORARILY_HIDDEN_NAV_ROUTES = new Set([
@@ -281,7 +282,7 @@ function navLabelForRole(item, user) {
   return 'Commercial Review';
 }
 
-export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCollapse }) {
+export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCollapse, gurukulamTrackingAllowed = false }) {
   const { user } = useAuth();
   const gurukulamOnly = isGurukulamHeadOffice(user);
   const gurukulamAccess = useGurukulamHeadOfficeAccess();
@@ -379,9 +380,13 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
         && canAccessNavRoute(user, routePath);
     }),
   })).filter((group) => group.items.length);
-  if (gurukulamAccess && (gurukulamOnly || !platformAdmin)) visibleNavGroups.push({
+  const showHeadOfficeTickets = gurukulamAccess && (gurukulamOnly || !platformAdmin);
+  if (showHeadOfficeTickets || gurukulamTrackingAllowed) visibleNavGroups.push({
     title: 'AP Gurukulam',
-    items: [{ label: 'Head Office Tickets', to: gurukulamQueuePath, icon: TicketCheck, matchPrefix: true }],
+    items: [
+      ...(showHeadOfficeTickets ? [{ label: 'Head Office Tickets', to: gurukulamQueuePath, icon: TicketCheck, matchPrefix: true }] : []),
+      ...(gurukulamTrackingAllowed ? [{ label: 'Gurukulam FO Tracking', to: gurukulamFoTrackingPath, icon: MapPinned }] : []),
+    ],
   });
 
   const visibleNavItems = visibleNavGroups.flatMap((group) => group.items);
