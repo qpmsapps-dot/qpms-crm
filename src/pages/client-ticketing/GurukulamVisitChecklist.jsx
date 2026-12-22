@@ -13,10 +13,11 @@ const answers = {yes: 'Yes', no: 'No', not_applicable: 'Not applicable'};
 const demoSchool = {code: sampleVisit.school_code, name: sampleVisit.school};
 const formatTime = (value) => value && Number.isFinite(Date.parse(value)) ? localTime.format(new Date(value)) + ' IST' : '—';
 
-function checklistLink(month, school, visitId) {
+function checklistLink(month, school, visitId, demo = false) {
   const query = new URLSearchParams({month});
   if (school) query.set('school', school);
   if (visitId) query.set('visit', visitId);
+  if (demo) query.set('demo','1');
   return gurukulamChecklistPath + '&' + query;
 }
 
@@ -58,7 +59,7 @@ function VisitCard({visit, demo, month, schoolCode}) {
       {summary.issues.length > 3 ? ' +' + (summary.issues.length - 3) + ' more' : ''}
     </p>}
     <div className="mt-4 flex flex-wrap gap-2">
-      <Link className={actionStyle} to={checklistLink(month, schoolCode, visit.id)}>View checklist</Link>
+      <Link className={actionStyle} to={checklistLink(month, schoolCode, visit.id, demo)}>View checklist</Link>
       <MapLink visit={visit} demo={demo} />
     </div>
   </article>;
@@ -67,7 +68,7 @@ function VisitCard({visit, demo, month, schoolCode}) {
 function VisitDetail({visit, demo, month, schoolCode}) {
   const summary = checklistVisitSummary(visit);
   return <section className="gk-card p-5">
-    <Link to={checklistLink(month, schoolCode)} className="text-sm font-semibold text-blue-700 underline">← Back to school visits</Link>
+    <Link to={checklistLink(month, schoolCode, undefined, demo)} className="text-sm font-semibold text-blue-700 underline">← Back to school visits</Link>
     <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-lg font-bold text-slate-900">Checklist answers</h2>
         <p className="text-sm text-slate-700">{formatTime(visit.submitted_at)} · {visit.officer}</p></div>
@@ -156,7 +157,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
   return <section className="gk-page">
     <header className="flex flex-wrap items-start justify-between gap-4 pb-4">
       <div>
-        {schoolCode && <Link to={checklistLink(month)} className="font-semibold text-blue-700 underline">← All schools</Link>}
+        {schoolCode && <Link to={checklistLink(month, undefined, undefined, previewOnly)} className="font-semibold text-blue-700 underline">← All schools</Link>}
         <h1 className="text-2xl font-bold text-slate-900">{school?.name || 'Gurukulam Checklist'}</h1>
         <p className="text-sm text-slate-600">{schoolCode ? 'Submitted checklists for the selected month' : 'Select a school to see its day-wise checklists.'}</p>
       </div>
@@ -169,7 +170,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
       </div>
     </header>
     {previewOnly && <p role="status" className="gk-card mb-4 p-4">
-      <strong>DEMO ONLY:</strong> Real FO submissions are off. Maple Grove includes a fictional sample pin and mobile demo submissions. Mobile demo submissions do not capture GPS or record actual school visits.
+      <strong>DEMO ONLY:</strong> This view contains demonstration data only. Maple Grove includes a fictional sample pin and mobile demo submissions. Mobile demo submissions do not capture GPS or record actual school visits.
     </p>}
     {!current && <p role="status">Loading {schoolCode ? 'school checklists' : 'schools'}…</p>}
     {current?.error && <p role="alert" className="gk-error">{current.error}</p>}
@@ -182,13 +183,13 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
         {current?.data && <span className="text-sm">{displayedSchools.length} of {schools.length} schools</span>}
       </div>
       {previewOnly && <p className="gk-card mb-3 p-4"><Link className="font-semibold text-blue-700 underline"
-        to={checklistLink(month,demoSchool.code)}>{demoSchool.name}</Link> · Sample and demo submissions</p>}
+        to={checklistLink(month,demoSchool.code,undefined,true)}>{demoSchool.name}</Link> · Sample and demo submissions</p>}
       {current?.data && <div className="gk-card overflow-x-auto"><table className="min-w-full text-left text-sm">
         <caption className="sr-only">Gurukulam school roster</caption>
         <thead className="border-b"><tr>{['School','District',previewOnly ? 'Roster reference' : 'School code'].map((h) =>
           <th scope="col" key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
         <tbody>{displayedSchools.map((s) => <tr key={s.code} className="border-b">
-          <th scope="row" className="px-4 py-3"><Link to={checklistLink(month,s.code)}
+          <th scope="row" className="px-4 py-3"><Link to={checklistLink(month,s.code,undefined,previewOnly)}
             className="font-semibold text-blue-700 underline">{s.name}</Link></th>
           <td className="px-4 py-3">{s.district || '—'}</td><td className="px-4 py-3">{s.code}</td>
         </tr>)}</tbody>
@@ -198,7 +199,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
     {school && visitId && (chosenVisit ?
       <VisitDetail visit={chosenVisit} demo={previewOnly} month={month} schoolCode={schoolCode} /> :
       <section className="gk-card p-4"><p role="alert">This checklist was not found in the selected month.</p>
-        <Link className="font-semibold text-blue-700 underline" to={checklistLink(month, schoolCode)}>Back to school visits</Link>
+        <Link className="font-semibold text-blue-700 underline" to={checklistLink(month, schoolCode, undefined, previewOnly)}>Back to school visits</Link>
       </section>)}
     {school && !visitId && <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

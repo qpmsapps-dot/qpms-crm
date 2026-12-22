@@ -344,6 +344,6 @@ export default function GurukulamTicketingPage() {
   if (!access.allowed) return <p role="alert">AP Gurukulam ticketing is unavailable for this account.</p>;
   return <div className="gk-surface" key={user.id}>
     {ticketId ? <TicketDetail key={ticketId} ticketId={ticketId} /> :
-      isGurukulamChecklistView(pathname, search, user) ? <GurukulamVisitChecklist previewOnly={!gurukulamChecklistEnabled && isGurukulamChecklistMeetingDemo(user)} /> : <TicketQueue />}
+      isGurukulamChecklistView(pathname, search, user) ? <GurukulamVisitChecklist previewOnly={isGurukulamChecklistMeetingDemo(user) && (!gurukulamChecklistEnabled || new URLSearchParams(search).get('demo') === '1' || new URLSearchParams(search).get('school') === 'MAPLE-GROVE-DEMO')} /> : <TicketQueue />}
   </div>;
 }

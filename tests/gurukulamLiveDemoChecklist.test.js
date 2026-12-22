@@ -3,7 +3,8 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {PGlite} from '@electric-sql/pglite';
-import express from 'express';
+import {createRequire} from 'node:module';
+const express = createRequire(new URL('../backend/package.json', import.meta.url))('express');
 import {createGurukulamTicketRouter} from '../backend/routes/gurukulamTicketRoutes.js';
 
 const proposal=name=>readFile(new URL('../supabase/proposals/'+name+'.sql',import.meta.url),'utf8');
