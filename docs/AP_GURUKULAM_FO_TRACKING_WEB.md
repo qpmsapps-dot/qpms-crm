@@ -22,3 +22,5 @@ In a test deployment with synthetic authorized fixtures, enable the flag and ver
 2. Nagaraj still reaches Gurukulam Tickets and the existing Checklist, with no general workspace access added. MIS and Kishore retain their previous access; the tracking grant does not expand ticket or checklist permissions.
 3. Logged records are shown as Not started / On duty / Ended with actual timestamps where present; an open school visit has no checkout. Invalid or absent location is not replaced with a synthetic pin. Check the midnight IST date rollover, no-results, denied, and refresh/error states.
 4. Separately prove on a physical FO handset that school check-in opens the checklist and checkout locks edits. A successful dashboard render does not verify mobile collection or persistence.
+
+22 December: Added measured duty KM and GPS coverage status to the authorised read-only table. Missing amounts are never shown as zero. Visit cards show whether the exact visit checklist was submitted; ended duties never imply checkout. Depends on the updated API review (#203). Still default off.
