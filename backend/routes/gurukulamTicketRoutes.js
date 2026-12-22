@@ -429,6 +429,7 @@ export function createGurukulamTicketRouter({
     if (action === 'close') {
       await invoke(req, 'get', { id });
       input.photo = await photoForStorage(req.body?.photo, true);
+      if (dutyTrackingEnabled && req.body?.resolution != null) input.resolution = requiredText(req.body.resolution, 'a closure note');
     }
     res.json({ ticket: await invoke(req, action, input) });
   });
