@@ -79,3 +79,9 @@ test('distance and checklist states preserve unavailable data instead of default
   assert.equal(zero.measured_km,0);
   assert.equal(readTrackingOfficers({officers:[{...officer,measured_km:-1}]})[0].measured_km,null);
 });
+test('an interrupted visit stays missing checkout after a day restart', () => {
+  const [row] = readTrackingOfficers({ officers: [{ id:'fo', name:'FO', status:'on_duty', restart_count:1, school_visits:[{id:'v',school:'School',checked_in_at:'2026-12-22T03:00:00Z',checked_out_at:null,interrupted_at:'2026-12-22T03:10:00Z'}]}] });
+  assert.equal(row.restart_count,1);
+  assert.equal(row.school_visits[0].checked_out_at,null);
+  assert.equal(row.school_visits[0].interrupted_at,'2026-12-22T03:10:00Z');
+});
