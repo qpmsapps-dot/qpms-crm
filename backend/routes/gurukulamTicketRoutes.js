@@ -173,6 +173,13 @@ export function createGurukulamTicketRouter({
   });
 
   async function invoke(request, operation, input = {}) {
+    if (dutyTrackingEnabled && request.params.surface === 'fo' && ['list','get','close'].includes(operation)) {
+      const result=await serviceClient.rpc('gurukulam_tracked_fo_ticket_api',{
+        p_actor:request.gurukulamActorId,p_action:operation,p_input:{...input,pilot_school:pilotSchool??null,
+          ...(adminDemo && pilotSchool && {admin_demo:true})},
+      });
+      return ticketData(result,operation);
+    }
     const { data, error } = request.gurukulamDeviceSession
       ? await serviceClient.rpc('gurukulam_device_ticket_api', {
         pilot_school: pilotSchool, session_digest: hashToken(request.gurukulamDeviceSession), operation, input,
@@ -216,6 +223,16 @@ export function createGurukulamTicketRouter({
   router.post('/head-office/fo-tracking/verify-site', (req, res) =>
     invokeDutyTracking(req, res, 'head-office', 'verify-site', {school_code: req.body?.school_code}));
   router.get('/fo/duty-tracking', (req, res) => invokeDutyTracking(req, res, 'fo', 'status'));
+  router.get('/fo/duty-tracking/history', (req, res) => invokeDutyTracking(req, res, 'fo', 'history'));
+  async function selfProfilePhoto(req,res,save) {
+    res.set('Cache-Control','private, no-store');
+    if (!dutyTrackingEnabled) return res.status(404).json({message:'Gurukulam FO tracking is not enabled.'});
+    const p_photo=save ? await photoForStorage(req.body?.photo,true) : null;
+    const result=await serviceClient.rpc('gurukulam_fo_profile_photo',{p_actor:req.gurukulamActorId,p_photo});
+    return res.json(ticketData(result,'fo-profile-photo'));
+  }
+  router.get('/fo/profile-photo',(req,res)=>selfProfilePhoto(req,res,false));
+  router.post('/fo/profile-photo',(req,res)=>selfProfilePhoto(req,res,true));
   for (const action of ['start-day','location','register-site','check-in','check-out','end-day']) {
     router.post('/fo/duty-tracking/' + action, (req, res) => {
       const {latitude,longitude,accuracy_m,captured_at_ms,mocked,school_code,visit_id} = req.body ?? {};
@@ -385,6 +402,7 @@ export function createGurukulamTicketRouter({
     if (action === 'close') {
       await invoke(req, 'get', { id });
       input.photo = await photoForStorage(req.body?.photo, true);
+      if (dutyTrackingEnabled && req.body?.resolution != null) input.resolution=requiredText(req.body.resolution,'a closure note');
     }
     res.json({ ticket: await invoke(req, action, input) });
   });
