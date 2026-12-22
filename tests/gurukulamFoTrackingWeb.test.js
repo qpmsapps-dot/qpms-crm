@@ -63,3 +63,19 @@ test('only the tracking path uses the separate verified ACL and exposes no opera
   assert.match(page, /authenticatedApiRequest\(\{ url: gurukulamFoTrackingApi/);
   assert.doesNotMatch(page, /method:|navigator\.geolocation|localStorage/);
 });
+
+test('distance and checklist states preserve unavailable data instead of defaulting to zero', () => {
+  const officer={id:'fo',name:'Synthetic FO',status:'ended',school_visits:[{
+    id:'v',school:'Synthetic School',checked_in_at:'2026-12-21T04:00:00Z',checklist_submitted:false
+  }]};
+  const [missing]=readTrackingOfficers({officers:[officer]});
+  assert.equal(missing.measured_km,null);
+  assert.equal(missing.distance_status,'pending');
+  assert.equal(missing.school_visits[0].checklist_submitted,false);
+  const [partial]=readTrackingOfficers({officers:[{...officer,measured_km:19.6,distance_status:'partial'}]});
+  assert.equal(partial.measured_km,19.6);
+  assert.equal(partial.distance_status,'partial');
+  const [zero]=readTrackingOfficers({officers:[{...officer,measured_km:0,distance_status:'measured'}]});
+  assert.equal(zero.measured_km,0);
+  assert.equal(readTrackingOfficers({officers:[{...officer,measured_km:-1}]})[0].measured_km,null);
+});
