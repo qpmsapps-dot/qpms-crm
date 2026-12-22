@@ -30,6 +30,7 @@ import StoreMaster from '../pages/StoreMaster.jsx';
 import HospitalTicketRouteGuard from '../components/hospital-ticketing/HospitalTicketRouteGuard.jsx';
 import NimsTicketingPage, { LegacyHospitalTicketsRedirect } from '../pages/hospital-ticketing/NimsTicketingPage.jsx';
 import GurukulamTicketingPage from '../pages/client-ticketing/GurukulamTicketingPage.jsx';
+import GurukulamFoTrackingPage from '../pages/client-ticketing/GurukulamFoTrackingPage.jsx';
 import RetailLoadingOverlay from '../components/reliance-retail/RetailLoadingOverlay.jsx';
 import DeepCleaning from '../pages/DeepCleaning.jsx';
 import UserManagement from '../pages/settings/UserManagement.jsx';
@@ -137,6 +138,7 @@ const productionRoutes = [
           { path: 'hospital-ticketing', element: <Navigate to="/hospital-ticketing/nims/qpms" replace /> },
           { path: 'hospital-ticketing/gurukulam', element: <GurukulamTicketingPage /> },
           { path: 'hospital-ticketing/gurukulam/tickets/:ticketId', element: <GurukulamTicketingPage /> },
+          { path: 'hospital-ticketing/gurukulam/fo-tracking', element: <GurukulamFoTrackingPage /> },
           { path: 'hospital-ticketing/nims', element: <Navigate to="/hospital-ticketing/nims/qpms" replace /> },
           { path: 'hospital-ticketing/nims/qpms', element: <HospitalTicketRouteGuard><NimsTicketingPage /></HospitalTicketRouteGuard> },
           { path: 'hospital-ticketing/nims/client', element: <HospitalTicketRouteGuard><NimsTicketingPage /></HospitalTicketRouteGuard> },
