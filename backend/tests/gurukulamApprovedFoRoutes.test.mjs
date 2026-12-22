@@ -25,11 +25,15 @@ test('Gurukulam approved FO routes are authenticated, default off, and use verif
  };
  const off=await serve(false);
  assert.equal((await off('/fo/duty-tracking/history')).status,404);
+ assert.equal((await off('/fo/duty-tracking/restart-day',{})).status,404);
  assert.equal((await off('/fo/profile-photo')).status,404);
  assert.equal(calls.length,0);
  const on=await serve(true);
  assert.equal((await on('/fo/profile-photo',undefined,false)).status,401);
  assert.equal(calls.length,0);
+ assert.equal((await on('/fo/duty-tracking/restart-day',{latitude:17.6,longitude:83.2,accuracy_m:10,mocked:false,captured_at_ms:1234567890123})).status,200);
+ assert.equal(calls.at(-1)[1].p_action,'restart-day');
+ assert.equal(calls.at(-1)[1].p_actor,actor);
  assert.equal((await on('/fo/duty-tracking/history')).status,200);
  assert.deepEqual(calls.at(-1),['gurukulam_fo_duty_tracking',{p_actor:actor,p_surface:'fo',p_action:'history',p_input:{}}]);
  assert.equal((await on('/fo/profile-photo')).status,200);

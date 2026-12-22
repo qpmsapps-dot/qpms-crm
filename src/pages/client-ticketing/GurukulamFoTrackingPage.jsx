@@ -28,8 +28,8 @@ function VisitHistory({ officer }) {
     <ul>{officer.school_visits.map((visit) => <li key={visit.id}>
       <div className="gk-track-visit-title">
         <Building2 size={15} aria-hidden="true" /><strong>{visit.school}</strong>
-        <span className={'gk-track-badge gk-track-' + (visit.checked_out_at ? 'neutral' : 'duty')}>
-          {visit.checked_out_at ? 'Checked out' : officer.status==='ended' ? 'Missed checkout' : 'Checked in'}
+        <span className={'gk-track-badge gk-track-' + (visit.checked_out_at || visit.interrupted_at ? 'neutral' : 'duty')}>
+          {visit.checked_out_at ? 'Checked out' : visit.interrupted_at || officer.status==='ended' ? 'Missed checkout' : 'Checked in'}
         </span>
       </div>
       <dl>
@@ -57,6 +57,7 @@ function TrackingTable({ officers }) {
           </span>
           {officer.started_at && <div className="gk-track-meta">Start Day: {time(officer.started_at)}</div>}
           {officer.ended_at && <div className="gk-track-meta">End Day: {time(officer.ended_at)}</div>}
+          {officer.restart_count > 0 && <div className="gk-track-meta">Restarted {officer.restart_count} time(s) · daily KM retained</div>}
         </td>
         <td>
           {officer.status==='not_started' ? <span className="gk-track-muted">Not started</span> : <>

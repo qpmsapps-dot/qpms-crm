@@ -19,7 +19,7 @@ test('Gurukulam duty, geofenced school visits and checklist gates are isolated a
     );
     grant select on public.profiles to service_role;
   `);
-  for(const name of ['ap_gurukulam_ticketing','ap_gurukulam_visit_checklist','ap_gurukulam_visit_checklist_template_v1','ap_gurukulam_fo_duty_tracking']){
+  for(const name of ['ap_gurukulam_ticketing','ap_gurukulam_visit_checklist','ap_gurukulam_visit_checklist_template_v1','ap_gurukulam_fo_duty_tracking','ap_gurukulam_fo_duty_restart']){
     if(name==='ap_gurukulam_visit_checklist') await db.exec('alter table gurukulam.head_office add column tickets_only_web boolean not null default false');
     if(name==='ap_gurukulam_fo_duty_tracking') await db.exec("alter table gurukulam.tickets add column requester_review_required_at timestamptz, add column requester_confirmed_at timestamptz");
     await db.exec(await proposal(name));
@@ -63,6 +63,7 @@ test('Gurukulam duty, geofenced school visits and checklist gates are isolated a
   await db.query("update gurukulam.tickets set requester_confirmed_at=now() where id=$1",[ticketId]);
   assert.equal((await trackedTicket(fo[1],'get',{id:ticketId})).awaiting_confirmation,false);
   await assert.rejects(run(fo[1],'fo','register-site',{...gps(),school_code:'SCHOOL-A'}),{code:'PT409'});
+  await assert.rejects(run(fo[1],'fo','restart-day',gps()),{code:'PT409'});
   assert.deepEqual((await run(fo[1],'fo','status')).schools.map(s=>s.code),['SCHOOL-A']);
   await assert.rejects(run(other[1],'fo','start-day',gps()),{code:'PT403'});
   await assert.rejects(run(fo[1],'fo','location',gps()),{code:'PT409'});
@@ -162,6 +163,39 @@ test('Gurukulam duty, geofenced school visits and checklist gates are isolated a
   assert.equal((await db.query('select count(*)::int as n from gurukulam.fo_tracking_samples')).rows[0].n,countBefore);
   assert.equal(monitored.school_visits.find(v=>v.id===second).checked_out_at,null);
   assert.equal(report.officers.find(o=>o.id===other[0]).last_location,null);
+  // A deliberate pause creates a fresh anchor, not a travelled segment.
+  const endedStatus=await run(fo[1],'fo','status');
+  assert.equal(endedStatus.duty.restart_allowed,true);
+  const originalStart=endedStatus.duty.started_at, kmBefore=endedStatus.duty.measured_km;
+  await new Promise(r=>setTimeout(r,30));
+  await assert.rejects(run(other[1],'fo','restart-day',gps()),{code:'PT403'});
+  await assert.rejects(run(fo[1],'fo','restart-day',{...gps(),mocked:true}),{code:'PT400'});
+  const resumed=await run(fo[1],'fo','restart-day',{...gps(),latitude:18.6,longitude:84.2});
+  assert.equal(resumed.duty.id,started.duty.id);
+  assert.equal(resumed.duty.started_at,originalStart);
+  assert.equal(resumed.duty.status,'on_duty');
+  assert.equal(resumed.duty.restart_count,1);
+  assert.equal(resumed.duty.measured_km,kmBefore);
+  assert.equal(resumed.open_visit,null);
+  assert.equal((await db.query("select count(*)::int n from gurukulam.fo_tracking_day_restarts")).rows[0].n,1);
+  const lastSample=(await db.query("select segment_m,gap from gurukulam.fo_tracking_samples order by recorded_at desc limit 1")).rows[0];
+  assert.equal(lastSample.segment_m,null);
+  assert.equal(lastSample.gap,false);
+  const afterRestart=await run(viewer[1],'head-office','list',{date});
+  const row=afterRestart.officers.find(o=>o.id===fo[0]);
+  assert.equal(row.restart_count,1);
+  assert.ok(row.school_visits.find(v=>v.id===second).interrupted_at);
+  assert.equal(row.school_visits.find(v=>v.id===second).checked_out_at,null);
+  assert.equal(row.school_visits.find(v=>v.id===visit).checklist_submitted,true);
+  await assert.rejects(checklist('form'),{code:'PT409'});
+  assert.equal((await run(fo[1],'fo','restart-day',gps())).duty.restart_count,1);
+  await new Promise(r=>setTimeout(r,20));
+  const newVisit=(await run(fo[1],'fo','check-in',{...gps(),school_code:'SCHOOL-A'})).open_visit.id;
+  assert.notEqual(newVisit,second);
+  await assert.rejects(checklist('submit',{...submission,visit_id:second}),{code:'PT409'});
+  await run(fo[1],'fo','end-day');
+  await assert.rejects(run(fo[1],'fo','location',gps()),{code:'PT409'});
+
   assert.deepEqual(await run(viewer[1],'head-office','pending-sites'),{sites:[]});
   await db.exec("reset role; update gurukulam.fo_tracking_officers set expires_at=now()-interval '1 second'; set role service_role");
   await assert.rejects(run(fo[1],'fo','status'),{code:'PT403'});

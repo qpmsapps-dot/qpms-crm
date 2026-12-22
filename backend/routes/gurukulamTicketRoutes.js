@@ -234,7 +234,7 @@ export function createGurukulamTicketRouter({
   }
   router.get('/fo/profile-photo',(req,res)=>selfProfilePhoto(req,res,false));
   router.post('/fo/profile-photo',(req,res)=>selfProfilePhoto(req,res,true));
-  for (const action of ['start-day','location','register-site','check-in','check-out','end-day']) {
+  for (const action of ['start-day','restart-day','location','register-site','check-in','check-out','end-day']) {
     router.post('/fo/duty-tracking/' + action, (req, res) => {
       const {latitude,longitude,accuracy_m,captured_at_ms,mocked,school_code,visit_id} = req.body ?? {};
       return invokeDutyTracking(req, res, 'fo', action, action === 'end-day' ? {} :

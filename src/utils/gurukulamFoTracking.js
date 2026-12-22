@@ -49,12 +49,14 @@ export function readTrackingOfficers(data) {
         throw new Error('Invalid school visit record.');
       }
       return { ...visit, checked_out_at: visit.checked_out_at ?? null,
+        interrupted_at: validTimestamp(visit.interrupted_at) ? visit.interrupted_at : null,
         checklist_submitted: typeof visit.checklist_submitted==='boolean' ? visit.checklist_submitted : null };
     }).sort((left, right) => Date.parse(right.checked_in_at) - Date.parse(left.checked_in_at));
     return {
       id: officer.id,
       name: officer.name,
       status: officer.status,
+      restart_count: Number.isSafeInteger(officer.restart_count) && officer.restart_count>=0 ? officer.restart_count : 0,
       tracking_enabled: officer.tracking_enabled === true,
       started_at: validTimestamp(officer.started_at) ? officer.started_at : null,
       ended_at: validTimestamp(officer.ended_at) ? officer.ended_at : null,
