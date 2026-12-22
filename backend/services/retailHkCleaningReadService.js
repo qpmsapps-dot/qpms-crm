@@ -12,7 +12,7 @@ const completed = value => ['submitted','completed'].includes(String(value||'').
 const evidencePageSize = 200;
 
 async function reportSource(client,profile,access,input) {
-  if(access?.role!=='MIS_HK'||!profile?.id||!profile.auth_user_id)throw fail(403,'Verified HK MIS assignment required.');
+  if(!['MIS_HK','CENTRAL_MIS'].includes(access?.role)||!profile?.id||!profile.auth_user_id)throw fail(403,'Verified Retail MIS assignment required.');
   assertRetailMis(access,'cleaning');
   const state=input.state?retailMisState(input.state):null;
   if(input.state&&!state)throw fail(403,'Select an assigned region.');

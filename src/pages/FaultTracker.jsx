@@ -1526,8 +1526,9 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
   const userId = user?.id || '';
   const demoReadOnly = isReadOnlyUser(user);
   const canSwitchView = !mepcMis && isAdminDeveloperUser(user);
-  const canImport = !mepcMis && !retailScope && isAdminDeveloperUser(user);
-  const isStateRestricted = isCoordinatorMisUser(user) && !canSwitchView;
+  const centralMis = mepcMis && (user?.rawRole||user?.role)==='CENTRAL_MIS';
+  const canImport = !demoReadOnly && (centralMis || (!mepcMis && !retailScope && isAdminDeveloperUser(user)));
+  const isStateRestricted = !centralMis && isCoordinatorMisUser(user) && !canSwitchView;
   const mappedUserState = useMemo(() => groupedStateFromUser(user), [user]);
   const viewMode = mepcMis ? 'Project Coordinator / MIS View' : canSwitchView ? (manualViewMode || defaultFaultTrackerView(user)) : defaultFaultTrackerView(user);
   const pcState = mepcMis && mepcStates.length === 1 ? mepcStates[0] : isStateRestricted ? mappedUserState : filters.groupedState;
@@ -1566,7 +1567,7 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
     try {
       if (mepcMis) {
         const {result: access} = await faultTrackerApiRequest({url:'/api/reliance-retail/mis/access'});
-        if (access?.role !== 'MIS_MEPC' || access.active !== true || !access.states?.length) {
+        if (access?.role !== (centralMis?'CENTRAL_MIS':'MIS_MEPC') || access.active !== true || !access.states?.length) {
           throw Error('Active MEPC MIS assignment required.');
         }
         const {result: report} = await faultTrackerApiRequest({url:'/api/reliance-retail/mis/report/fault',params:{view:'coordinator'}});
@@ -1606,7 +1607,7 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
     } finally {
       setIsFaultTrackerLoading(false);
     }
-  }, [retailScope,includeInactiveStores,mepcMis]);
+  }, [retailScope,includeInactiveStores,mepcMis,centralMis]);
 
   useEffect(() => {
     if (!userId) return undefined;

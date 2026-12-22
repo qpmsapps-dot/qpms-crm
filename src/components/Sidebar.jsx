@@ -341,7 +341,12 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     'training-hk': { label: 'Training', icon: ListChecks },
     cleaning: { label: 'Deep Cleaning', icon: Sparkles },
   };
-  const authorizedNavGroups = misRole ? [{
+  const centralModules=['dashboard','attendance-hk','cleaning','training-hk','maintenance','thermography','fault','oos','manpower','stores'];
+  const centralNavItems=relianceRetailNavGroup.items.map((item,index)=>({...item,to:'/reliance-retail/mis/'+centralModules[index],...(centralModules[index]==='oos'?{disabledReason:'Under development'}:{}),...(centralModules[index]==='attendance-hk'||centralModules[index]==='training-hk'?{matchPrefix:false}: {})}));
+  const authorizedNavGroups = misRole==='CENTRAL_MIS' ? [
+    {title:'Reliance Retail',items:centralNavItems.slice(0,7)},
+    {title:'Retail tools',items:centralNavItems.slice(7)}
+  ] : misRole ? [{
     title: misRole === 'MIS_HK' ? 'Reliance Retail' : RETAIL_MIS_ROLES[misRole],
     items: RETAIL_MIS_MODULES[misRole].map(module => ({
       label: misRole === 'MIS_HK' ? hkMisNavigation[module]?.label || module : module.replaceAll('-', ' '),

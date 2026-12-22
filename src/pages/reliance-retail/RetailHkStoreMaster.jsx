@@ -10,8 +10,8 @@ const format=value=>value==null?'—':Number(value).toLocaleString('en-IN',{mini
 const show=value=>value==null||value===''?'Not Available':String(value);
 const dateTime=value=>value?new Date(value).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST':'Not Available';
 const asInput=value=>value==null?'':String(value);
-export default function RetailHkStoreMaster(){
- usePageTitle('Store Master · HK-MIS');
+export default function RetailHkStoreMaster({centralMis=false}){
+ usePageTitle(centralMis?'Store Master · Central MIS':'Store Master · HK-MIS');
  const [data,setData]=useState(null),[filters,setFilters]=useState({state:'',q:'',format:'',status:'',aop:'',page:1}),[search,setSearch]=useState('');
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[editor,setEditor]=useState(null),[detail,setDetail]=useState(null),[refresh,setRefresh]=useState(0),[exporting,setExporting]=useState(false);
  const sequence=useRef(0);
@@ -29,8 +29,8 @@ export default function RetailHkStoreMaster(){
  async function details(row){setError('');try{setDetail(await api.details(row.id));}catch(e){setError(e.response?.data?.message||e.message);}}
  async function download(){setExporting(true);setError('');try{const rows=await api.export(filters);const {downloadHkStoreMaster}=await import('../../utils/retailHkStoreMasterExport.js');await downloadHkStoreMaster(rows);}catch(e){setError(e.response?.data?.message||e.message);}finally{setExporting(false);}}
  function saved(message){setEditor(null);setNotice(message);setLoading(true);setRefresh(v=>v+1);}
- return <section className="hk-store" aria-label="HK-MIS Store Master">
-  <header className="hk-store-header"><div><p>Reliance Retail · HK-MIS</p><h1>Store Master</h1><span>Authorized regions: {states.join(', ')||'Verifying assignment…'}</span></div><div className="hk-store-actions"><button disabled={!data||loading} onClick={()=>edit()}><Plus size={16}/>Add Store</button><button disabled={!data||loading||exporting} onClick={download}><Download size={16}/>{exporting?'Exporting…':'Export Excel'}</button></div></header>
+ return <section className="hk-store" aria-label={centralMis?"Central MIS Store Master":"HK-MIS Store Master"}>
+  <header className="hk-store-header"><div><p>Reliance Retail · {centralMis?"Central MIS":"HK-MIS"}</p><h1>Store Master</h1><span>Authorized regions: {states.join(', ')||'Verifying assignment…'}</span></div><div className="hk-store-actions"><button disabled={!data||loading} onClick={()=>edit()}><Plus size={16}/>Add Store</button><button disabled={!data||loading||exporting} onClick={download}><Download size={16}/>{exporting?'Exporting…':'Export Excel'}</button></div></header>
   {notice&&<p role="status" className="hk-store-notice">{notice}</p>}{error&&<p role="alert" className="hk-store-error">{error}<button onClick={()=>setRefresh(v=>v+1)}>Retry</button></p>}
   <div className="hk-store-cards">{[['Total Stores',summary.total],['Active Stores',summary.active],['Inactive Stores',summary.inactive],['HK AOP · active stores',format(summary.hk_aop)],['MEPC AOP · active stores',format(summary.mepc_aop)],['AOP Pending',summary.pending]].map(([label,value])=><article key={label}><span>{label}</span><strong>{value??'—'}</strong></article>)}</div>
   <p className="hk-store-context">Effective AOP on {today||'—'}. Pending counts each store once. No effective record: {summary.no_record??'—'} · HK unconfigured: {summary.hk_null??'—'} · MEPC unconfigured: {summary.mepc_null??'—'} · Both unconfigured: {summary.both_null??'—'}. Zero is configured.</p>

@@ -5399,7 +5399,17 @@ app.get('/api/fault-tracker/tickets', requireSupabaseJwtOrDemoApiRead, requireFa
   } catch(error) { respondFaultTrackerError(response,error); }
 });
 
-app.post('/api/fault-tracker/import', requireSupabaseJwtOrDemoApiRead, requireFaultTrackerManage, async (request, response) => {
+app.post('/api/fault-tracker/import', requireSupabaseJwtOrDemoApiRead, async (request,response,next)=>{
+ if(request.profile?.role!=='CENTRAL_MIS')return requireFaultTrackerManage(request,response,next);
+ try{
+  const p=request.profile;
+  if(p.auth_user_id!==request.authUser?.id||p.business!=='Reliance Retail'||p.is_active!==true||p.web_access_enabled!==true)return response.status(403).json({ok:false,message:'Verified Central MIS required.'});
+  const {data,error}=await requireServiceRoleSupabase().rpc('rpc_retail_mis_access',{p_actor:p.id,p_auth:request.authUser.id});
+  if(error)return response.status(503).json({ok:false,message:'Retail assignment could not be verified.'});
+  if(data?.role!=='CENTRAL_MIS'||data.active!==true)return response.status(403).json({ok:false,message:'Verified Central MIS assignment required.'});
+  next();
+ }catch(error){respondFaultTrackerError(response,error);}
+}, async (request, response) => {
   try {
     const client = requireServiceRoleSupabase();
     console.log('[Fault Tracker] import route hit', {
