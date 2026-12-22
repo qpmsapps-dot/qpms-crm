@@ -109,17 +109,16 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
   const requestKey = JSON.stringify([previewOnly, schoolCode, month, refresh]);
   const current = response?.key === requestKey ? response : null;
   useEffect(() => {
-    if (demoVisit) return undefined;
     const controller = new AbortController();
-    const q = new URLSearchParams({mode: previewOnly ? 'demo' : 'live'});
+    const q = new URLSearchParams({mode: demoVisit ? 'demo-visits' : previewOnly ? 'demo' : 'live'});
     if (schoolCode && !previewOnly) {
       q.set('school_code', schoolCode);
       q.set('month', month);
     }
     async function load() {
       const {data} = await authenticatedApiRequest({url: api + '?' + q, signal: controller.signal});
-      if (schoolCode && !previewOnly && !Array.isArray(data?.submissions)) throw new Error('Invalid visit response.');
-      if ((!schoolCode || previewOnly) && !Array.isArray(data?.schools)) throw new Error('Invalid school response.');
+      if ((demoVisit || (schoolCode && !previewOnly)) && !Array.isArray(data?.submissions)) throw new Error('Invalid visit response.');
+      if (!demoVisit && (!schoolCode || previewOnly) && !Array.isArray(data?.schools)) throw new Error('Invalid school response.');
       if (schoolCode && !previewOnly && data.has_more) {
         data.submissions = [...data.submissions];
         for (let offset = 50; ; offset += 50) {
@@ -141,7 +140,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
   const schools = current?.data?.schools || [];
   const school = demoVisit ? demoSchool : previewOnly
     ? schools.find((s) => s.code === schoolCode) : current?.data?.school;
-  const visits = demoVisit ? [sampleVisit] : current?.data?.submissions || [];
+  const visits = demoVisit ? [sampleVisit,...(current?.data?.submissions || [])] : current?.data?.submissions || [];
   const submissions = checklistSubmittedVisits(month, visits);
   const chosenVisit = visitId ? submissions.find((visit) => visit.id === visitId) : null;
   const displayedSchools = schools.filter((s) =>
@@ -166,13 +165,13 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
           <input type="month" value={month} onChange={(event) => selectMonth(event.target.value)}
             className="ml-2 rounded-lg border border-slate-300 bg-white p-2" />
         </label>
-        {!demoVisit && <button className="gk-button" type="button" onClick={() => setRefresh((value) => value + 1)}>Refresh</button>}
+        <button className="gk-button" type="button" onClick={() => setRefresh((value) => value + 1)}>Refresh</button>
       </div>
     </header>
     {previewOnly && <p role="status" className="gk-card mb-4 p-4">
-      <strong>DEMO ONLY:</strong> Real FO submissions are off. Only Maple Grove has a fictional sample visit and Maps pin.
+      <strong>DEMO ONLY:</strong> Real FO submissions are off. Maple Grove includes a fictional sample pin and mobile demo submissions. Mobile demo submissions do not capture GPS or record actual school visits.
     </p>}
-    {!demoVisit && !current && <p role="status">Loading {schoolCode ? 'school checklists' : 'schools'}…</p>}
+    {!current && <p role="status">Loading {schoolCode ? 'school checklists' : 'schools'}…</p>}
     {current?.error && <p role="alert" className="gk-error">{current.error}</p>}
     {!schoolCode && <>
       <div className="gk-card mb-4 flex flex-wrap items-center gap-3 p-4">
@@ -183,7 +182,7 @@ export default function GurukulamVisitChecklist({previewOnly = false}) {
         {current?.data && <span className="text-sm">{displayedSchools.length} of {schools.length} schools</span>}
       </div>
       {previewOnly && <p className="gk-card mb-3 p-4"><Link className="font-semibold text-blue-700 underline"
-        to={checklistLink(month,demoSchool.code)}>{demoSchool.name}</Link> · Sample visit</p>}
+        to={checklistLink(month,demoSchool.code)}>{demoSchool.name}</Link> · Sample and demo submissions</p>}
       {current?.data && <div className="gk-card overflow-x-auto"><table className="min-w-full text-left text-sm">
         <caption className="sr-only">Gurukulam school roster</caption>
         <thead className="border-b"><tr>{['School','District',previewOnly ? 'Roster reference' : 'School code'].map((h) =>

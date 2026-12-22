@@ -213,6 +213,25 @@ export function createGurukulamTicketRouter({
     return ticketData(result, 'visit-checklist:' + operation);
   }
 
+  async function invokeDemoChecklist(req,res,action,input={}) {
+    res.set('Cache-Control','private, no-store');
+    if (!adminDemo || !pilotSchool) return res.status(404).json({message:'Maple Grove checklist demo is disabled.'});
+    const result=await serviceClient.rpc('gurukulam_demo_checklist_submission',{
+      p_actor:req.gurukulamActorId,p_action:action,p_input:input,
+    });
+    return res.json(ticketData(result,'demo-checklist:'+action));
+  }
+  router.get('/fo/demo-checklist/access',(req,res)=>invokeDemoChecklist(req,res,'access'));
+  router.get('/fo/demo-checklist',(req,res)=>invokeDemoChecklist(req,res,'form'));
+  router.post('/fo/demo-checklist/check-in',(req,res)=>invokeDemoChecklist(req,res,'check-in'));
+  router.post('/fo/demo-checklist',(req,res)=>{
+    const {request_id,visit_id,version,answers,school_code}=req.body??{};
+    if (version!==1 || !answers || typeof answers!=='object' || Array.isArray(answers) || Object.keys(answers).length!==20
+      || Object.entries(answers).some(([k,v])=>! /^[a-z][a-z0-9_]{0,39}$/.test(k) || !['yes','no','not_applicable'].includes(v))
+      || (school_code!=null && school_code!=='MAPLE-GROVE-DEMO')) throw invalid('Complete all 20 Maple Grove demo checklist answers.');
+    return invokeDemoChecklist(req,res,'submit',{request_id:uuid(request_id,'Invalid demo request ID.'),visit_id:uuid(visit_id,'Check in before submitting.'),version,answers,school_code:'MAPLE-GROVE-DEMO'});
+  });
+
   router.get('/fo/visit-checklist', async (req, res) => {
     res.json(await invokeVisitChecklist(req, 'form'));
   });
@@ -245,6 +264,7 @@ export function createGurukulamTicketRouter({
   });
 
   router.get('/head-office/visit-checklist-dashboard', async (req, res) => {
+    if(req.query.mode==='demo-visits') return invokeDemoChecklist(req,res,'list');
     if (req.query.mode === 'demo') {
       const result = await serviceClient.rpc('gurukulam_checklist_demo_roster', {
         p_actor: req.gurukulamActorId,
@@ -320,6 +340,12 @@ export function createGurukulamTicketRouter({
     const offset = Number(req.query.offset ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483597) throw invalid('Invalid page.');
     const tickets = await invoke(req, 'list', { offset, unassigned: req.query.queue === 'unassigned' });
+    if (req.params.surface==='fo' && req.query.demo_only==='true') {
+      if (!adminDemo || !pilotSchool) return res.status(404).json({message:'Maple Grove demo is disabled.'});
+      const access=await serviceClient.rpc('gurukulam_demo_checklist_submission',{p_actor:req.gurukulamActorId,p_action:'access',p_input:{}});
+      ticketData(access,'demo-ticket-access');
+      return res.json({tickets:tickets.slice(0,50).filter(t=>t.school_code==='MAPLE-GROVE-DEMO'),has_more:tickets.length>50});
+    }
     res.json({ tickets: tickets.slice(0, 50), has_more: tickets.length > 50 });
   });
   router.get('/:surface/receipts/:requestId', async (req, res) => {
