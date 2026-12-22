@@ -1,13 +1,15 @@
 name: Gurukulam Dev pilot release validation
+permissions:
+  contents: read
 on:
   pull_request:
     paths:
-      - 'backend/routes/gurukulamTicketRoutes.js'
-      - 'backend/tests/gurukulamApprovedFoRoutes.test.mjs'
-      - 'supabase/proposals/ap_gurukulam*'
+      - '.github/**'
+      - 'backend/**'
       - 'src/**'
-      - 'tests/gurukulam*'
-      - '.github/workflows/gurukulam-dev-pilot-validation.yml'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
   workflow_dispatch:
 jobs:
   validate:
