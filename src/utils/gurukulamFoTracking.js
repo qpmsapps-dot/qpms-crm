@@ -48,7 +48,8 @@ export function readTrackingOfficers(data) {
           || Date.parse(visit.checked_out_at) < Date.parse(visit.checked_in_at)))) {
         throw new Error('Invalid school visit record.');
       }
-      return { ...visit, checked_out_at: visit.checked_out_at ?? null };
+      return { ...visit, checked_out_at: visit.checked_out_at ?? null,
+        checklist_submitted: typeof visit.checklist_submitted==='boolean' ? visit.checklist_submitted : null };
     }).sort((left, right) => Date.parse(right.checked_in_at) - Date.parse(left.checked_in_at));
     return {
       id: officer.id,
@@ -57,6 +58,8 @@ export function readTrackingOfficers(data) {
       started_at: validTimestamp(officer.started_at) ? officer.started_at : null,
       ended_at: validTimestamp(officer.ended_at) ? officer.ended_at : null,
       last_location: validTrackingLocation(officer.last_location) ? officer.last_location : null,
+      measured_km: Number.isFinite(officer.measured_km) && officer.measured_km>=0 ? officer.measured_km : null,
+      distance_status: ['measured','partial','pending'].includes(officer.distance_status) ? officer.distance_status : 'pending',
       school_visits: visits,
     };
   });
