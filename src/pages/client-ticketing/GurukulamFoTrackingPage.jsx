@@ -28,13 +28,14 @@ function VisitHistory({ officer }) {
       <div className="gk-track-visit-title">
         <Building2 size={15} aria-hidden="true" /><strong>{visit.school}</strong>
         <span className={'gk-track-badge gk-track-' + (visit.checked_out_at ? 'neutral' : 'duty')}>
-          {visit.checked_out_at ? 'Checked out' : 'Checked in'}
+          {visit.checked_out_at ? 'Checked out' : officer.status==='ended' ? 'Missed checkout' : 'Checked in'}
         </span>
       </div>
       <dl>
         <div><dt>Check in</dt><dd>{time(visit.checked_in_at)}</dd></div>
         <div><dt>Check out</dt><dd>{visit.checked_out_at ? time(visit.checked_out_at) : 'Not recorded'}</dd></div>
       </dl>
+      <div className="gk-track-meta">Checklist: {visit.checklist_submitted===true ? 'Submitted' : visit.checklist_submitted===false ? 'Not submitted' : 'Not verified'}</div>
     </li>)}</ul>
   </details>;
 }
@@ -45,7 +46,7 @@ function TrackingTable({ officers }) {
       <caption className="sr-only">Gurukulam Field Officer duty and school visits</caption>
       <thead><tr>
         <th scope="col">Field Officer</th><th scope="col">Duty status</th>
-        <th scope="col">Last reported location</th><th scope="col">School visits</th>
+        <th scope="col">Measured duty KM</th><th scope="col">Last reported location</th><th scope="col">School visits</th>
       </tr></thead>
       <tbody>{officers.map((officer) => <tr key={officer.id}>
         <th scope="row">{officer.name}</th>
@@ -55,6 +56,14 @@ function TrackingTable({ officers }) {
           </span>
           {officer.started_at && <div className="gk-track-meta">Start Day: {time(officer.started_at)}</div>}
           {officer.ended_at && <div className="gk-track-meta">End Day: {time(officer.ended_at)}</div>}
+        </td>
+        <td>
+          {officer.status==='not_started' ? <span className="gk-track-muted">Not started</span> : <>
+            {officer.measured_km!==null && <strong>{officer.measured_km.toFixed(2)} km</strong>}
+            {officer.distance_status==='partial' && <div className="gk-track-meta">Incomplete GPS coverage</div>}
+            {officer.distance_status==='pending' && <div className="gk-track-meta">Distance unavailable / pending</div>}
+            {officer.distance_status==='measured' && officer.measured_km===null && <span className="gk-track-muted">Distance unavailable</span>}
+          </>}
         </td>
         <td>
           {officer.last_location ? <>
@@ -151,7 +160,7 @@ export default function GurukulamFoTrackingPage() {
           {officers.length ? 'No Field Officers match these filters.' : 'No Field Officers were returned for this date.'}
         </p>)}
       <p className="gk-track-footnote">
-        Location is the last recorded point, not a live position. A school checklist opens after check-in and stops accepting edits after checkout.
+        Location is the last recorded point, not a live position. Distance is measured during duty only; GPS gaps are not interpolated. Checkout requires a submitted checklist for the same visit.
       </p>
     </section>
   </div>;
