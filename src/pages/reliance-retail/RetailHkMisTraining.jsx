@@ -16,7 +16,7 @@ import { trainingOverview, trainingEvidenceState } from '../../utils/trainingVie
 import '../../components/reliance-retail/deepCleaningV2.css';
 import '../../components/reliance-retail/trainingV2.css';
 import '../../components/reliance-retail/mepcTrainingUploads.css';
-export default function RetailHkMisTraining({mepc=false,extra=null}) {
+export default function RetailHkMisTraining({mepc=false,extra=null,central=false}) {
   usePageTitle(mepc?'Reliance Retail MEPC Training':'Reliance Retail HK Training');
   const location = useLocation();
   const [entryScope] = useState(() => readRetailNavigation(location.state, 'training', indiaToday()));
@@ -153,7 +153,7 @@ export default function RetailHkMisTraining({mepc=false,extra=null}) {
     setFrom(today.slice(0, 7) + '-01');
     setTo(today);
   }
-  return <section className={'retail-report dc-v2 tv-v2 dc-layout' + (selected ? ' dc-with-drawer' : '')}><div className="dc-main"><header className="dc-page-header"><div><p className="dc-eyebrow">RELIANCE RETAIL / OPERATIONS</p><div className="dc-title"><GraduationCap size={38} /><div><h1>{mepc?'MEPC Training':'HK Training'}</h1><p>Monitor training sessions, attendance, topics and evidence across stores.</p></div></div></div><div className="dc-actions">{mepc&&<button type="button" className="mepc-primary" onClick={()=>document.getElementById("mepc-mis-training-uploads")?.scrollIntoView({behavior:"smooth",block:"start"})}>Upload Training Photos</button>}<button disabled={busy} onClick={() => {
+  return <section className={'retail-report dc-v2 tv-v2 dc-layout' + (selected ? ' dc-with-drawer' : '')}><div className="dc-main"><header className="dc-page-header"><div><p className="dc-eyebrow">RELIANCE RETAIL / OPERATIONS</p><div className="dc-title"><GraduationCap size={38} /><div><h1>{mepc?'MEPC Training':'HK Training'}</h1><p>Monitor training sessions, attendance, topics and evidence across stores.</p></div></div></div><div className="dc-actions">{(mepc||central)&&<button type="button" className="mepc-primary" onClick={()=>document.getElementById("mepc-mis-training-uploads")?.scrollIntoView({behavior:"smooth",block:"start"})}>Upload Training Photos</button>}<button disabled={busy} onClick={() => {
             resetView();
             setRefresh(v => v + 1);
           }}><RefreshCw size={14} />Refresh</button><TrainingExportControls rows={rows} hkReport={hkReport} snapshot={snapshot} filter={filter} query={query} from={from} to={to} disabled={busy || !!error || !hkReport}/></div></header>

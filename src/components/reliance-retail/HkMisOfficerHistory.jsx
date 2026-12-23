@@ -17,25 +17,25 @@ const field="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text
 const cell="border-b border-slate-100 px-2 py-2 text-left dark:border-slate-800";
 
 export default function HkMisOfficerHistory({officer,state,onClose,fullPage=false}) {
-  const today=indiaToday(),combined=state==="ap-combined";
+  const today=indiaToday(),combined=state==="ap-combined",all=state==="all";
   const [from,setFrom]=useState(today),[to,setTo]=useState(today);
   const [requested,setRequested]=useState({from:today,to:today});
   const [data,setData]=useState(null),[error,setError]=useState(""),[invalid,setInvalid]=useState("");
   const [tab,setTab]=useState("visits");
   useEffect(()=>{
     const abort=new AbortController();
-    const scope=combined?{map_scope:"ap-combined"}:{state};
+    const scope=all?{map_scope:"all"}:combined?{map_scope:"ap-combined"}:{state};
     authenticatedApiRequest({url,params:{...scope,employee_code:officer.employeeCode,...requested},signal:abort.signal})
       .then(({data:body})=>{
         if(abort.signal.aborted)return;
         const value=body?.result;
-        const scoped=combined?value?.state===null && value?.map_scope==="ap-combined":value?.state===state && value?.map_scope===null;
+        const scoped=all?value?.state===null&&value?.map_scope==="all":combined?value?.state===null && value?.map_scope==="ap-combined":value?.state===state && value?.map_scope===null;
         if(!scoped || value.employee_code!==officer.employeeCode || value.from!==requested.from ||
           value.to!==requested.to || !Array.isArray(value.days))throw Error("The selected officer's verified history is unavailable.");
         setData(value);setError("");
       }).catch(e=>{if(!abort.signal.aborted){setData(null);setError(e.response?.data?.message||e.message);}});
     return ()=>abort.abort();
-  },[combined,officer.employeeCode,requested,state]);
+  },[all,combined,officer.employeeCode,requested,state]);
   const applied=data?.from===requested.from && data?.to===requested.to?data:null;
   const days=applied?.days||[];
   const measured=days.filter(d=>num(d.actual_travel_km));

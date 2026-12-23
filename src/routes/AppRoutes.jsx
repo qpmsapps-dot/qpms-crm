@@ -1,6 +1,6 @@
 import { useAuth } from '../context/auth-context.js';
 import {isHkStandardView} from '../utils/retailHkMisStandardRoutes.js';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 import App from '../App.jsx';
 import MainLayout from '../layouts/MainLayout.jsx';
@@ -147,23 +147,23 @@ const productionRoutes = [
           { path: 'hospital-ticketing/nims/*', element: <Navigate to="/hospital-ticketing/nims/qpms" replace /> },
           { path: 'tickets', element: <HospitalTicketRouteGuard><LegacyHospitalTicketsRedirect /></HospitalTicketRouteGuard> },
           { path: 'tickets/:ticketId', element: <HospitalTicketRouteGuard><LegacyHospitalTicketsRedirect /></HospitalTicketRouteGuard> },
-          { path: 'fault-tracker', element: <FaultTracker /> },
+          { path: 'fault-tracker', element: <CentralMisAlias module="fault"><FaultTracker /></CentralMisAlias> },
           { path: 'deep-cleaning', element: <DeepCleaning /> },
-          { path: 'reliance-retail', element: <RetailDashboard /> },
+          { path: 'reliance-retail', element: <CentralMisAlias module="dashboard"><RetailDashboard /></CentralMisAlias> },
           { path: 'reliance-retail/mis/oos', element: <RetailOosWorkspace /> },
           { path: 'reliance-retail/mis/:module', element: <RetailMisWorkspace /> },
           { path: 'settings/retail-mis-access', element: <RetailMisAssignments /> },
-          { path: 'reliance-retail/store-master', element: <RetailStoreMaster /> },
-          { path: 'reliance-retail/deep-cleaning', element: <RetailScopedDeepCleaning /> },
+          { path: 'reliance-retail/store-master', element: <CentralMisAlias module="stores"><RetailStoreMaster /></CentralMisAlias> },
+          { path: 'reliance-retail/deep-cleaning', element: <CentralMisAlias module="cleaning"><RetailScopedDeepCleaning /></CentralMisAlias> },
           { path: 'reliance-retail/fault-tracker', element: <Navigate to="/fault-tracker" replace /> },
-          { path: 'reliance-retail/training', element: <RetailTraining /> },
-          { path: 'reliance-retail/operations', element: <RetailSharedOperationsRoute /> },
-          { path: 'reliance-retail/attendance', element: <RetailAttendance /> },
+          { path: 'reliance-retail/training', element: <CentralMisAlias module="training-hk"><RetailTraining /></CentralMisAlias> },
+          { path: 'reliance-retail/operations', element: <CentralMisAlias module="operations"><RetailSharedOperationsRoute /></CentralMisAlias> },
+          { path: 'reliance-retail/attendance', element: <CentralMisAlias module="attendance-hk"><RetailAttendance /></CentralMisAlias> },
           { path: 'reliance-retail/m-here-attendance', element: <Navigate to="/reliance-retail/attendance" replace /> },
           { path: 'reliance-retail/oos', element: <RetailOperationalTrackers kind="OOS" /> },
-          { path: 'reliance-retail/cmpm', element: <RetailOperations kind="maintenance" /> },
-          { path: 'reliance-retail/thermography', element: <RetailOperations kind="thermography" /> },
-          { path: 'reliance-retail/manpower', element: <RetailManpowerHistory /> },
+          { path: 'reliance-retail/cmpm', element: <CentralMisAlias module="maintenance"><RetailOperations kind="maintenance" /></CentralMisAlias> },
+          { path: 'reliance-retail/thermography', element: <CentralMisAlias module="thermography"><RetailOperations kind="thermography" /></CentralMisAlias> },
+          { path: 'reliance-retail/manpower', element: <CentralMisAlias module="manpower"><RetailManpowerHistory /></CentralMisAlias> },
           { path: 'assets', element: <AssetCenterPage /> },
           { path: 'tasks', element: <Tasks /> },
           {
@@ -198,4 +198,10 @@ export const router = createBrowserRouter(isTenderDemoModeEnabled() ? tenderDemo
 function RetailSharedOperationsRoute(){
  const {user}=useAuth();
  return isHkStandardView(user) ? <Suspense fallback={<RetailLoadingOverlay label="Loading Operations…" />}><HkMisOperationsPresence /></Suspense> : <Navigate to="/fo-activities" replace/>;
+}
+
+function CentralMisAlias({module,children}){
+ const {user}=useAuth();
+ const location=useLocation();
+ return (user?.rawRole||user?.role)==='CENTRAL_MIS'?<Navigate to={'/reliance-retail/mis/'+module} replace state={location.state}/>:children;
 }

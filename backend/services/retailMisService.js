@@ -31,8 +31,8 @@ export async function retailMisReport(client,profile,access,module,input={}){
  const requestedState=input.state?(stateLabel(input.state)==='KN'?'KA':stateLabel(input.state)):null;
  if(module.startsWith('attendance-')&&requestedState)assertRetailMis(access,module,requestedState);
  if(module.startsWith('attendance-')&&from!==(input.view==='daily'?to:to.slice(0,7)+'-01'))throw Object.assign(Error('Attendance targets require a month-start to cutoff reporting period.'),{statusCode:400});
- if(module==='training-mepc'&&input.view==='mis-records'){
-  if(access.role!=='MIS_MEPC'||profile.role!=='MIS_MEPC')throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});
+ if(['training-hk','training-mepc'].includes(module)&&input.view==='mis-records'){
+  if(!((access.role==='CENTRAL_MIS'&&profile.role==='CENTRAL_MIS')||(module==='training-mepc'&&access.role==='MIS_MEPC'&&profile.role==='MIS_MEPC')))throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});
   if(input.state)assertRetailMis(access,module,input.state);
   const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
   const allowed=new Set(access.states.map(retailMisState)),stores=result.stores;

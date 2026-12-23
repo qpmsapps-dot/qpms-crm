@@ -14,6 +14,8 @@ const ThermographyReports = lazy(() => import('../../components/reliance-retail/
 const RetailOperations = lazy(() => import('./RetailOperations.jsx'));
 const RetailAttendance = lazy(() => import('./RetailAttendance.jsx'));
 const RetailDashboard = lazy(() => import('./RetailDashboard.jsx'));
+const CentralOperations = lazy(() => import('../FOActivities.jsx').then(m=>({default:m.HkMisOperationsPresence})));
+const RetailManpowerHistory=lazy(()=>import('./RetailManpowerHistory.jsx'));
 const RetailHkMisWorkspace = lazy(() => import('./RetailHkMisWorkspace.jsx'));
 const RetailHkStoreMaster = lazy(() => import('./RetailHkStoreMaster.jsx'));
 const RetailMepcTrainingUploads = lazy(() => import('./RetailMepcTrainingUploads.jsx'));
@@ -29,6 +31,13 @@ export default function RetailMisWorkspace() {
  const location = useLocation();
  const {module}=useParams();
  const {user}=useAuth();
+ const central=(user?.rawRole||user?.role)==='CENTRAL_MIS';
+ if(central&&module==='dashboard')return <RetailDashboard centralMis key={user?.profileId||user?.id}/>;
+ if(central&&module==='operations')return <CentralOperations central/>;
+ if(central&&['attendance-hk','attendance-mepc'].includes(module))return <RetailAttendance centralMis/>;
+ if(central&&module==='maintenance')return <RetailOperations kind="maintenance" mepcMis/>;
+ if(central&&['training-hk','training-mepc'].includes(module))return <><nav className="flex gap-3 px-4 pt-3"><Link to="/reliance-retail/mis/training-hk">HK Training</Link><Link to="/reliance-retail/mis/training-mepc">MEPC Training</Link></nav><RetailHkMisTraining key={module} mepc={module==='training-mepc'} central extra={<RetailMepcTrainingUploads central mepc={module==='training-mepc'}/>}/></>;
+ if(central&&module==='manpower')return <RetailManpowerHistory/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='dashboard')return <RetailDashboard key={user?.profileId||user?.id} hkMis/>;
  if(['MIS_HK','CENTRAL_MIS'].includes(user?.rawRole||user?.role)&&module==='stores')return <RetailHkStoreMaster centralMis={(user?.rawRole||user?.role)==='CENTRAL_MIS'}/>;
  if(['MIS_HK','CENTRAL_MIS'].includes(user?.rawRole||user?.role)&&module==='cleaning')return <HkDeepCleaningEntry key={user?.profileId||user?.id} expectedRole={user?.rawRole||user?.role}/>;

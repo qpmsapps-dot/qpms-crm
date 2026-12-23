@@ -2,6 +2,9 @@ import { authenticatedApiRequest } from './api.js';
 const base = '/api/reliance-retail/attendance';
 async function request(config) { return (await authenticatedApiRequest(config)).data; }
 export const retailAttendanceApi = {
+  centralSummary: async params=>({report:(await request({url:'/api/reliance-retail/mis/central-standard/attendance',params})).result}),
+  centralEmployees: async params=>({rows:(await request({url:'/api/reliance-retail/mis/central-standard/attendance/employees',params})).result}),
+  centralExceptions: async params=>({report:(await request({url:'/api/reliance-retail/mis/central-standard/attendance/exceptions',params})).result}),
   history: params => request({ url: `${base}/history`, params }),
   mepcEmployees: async params=>({rows:(await request({url:'/api/reliance-retail/mis/mepc-standard/attendance/employees',params})).result}),
   mepcExceptions: async params=>({report:(await request({url:'/api/reliance-retail/mis/mepc-standard/attendance/exceptions',params})).result}),

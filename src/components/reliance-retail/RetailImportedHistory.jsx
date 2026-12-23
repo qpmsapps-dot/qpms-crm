@@ -23,7 +23,8 @@ const display=value=>{
 };
 export default function RetailImportedHistory({module,title,month='2026-10'}){
  const {user}=useAuth();
- const canRead=isPlatformAdmin(user);
+ const central=(user?.rawRole||user?.role)==='CENTRAL_MIS'&&['manpower_vacancy','shortage'].includes(module);
+ const canRead=isPlatformAdmin(user)||central;
  const [state,setState]=useState(''),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[match,setMatch]=useState('');
  const [page,setPage]=useState(1),[result,setResult]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
  const enabled=canRead&&month==='2026-10'&&Boolean(FIELDS[module]);
@@ -31,13 +32,13 @@ export default function RetailImportedHistory({module,title,month='2026-10'}){
   if(!enabled)return;
   let active=true;
   queueMicrotask(()=>{if(active){setLoading(true);setError('');setResult(null);}});
-  authenticatedApiRequest({url:'/api/reliance-retail/module-reports/ifms-history',
-   params:{module,month,state,q:search,match_status:match,page,limit:25}
-  }).then(r=>{if(active)setResult(r.data?.report||null);})
+  authenticatedApiRequest({url:central?'/api/reliance-retail/mis/central-standard/manpower':'/api/reliance-retail/module-reports/ifms-history',
+   params:{module,month,state,q:search,match_status:central?'':match,page,limit:25}
+  }).then(r=>{if(active)setResult((central?r.data?.result:r.data?.report)||null);})
    .catch(e=>{if(active)setError(e.response?.data?.message||'Unable to load historical Excel records.');})
    .finally(()=>{if(active)setLoading(false);});
   return()=>{active=false;};
- },[enabled,module,month,state,search,match,page]);
+ },[enabled,module,month,state,search,match,page,central]);
  if(!enabled)return null;
  const items=result?.rows||[];
  const fields=FIELDS[module]||[];

@@ -27,5 +27,5 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: backend
-      - run: node --test tests/centralMisPromotion.test.js tests/mepcFaultDashboard.test.js backend/tests/retailMisAccess.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/retailHkCleaningRead.test.js
+      - run: node --test tests/centralMisPromotion.test.js tests/mepcFaultDashboard.test.js backend/tests/retailMisAccess.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/retailHkCleaningRead.test.js backend/tests/retailCentralStandardService.test.js
       - run: npm run build

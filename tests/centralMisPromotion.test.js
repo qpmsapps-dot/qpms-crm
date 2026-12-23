@@ -27,12 +27,14 @@ COMMIT;
 const target='00000000-0000-4000-8000-000000000002',auth='00000000-0000-4000-8000-000000000003',admin='00000000-0000-4000-8000-000000000004',other='00000000-0000-4000-8000-000000000001';
 test('Central MIS scoped UI: all seven states, only Retail paths, explicit upload endpoint, no admin escape',()=>{
  const role='CENTRAL_MIS',access={active:true,role,states:['AP-1','AP-2','TN','PY','KA','KL','TG']},user={role,rawRole:role};
- for(const module of ['dashboard','attendance-hk','attendance-mepc','cleaning','training-hk','training-mepc','maintenance','thermography','fault','stores']){
+ for(const module of ['dashboard','operations','attendance-hk','attendance-mepc','cleaning','training-hk','training-mepc','maintenance','thermography','fault','stores']){
   assert.equal(canAccessRoute(user,'/reliance-retail/mis/'+module),true);
   for(const state of access.states)assert.equal(retailMisCan(access,module,state),true);
   assert.equal(retailMisCan(access,module,'MH'),false);
  }
  assert.equal(canAccessRoute(user,'/reliance-retail/mis/manpower'),true);
+ for(const path of ['/reliance-retail','/reliance-retail/operations','/reliance-retail/attendance','/reliance-retail/training','/reliance-retail/cmpm']) assert.equal(canAccessRoute(user,path),true);
+ assert.equal(canAccessRoute(user,'/fo-activities'),false);
  assert.equal(canAccessRoute({role:'MIS_HK'},'/reliance-retail/mis/manpower'),false);
  for(const path of ['/settings/user-management','/employees','/approvals','/hospital-ticketing','/dashboard'])assert.equal(canAccessRoute(user,path),false);
  assert.equal(retailMisApiAllowed(user,'/api/fault-tracker/import'),true);

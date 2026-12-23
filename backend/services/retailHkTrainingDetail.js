@@ -10,7 +10,7 @@ async function rows(request){
 }
 export async function retailHkTrainingDetail(client,profile,access,id,{mepc=false}={}){
  const role=mepc?'MIS_MEPC':'MIS_HK',module=mepc?'training-mepc':'training-hk',category=mepc?'technical_mep':'hk',trainingClass=mepc?'MEPC':'HK';
- if(access?.role!==role||!Array.isArray(access.states)||!access.states.length)throw fail(403,'Active HK MIS assignment required.');
+ if(![role,'CENTRAL_MIS'].includes(access?.role)||(access?.role==='CENTRAL_MIS'&&profile?.role!==access.role)||!Array.isArray(access.states)||!access.states.length)throw fail(403,'Active HK MIS assignment required.');
  assertRetailMis(access,module);
  if(!uuid.test(id))throw fail(400,'Select a valid Training session.');
  const pointer=(await rows(client.from('training_sessions').select('id,training_date').eq('id',id).limit(1)))[0];

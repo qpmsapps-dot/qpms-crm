@@ -11634,7 +11634,7 @@ function HkMisOfficerPanel({officer,onClose,onHistory}) {
   </section>;
 }
 
-function HkMisOfficerDetailsPage({officer,state,onBack}) {
+function HkMisOfficerDetailsPage({officer,state,onBack,central=false}) {
   const heading=useRef(null);
   useEffect(()=>{heading.current?.focus();},[]);
   return <section aria-label="Field officer detailed view" className="space-y-3">
@@ -11648,7 +11648,7 @@ function HkMisOfficerDetailsPage({officer,state,onBack}) {
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> HK MIS · View only</span>
+        <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> {central?"Central MIS":"HK MIS"} · View only</span>
         <button type="button" onClick={onBack} className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">
           <ChevronLeft className="h-4 w-4" /> Back to Operations
         </button>
@@ -11669,7 +11669,7 @@ function HkMisOfficerDetailsPage({officer,state,onBack}) {
   </section>;
 }
 
-export function HkMisOperationsPresence() {
+export function HkMisOperationsPresence({central=false} = {}) {
   usePageTitle("Operations");
   const { theme = "light" } = useOutletContext() ?? {};
   const [access, setAccess] = useState(null);
@@ -11684,33 +11684,34 @@ export function HkMisOperationsPresence() {
   const [mapCommand, setMapCommand] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const [verifiedRoute, setVerifiedRoute] = useState(null);
-  const apCombined = state==="ap-combined";
+  const apCombined = state==="ap-combined", allStates=central&&state==="all";
+  const [roleFilter,setRoleFilter]=useState("all");
   const hasBothAp = access?.states.includes("AP-1") && access.states.includes("AP-2");
   useEffect(() => {
     const abort = new AbortController();
     authenticatedApiRequest({url:`${HK_PRESENCE_API}/access`,signal:abort.signal}).then(({data})=>{
       if (abort.signal.aborted) return;
       const grants=data?.result;
-      if (grants?.active!==true || grants.role!=="MIS_HK" || !grants.modules?.includes("operations") ||
+      if (grants?.active!==true || grants.role!==(central?"CENTRAL_MIS":"MIS_HK") || !grants.modules?.includes("operations") ||
           !Array.isArray(grants.states) || !grants.states.length) throw Error("Operations access is unavailable.");
       setAccess(grants);
-      setState(grants.states.includes("AP-1") && grants.states.includes("AP-2") ? "ap-combined" : grants.states[0]);
+      setState(central?"all":grants.states.includes("AP-1") && grants.states.includes("AP-2") ? "ap-combined" : grants.states[0]);
       setLoadError("");
     }).catch(error=>{if(!abort.signal.aborted)setLoadError(error.response?.data?.message || error.message);});
     return ()=>abort.abort();
-  },[]);
+  },[central]);
   useEffect(() => {
-    if(!access || (apCombined ? !hasBothAp : !access.states.includes(state)))return;
+    if(!access || (!allStates && (apCombined ? !hasBothAp : !access.states.includes(state))))return;
     const abort = new AbortController();
     let pending=false;
     async function fetchPresence(){
       if(pending)return;
       pending=true;
       try{
-        const {data}=await authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations`,params:apCombined?{map_scope:"ap-combined"}:{state},signal:abort.signal});
+        const {data}=await authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations`,params:allStates?{map_scope:"all"}:apCombined?{map_scope:"ap-combined"}:{state},signal:abort.signal});
         if(abort.signal.aborted)return;
         const result=data?.result;
-        const scoped=apCombined
+        const scoped=allStates? result?.map_scope==="all" && access.states.length===result.states?.length && access.states.every(s=>result.states.includes(s)) : apCombined
           ? result?.map_scope==="ap-combined" && result.states?.length===2 && result.states.includes("AP-1") && result.states.includes("AP-2")
           : result?.states?.length===1 && result.states[0]===state;
         if(result?.read_only!==true || result.presence_only!==true || !scoped ||
@@ -11730,10 +11731,10 @@ export function HkMisOperationsPresence() {
       if(timer!==null)window.clearInterval(timer);
       document.removeEventListener("visibilitychange",refreshVisible);
     };
-  },[access,state,refresh,apCombined,hasBothAp]);
+  },[access,state,refresh,apCombined,hasBothAp,allStates]);
   const rows=report?.state===state?report.officers:HK_PRESENCE_EMPTY;
   const officers=useMemo(()=>rows.flatMap(row=>{
-    const allowed=apCombined?["AP-1","AP-2","AP-1 / AP-2"].includes(row?.state):row?.state===state;
+    const allowed=allStates?typeof row?.state==="string"&&row.state.split(" / ").every(s=>access?.states.includes(s)):apCombined?["AP-1","AP-2","AP-1 / AP-2"].includes(row?.state):row?.state===state;
     if(!allowed || typeof row.employee_code!=="string" || !row.employee_code)return [];
     const cur=typeof row.current_site==="string" ? row.current_site : "";
     const viewer=apCombined || row.viewer_details_allowed===true;
@@ -11743,7 +11744,7 @@ export function HkMisOperationsPresence() {
       ? normalizeCoordinates([row.latitude,row.longitude]) : null;
     return [{
       id:row.employee_code,employeeCode:row.employee_code,name:row.name,state:row.state,
-      designation:"Field Officer",
+      designation:central?(row.role||"Field Officer"):"Field Officer",
       presenceLabel:cur?"On Site Visit":gpsOnly&&point?"GPS active":row.online===true?"Online":row.day_status||"Not started",
       operationalStatus:cur?"ON_SITE":row.active_today===true?"ACTIVE_STATIONARY":row.day_status==="Ended Day"?"ENDED":"NOT_STARTED",
       active:row.active_today===true,online:row.online===true,currentSite:cur,
@@ -11761,20 +11762,20 @@ export function HkMisOperationsPresence() {
       lastSeen:lastKnown && point && row.pin_observed_at ? formatDateTime(row.pin_observed_at) : row.last_seen_at ? formatTime(row.last_seen_at):null,
       lastKnownPin:lastKnown && Boolean(point),
     }];
-  }),[rows,state,apCombined]);
+  }),[rows,state,apCombined,allStates,central,access]);
   const matchesStatus=officer=>statusFilter==="all" || (statusFilter==="online" && officer.online) ||
     (statusFilter==="active" && officer.active) || (statusFilter==="site" && officer.currentSite) ||
     (statusFilter==="not-started" && officer.operationalStatus==="NOT_STARTED");
-  const visibleOnMap=officers.filter(matchesStatus);
+  const visibleOnMap=officers.filter(o=>matchesStatus(o)&&(!central||roleFilter==="all"||o.designation===roleFilter));
   const canReadSelectedRoute=visibleOnMap.some(officer=>officer.id===selected && officer.showTravelSummary);
   useEffect(()=>{
     if(!selected || !canReadSelectedRoute)return;
     const abort=new AbortController();
-    const params=apCombined?{map_scope:"ap-combined",employee_code:selected}:{state,employee_code:selected};
+    const params=allStates?{map_scope:"all",employee_code:selected}:apCombined?{map_scope:"ap-combined",employee_code:selected}:{state,employee_code:selected};
     authenticatedApiRequest({url:`${HK_PRESENCE_API}/hk-standard/operations/route`,params,signal:abort.signal}).then(({data})=>{
       if(abort.signal.aborted)return;
       const result=data?.result;
-      const routeScope=apCombined?result?.map_scope==="ap-combined" && result.state===null:result?.state===state && result.map_scope===null;
+      const routeScope=allStates? result?.map_scope==="all" && result.state===null:apCombined?result?.map_scope==="ap-combined" && result.state===null:result?.state===state && result.map_scope===null;
       if(!routeScope || result.employee_code!==selected || !Array.isArray(result.route_segments))return;
       const lines=result.route_segments.flatMap((points,index)=>{
         if(!Array.isArray(points))return [];
@@ -11799,7 +11800,7 @@ export function HkMisOperationsPresence() {
       if(lines.length||sites.length)setMapCommand({type:"fit-route"});
     }).catch(()=>{if(!abort.signal.aborted)setVerifiedRoute(null);});
     return ()=>abort.abort();
-  },[apCombined,canReadSelectedRoute,selected,state]);
+  },[apCombined,allStates,canReadSelectedRoute,selected,state]);
   const selectedMapData=verifiedRoute?.state===state && verifiedRoute.code===selected?verifiedRoute:null;
   const currentRoute=selectedMapData?.lines||HK_PRESENCE_EMPTY;
   const selectedSites=selectedMapData?.sites||HK_PRESENCE_EMPTY;
@@ -11831,12 +11832,12 @@ export function HkMisOperationsPresence() {
   const recordedPayable=visibleOnMap.filter(o=>o.payableKm!==null);
   const recordedPetrol=visibleOnMap.filter(o=>o.petrolAmount!==null);
   const detailed=officers.find(officer=>officer.id===detailedOfficer && officer.showTravelSummary);
-  if(detailed)return <HkMisOfficerDetailsPage key={`${state}-${detailed.id}`} officer={detailed} state={state} onBack={closeOfficer} />;
+  if(detailed)return <HkMisOfficerDetailsPage key={`${state}-${detailed.id}`} officer={detailed} state={state} central={central} onBack={closeOfficer} />;
   return <div className="ops-command">
     <OperationsWorkspaceHeader>
       <button className="focus-ring grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-qpms-700" type="button"
         aria-label="Refresh operations data" onClick={()=>setRefresh(n=>n+1)} disabled={!state}><RefreshCw className="h-4 w-4" /></button>
-      <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> HK MIS · View only</span>
+      <span className="command-pill"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" /> {central?"Central MIS":"HK MIS"} · View only</span>
     </OperationsWorkspaceHeader>
     <section className={OPERATIONS_FILTER_CARD}>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -11845,6 +11846,7 @@ export function HkMisOperationsPresence() {
         <select aria-label="Operations state" value={state} disabled={!access} onChange={event=>{
           setState(event.target.value);setSelected("");setDetailedOfficer("");setVerifiedRoute(null);setMapCommand(null);
         }} className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 dark:bg-slate-950 dark:text-slate-100">
+          {central?<option value="all">All States</option>:null}
           {hasBothAp?<option value="ap-combined">AP Combined</option>:null}
           {(access?.states || []).map(code=><option key={code}>{code}</option>)}
         </select>
@@ -11855,7 +11857,7 @@ export function HkMisOperationsPresence() {
       </label>
       <label>
         <span className="text-[11px] font-bold uppercase text-slate-500">Role</span>
-        <input value="Field Officers only" readOnly className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm dark:bg-slate-900" />
+        {central?<select aria-label="Operations role" value={roleFilter} onChange={e=>{setRoleFilter(e.target.value);closeOfficer();}} className="mt-1 h-10 w-full rounded-lg border px-3"><option value="all">All Field Roles</option><option value="FO">Field Officers</option><option>Operations Manager</option><option>Branch Head</option></select>:<input value="Field Officers only" readOnly className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm dark:bg-slate-900" />}
       </label>
       <label>
         <span className="text-[11px] font-bold uppercase text-slate-500">Status</span>

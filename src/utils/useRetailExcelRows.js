@@ -7,7 +7,8 @@ import {isPlatformAdmin} from './authRoles.js';
 // Excel history API. NEVER write these rows to the operational tables.
 export function useRetailExcelRows(module,enabled=true,month='2026-10'){
  const {user}=useAuth();
- const canRead=isPlatformAdmin(user)&&enabled&&month==='2026-10';
+ const central=(user?.rawRole||user?.role)==='CENTRAL_MIS'&&['manpower_vacancy','shortage'].includes(module);
+ const canRead=(isPlatformAdmin(user)||central)&&enabled&&month==='2026-10';
  const [value,setValue]=useState({rows:[],loading:false,error:'',key:''});
  useEffect(()=>{
   if(!canRead)return;
@@ -20,10 +21,10 @@ export function useRetailExcelRows(module,enabled=true,month='2026-10'){
     let page=1,all=[],total=0;
     do{
      const {data}=await authenticatedApiRequest({
-      url:'/api/reliance-retail/module-reports/ifms-history',
+      url:central?'/api/reliance-retail/mis/central-standard/manpower':'/api/reliance-retail/module-reports/ifms-history',
       params:{module,month,page,limit:size}
      });
-     const result=data?.report;
+     const result=central?data?.result:data?.report;
      if(!Array.isArray(result?.rows)||!Number.isFinite(Number(result?.total)))
       throw Error('October Excel source API returned an incomplete report.');
      total=Number(result.total);
@@ -39,7 +40,7 @@ export function useRetailExcelRows(module,enabled=true,month='2026-10'){
   }
   void load();
   return()=>{live=false;};
- },[canRead,module,month]);
+ },[canRead,module,month,central]);
  if(!canRead)return {rows:[],loading:false,error:''};
  if(value.key!==module+':'+month)return {rows:[],loading:true,error:''};
  return value;

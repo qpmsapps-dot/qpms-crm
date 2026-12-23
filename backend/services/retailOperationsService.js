@@ -78,14 +78,15 @@ export async function commandRetailThermography(client,profile,input) {
 }
 
 export async function mepcMaintenanceReport(client,profile,access,input={}){
- if(profile.role!=='MIS_MEPC'||access.role!=='MIS_MEPC')throw fail(403,'MEPC MIS assignment required.');
+ if(!['MIS_MEPC','CENTRAL_MIS'].includes(profile.role)||access.role!==profile.role)throw fail(403,'MEPC MIS assignment required.');
  assertRetailMis(access,'maintenance');
  const month=input.month||indiaToday().slice(0,7),first=operationMonth(month),
   last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10);
  const state=input.state?retailMisState(input.state):null;
  if(input.state&&!state)throw fail(400,'Select a valid state.');
  if(state)assertRetailMis(access,'maintenance',state);
- const source=await retailMisReport(client,profile,access,'maintenance',{from:first,to:last,state:state||undefined});
+ const cutoff=profile.role==='CENTRAL_MIS'&&input.to&&input.to>=first&&input.to<=last?input.to:last;
+ const source=await retailMisReport(client,profile,access,'maintenance',{from:first,to:cutoff,state:state||undefined});
  const states=new Set(access.states.map(retailMisState)),ids=new Set(source.stores?.map(s=>s.id));
  if(source.complete!==true||!Array.isArray(source.stores)||!source.stores.every(s=>states.has(retailMisState(s.state)))||
    !Array.isArray(source.rows)||!source.rows.every(r=>ids.has(r.retail_store_id)))throw fail(503,'Authorized CM/PM report unavailable.');
@@ -103,7 +104,7 @@ export async function mepcMaintenanceReport(client,profile,access,input={}){
  return {...await decorateMaintenanceConfirmations(client,report,month),available_states:access.states};
 }
 export async function mepcMaintenanceComplete(client,profile,access,input){
- if(profile.role!=='MIS_MEPC'||access.role!=='MIS_MEPC'||access.read_only===true)throw fail(403,'MEPC MIS editor required.');
+ if(!['MIS_MEPC','CENTRAL_MIS'].includes(profile.role)||access.role!==profile.role||access.read_only===true)throw fail(403,'MEPC MIS editor required.');
  assertRetailMis(access,'maintenance');
  if(!uuid(input.store_id)||!uuid(input.request_id)||!['CM','PM'].includes(input.kind))throw fail(400,'Select an authorized store and call kind.');
  return misRpc(client,'rpc_retail_mis_command',{p_actor:profile.id,p_module:'maintenance',p_action:'COMPLETE',p_data:{store_id:input.store_id,request_id:input.request_id,kind:input.kind,month:operationMonth(input.month),reason:'MEPC MIS recorded call completion'}});

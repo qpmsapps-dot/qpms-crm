@@ -20,10 +20,10 @@ const formatTime = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asi
 function savedScope(key) {
   try { const v = JSON.parse(sessionStorage.getItem(key)); return /^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(v?.month) ? v : {}; } catch { return {}; }
 }
-export default function RetailDashboard({ hkMis = false } = {}) {
+export default function RetailDashboard({ hkMis = false, centralMis=false } = {}) {
   usePageTitle('Reliance Retail Operations Dashboard');
   const { user } = useAuth(), today = indiaToday();
-  const preferenceKey = hkMis ? storageKey + ':hk:' + (user?.profileId || user?.id || '') : storageKey;
+  const preferenceKey = centralMis ? storageKey + ":central:" + (user?.profileId||user?.id||"") : hkMis ? storageKey + ':hk:' + (user?.profileId || user?.id || '') : storageKey;
   const [initial] = useState(() => hkMis ? {} : savedScope(preferenceKey));
   const [month, setMonth] = useState(initial.month || today.slice(0, 7)), [state, setState] = useState(EXECUTIVE_STATES.includes(initial.state) ? initial.state : ''), [store, setStore] = useState(initial.store || '');
   const [cutoff, setCutoff] = useState(initial.cutoff || ''), [refresh, setRefresh] = useState(0), [loaded, setLoaded] = useState(null), [error, setError] = useState('');
@@ -55,9 +55,9 @@ export default function RetailDashboard({ hkMis = false } = {}) {
     if (!to) { queueMicrotask(() => { if (live) setError('Upcoming reporting period.'); }); return () => { live = false; controller.abort(); }; }
     const request = params => Promise.resolve().then(() => {
       if(!live)throw new DOMException('Cancelled report request','AbortError');
-      return authenticatedApiRequest({ url: '/api/reliance-retail/module-reports/dashboard', params, signal: controller.signal });
+      return authenticatedApiRequest({ url: centralMis?'/api/reliance-retail/mis/central-standard/dashboard':'/api/reliance-retail/module-reports/dashboard', params, signal: controller.signal });
     }).then(r => {
-      const report = r.data?.report;
+      const report = centralMis?r.data?.result:r.data?.report;
       if (!Array.isArray(report?.stores) || !report.modules || report.from !== params.from || report.to !== params.to) throw Error('Report identity or authorized Store Master inventory is incomplete.');
       return report;
     });
@@ -66,11 +66,11 @@ export default function RetailDashboard({ hkMis = false } = {}) {
       if (live) setLoaded({ key: requestKey, current, refreshed: new Date().toISOString() });
     }).catch(e => { if (live) setError(e.response?.data?.message || e.message); });
     return () => { live = false; controller.abort(); };
-  }, [requestKey, period.start, to, refresh, hkMis]);
+  }, [requestKey, period.start, to, refresh, hkMis,centralMis]);
   useEffect(() => {
     if (!showCmConfirmation || !canOpen('/reliance-retail/cmpm')) return;
     const controller = new AbortController();
-    authenticatedApiRequest({ url: '/api/reliance-retail/operations/maintenance', params: { month }, signal: controller.signal })
+    authenticatedApiRequest({ url: centralMis?'/api/reliance-retail/mis/mepc-standard/maintenance':'/api/reliance-retail/operations/maintenance', params: { month }, signal: controller.signal })
       .then(r => {
         if (controller.signal.aborted) return;
         const result = r.data?.result, cm = result?.modules?.cm;
@@ -81,7 +81,7 @@ export default function RetailDashboard({ hkMis = false } = {}) {
         if (!controller.signal.aborted) setCmConfirmation({ key: cmConfirmationKey, user, module: null });
       });
     return () => controller.abort();
-  }, [showCmConfirmation, cmConfirmationKey, month, canOpen, user]);
+  }, [showCmConfirmation, cmConfirmationKey, month, canOpen, user,centralMis]);
   useEffect(() => {
     if (!data || restored.current) return;
     const target = Number.isFinite(scroll.current) ? Math.max(0, scroll.current) : 0;
@@ -178,6 +178,6 @@ export default function RetailDashboard({ hkMis = false } = {}) {
     {busy && <RetailLoadingOverlay label="Loading authorized reports…" />}{error && <p role="alert" className="er-alert">Reports unavailable: {error}</p>}{exportError && <p role="alert">{exportError}</p>}
     <section aria-label="Monthly KPI summary" className="rc-kpis">{groups.map(g => <article className={'er-card rc-kpi er-kpi-' + g.id} key={g.id} style={{ '--rc-accent': g.color }}><h2><g.Icon size={17} />{g.title}</h2><div className="rc-values">{g.metrics.map(([label, v, unit]) => <div key={label}><strong aria-label={value(v, unit)}>{value(v, unit)}</strong><small>{label}</small></div>)}</div><MetricFacts counts={g.facts} />{g.id === 'attendance' && data?.modules?.attendance && !store && <p className="er-note">Attendance updated through: {data.modules.attendance.attendance_cutoff || 'No uploads for the selected month'}</p>}<div className="rc-link">{g.id === 'cm' ? <><span className="rc-cm-link"><ModuleLink module={EXECUTIVE_MODULES.find(m => m.id === 'cm')} allowed={canOpen('/reliance-retail/cmpm')} scope={scope}>View CM</ModuleLink></span><span className="er-kpi-pm"><ModuleLink module={EXECUTIVE_MODULES.find(m => m.id === 'pm')} allowed={canOpen('/reliance-retail/cmpm')} scope={scope}>View PM</ModuleLink></span></> : link(modules.find(m => m.id === g.id))}</div></article>)}</section>
     <section className="er-card rc-section" aria-label="Consolidated state-wise performance"><h2>Consolidated State-wise Performance</h2><div className="er-table-scroll"><table><thead><tr><th rowSpan="2">Region</th><th rowSpan="2">Authorized stores</th>{columns.map(c => <th key={c.title} colSpan={c.fields.length}>{c.title}</th>)}</tr><tr>{columns.flatMap(c => c.fields.map(([label]) => <th key={c.title + label}>{label}</th>))}</tr></thead><tbody>{visibleStates.map(r => <tr key={r.state}><th><button className="er-state-button" onClick={() => { setState(s => s === r.state ? '' : r.state); setStore(''); }}>{regionLabel(r.state)}</button></th><td>{data ? r.stores : 'N/A'}</td>{columns.flatMap(c => c.fields.map(([label, fn]) => <td key={c.title + label}>{fn(r.modules, r.state)}</td>))}</tr>)}<tr className="rc-total"><th>{state ? regionLabel(state) + ' total' : hkMis ? 'Assigned regions total' : 'Authorized South Total'}</th><td>{data ? model.stores.length : 'N/A'}</td>{columns.flatMap(c => c.fields.map(([label, fn]) => <td key={c.title + label}>{fn(model.modules, state)}</td>))}</tr></tbody></table></div><p className="er-note">N/A = unavailable or incomplete coverage. {novemberCleaningSummary ? 'November target balance = scheduled target minus submitted reports, including independent reports. Actual schedule pending is shown separately in the Deep Cleaning summary.' : 'Cleaning submissions may be independent.'} {!hkMis && 'Thermography approvals reflect current recorded status.'} {(cm.managementConfirmed || visibleStates.some(r=>r.modules.cm.managementConfirmed)) && ' * November CM: management-confirmed, not individual recorded calls.'} {includesBulkCm && 'December CM counts each completed store once, including bulk confirmations.'}</p></section>
-    <section className="er-card rc-section" aria-label="Module performance"><div className="er-tabs" role="tablist" aria-label="Detailed performance modules">{groups.map(g => <button key={g.id} role="tab" id={'rc-tab-' + g.id} aria-controls="rc-panel" aria-selected={selected === g.id} onClick={() => setSelected(g.id)}>{g.title}</button>)}</div><div id="rc-panel" role="tabpanel" aria-labelledby={'rc-tab-' + selected}><ReportBoundary key={requestKey + state + selected + refresh}><div className="er-two">{selected === 'attendance' ? <><div className="er-subcard"><ExecutiveAttendanceTrend hkMis={hkMis} scopedTrend={data?.modules.attendance?.trend} scopedCutoff={data?.modules.attendance?.attendance_cutoff} geographicStates={selectedGeoStates.join(',')} cutoff={to} state={state} store={store} refresh={refresh} metric={attendanceClass} onMetric={setAttendanceClass} attendance={attendance} reduced={reduced} /></div>{chart('attendance', 'State-wise attendance')}</> : selected === 'cm' ? <>{chart('cm', (cm.managementConfirmed || visibleStates.some(r=>r.modules.cm.managementConfirmed)) ? 'CM · Management confirmed*' : 'CM · 1–15')}{chart('pm', 'PM · 16–month end')}</> : <>{chart(selected, currentModule.title + ' by state')}<div className="er-subcard"><h3>{currentModule.title} summary</h3><MetricFacts counts={model.modules[selected].counts} /><p className="er-note">{model.modules[selected].reason}</p></div></>}</div></ReportBoundary></div></section>
+    <section className="er-card rc-section" aria-label="Module performance"><div className="er-tabs" role="tablist" aria-label="Detailed performance modules">{groups.map(g => <button key={g.id} role="tab" id={'rc-tab-' + g.id} aria-controls="rc-panel" aria-selected={selected === g.id} onClick={() => setSelected(g.id)}>{g.title}</button>)}</div><div id="rc-panel" role="tabpanel" aria-labelledby={'rc-tab-' + selected}><ReportBoundary key={requestKey + state + selected + refresh}><div className="er-two">{selected === 'attendance' ? <><div className="er-subcard"><ExecutiveAttendanceTrend centralMis={centralMis} hkMis={hkMis} scopedTrend={data?.modules.attendance?.trend} scopedCutoff={data?.modules.attendance?.attendance_cutoff} geographicStates={selectedGeoStates.join(',')} cutoff={to} state={state} store={store} refresh={refresh} metric={attendanceClass} onMetric={setAttendanceClass} attendance={attendance} reduced={reduced} /></div>{chart('attendance', 'State-wise attendance')}</> : selected === 'cm' ? <>{chart('cm', (cm.managementConfirmed || visibleStates.some(r=>r.modules.cm.managementConfirmed)) ? 'CM · Management confirmed*' : 'CM · 1–15')}{chart('pm', 'PM · 16–month end')}</> : <>{chart(selected, currentModule.title + ' by state')}<div className="er-subcard"><h3>{currentModule.title} summary</h3><MetricFacts counts={model.modules[selected].counts} /><p className="er-note">{model.modules[selected].reason}</p></div></>}</div></ReportBoundary></div></section>
   </div>;
 }
