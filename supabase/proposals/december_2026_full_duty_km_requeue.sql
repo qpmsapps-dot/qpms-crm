@@ -21,7 +21,11 @@ begin
     select * into strict a from public.fo_attendance where id=target for update;
     if a.attendance_date not between date '2026-12-01' and date '2026-12-31'
       or a.attendance_date<c.effective_from or a.logout_time is null
-      or a.payable_km_allowed is distinct from true or not public.fo_km_automatic_eligible(a)
+      or not public.fo_km_automatic_eligible(a)
+      or (a.payable_km_allowed is distinct from true and not exists(
+        select 1 from public.fo_travel_legs l where l.attendance_id=a.id and l.travel_mode in('bike','car','own_vehicle')
+          and l.payable_km_allowed is true and l.rate_per_km>0 and lower(l.status)='completed'
+          and l.started_at>=a.login_time and l.ended_at<=a.logout_time and l.ended_at>l.started_at))
     then raise exception 'km_full_queue_date_or_eligibility'; end if;
     select * into j from public.fo_km_reconciliation_jobs where attendance_id=target for update;
     if found and (j.state not in ('posted','unchanged','failed') or (j.lease is not null and j.lease_until>clock_timestamp()))
