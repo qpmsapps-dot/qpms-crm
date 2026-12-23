@@ -56,7 +56,7 @@ declare ids uuid[];rows jsonb:='[]';stores jsonb:='[]';aop jsonb:='[]';evidence 
   'oos_orders',(select count(*) from public.retail_service_orders o where public.retail_mis_oos_order_allowed(p_actor,o.id,false))));
  end if;
  return jsonb_build_object('module',p_module,'from',p_from,'to',p_to,'stores',stores,'rows',rows,'aop',aop,'evidence',evidence,'complete',true);
-end;$function$
+end;$function$;
 
 REVOKE ALL ON FUNCTION public.rpc_retail_mis_report(uuid,text,date,date,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_retail_mis_report(uuid,text,date,date,text) TO service_role;
