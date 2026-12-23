@@ -141,7 +141,7 @@ test('ordinary site arrivals persist verified closed journeys before End Day wit
    checkout(visit,'40',75.0133333,false);
    sql(`update fo_site_visits set checkout_location_status='wrong_location',checkout_distance_meters=1500 where id='${visit}'`);
    end(journey);
-   environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED='true';
+   environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED='true';environment.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM='2026-10-26';environment.KM_VERIFIED_DUTY_TRAVEL_SCOPE=journey.id;
    try {
     const result=await dispatch(journey.id);assert.equal(result.financial_posted,true,JSON.stringify(result));assert.ok(result.additionalKm>0);
     const after=state(journey.id);const final=after.credits.find(c=>c.evidence.type==='last_checkout_to_end_day');
@@ -152,7 +152,7 @@ test('ordinary site arrivals persist verified closed journeys before End Day wit
     assert.equal(json(`select to_jsonb(checkout_location_status) from fo_site_visits where id='${visit}'`),'wrong_location');
     sql(`select fo_queue_final_leg_reconciliation_v251(array['${journey.id}']::uuid[],'Isolated verified travel replay')`);
     const replay=await dispatch(journey.id);assert.equal(replay.additionalKm,0);assert.deepEqual(state(journey.id).credits,after.credits);
-   }finally{delete environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED;}
+   }finally{delete environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED;delete environment.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM;delete environment.KM_VERIFIED_DUTY_TRAVEL_SCOPE;}
   });
   await check('authenticated owner can switch modes after live payment without repricing or losing receipts',async()=>{
    const change=fixture('LOCAL_LIVE_CHANGE');const visit=arrival(change,'20',75.0066667);await dispatch(change.id);const before=state(change.id);
