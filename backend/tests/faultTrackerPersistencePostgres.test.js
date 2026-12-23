@@ -157,5 +157,28 @@ test('retained IFMS history across snapshots, transactions, races and state scop
    await assert.rejects(()=>retainFaultTrackerUpdates({rpc:async()=>({error:{code:'42883'}})},[{id:'x'}]),e=>e.statusCode===503);
    await assert.rejects(async()=>rpc('retail_mis_fault_update',[actor,await ticket(current,'KA-ONLY','12'),stages[0],'',new Date(),randomUUID()]),e=>e.code==='42501');
   });
+  await t.test('alternate-code history preserves the same store and indexed 200-ticket lookup',async()=>{
+   await q("alter table reliance_retail_store_master add column metadata jsonb not null default '{}';create unique index synthetic_store_code_idx on reliance_retail_store_master(upper(btrim(store_code)));");
+   const aliases=fs.readFileSync(new URL('../../supabase/proposals/retail_store_alternate_codes.sql',import.meta.url),'utf8').split('-- Preserve deployed security')[0]+'commit;';
+   await q(aliases);
+   await q("update reliance_retail_store_master set metadata='{\"alternate_store_codes\":[\"OLD01\"]}' where id=$1",[store]);
+   await q(fs.readFileSync(new URL('../../supabase/proposals/retail_fault_alias_history_indexed_lookup.sql',import.meta.url),'utf8'));
+   const before=await retained(await ticket(current));
+   const batch=await upload([source('T-1','OLD01'),source('T-1','12')]);
+   const aliasId=await ticket(batch,'T-1','OLD01'),otherId=await ticket(batch,'T-1','12');
+   const alias=await retained(aliasId);
+   assert.equal(alias.stage,before.stage);assert.equal(alias.remarks,before.remarks);
+   assert.equal(alias.manual_update_id,before.manual_update_id);
+   assert.equal((await retained(otherId)).stage,'IN_PROGRESS');
+   assert.equal((await q('select store_code from fault_tracker_tickets where id=$1',[aliasId])).rows[0].store_code,'OLD01');
+   // Real-sized store catalog and retained batch; never widen permissions or
+   // replace saved history when a query is slow.
+   await q("insert into reliance_retail_store_master(id,store_code,state,status) select gen_random_uuid(),'SYN'||n,'TN','Active' from generate_series(1,1000) n");
+   const list=await upload(Array.from({length:200},(_,i)=>source('PERF-'+i,i%2?'OLD01':'0012')));
+   const ids=(await q('select id from fault_tracker_tickets where import_batch_id=$1',[list.id])).rows.map(r=>r.id);
+   await q("set statement_timeout='3s'");
+   try {const rows=await rpc('rpc_fault_tracker_retained_updates',[ids]);assert.equal(rows.length,200);assert.ok(rows.every(r=>Array.isArray(r.verified_updates))); }
+   finally {await q("reset statement_timeout");}
+  });
  }finally{await cluster.close();}
 });
