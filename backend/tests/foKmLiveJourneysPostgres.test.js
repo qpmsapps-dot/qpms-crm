@@ -176,6 +176,39 @@ test('ordinary site arrivals persist verified closed journeys before End Day wit
    const before=s.credits;sql(`select fo_queue_final_leg_reconciliation_v251(array['${old.id}']::uuid[],'Isolated zero-addition verification')`);const retry=await dispatch(old.id);assert.equal(retry.additionalKm,0);assert.deepEqual(state(old.id).credits,before);assert.equal(state(old.id).attendance.metadata.shared_km_final_leg.last_reconciliation_additional_km,0);assert.equal(state(old.id).attendance.metadata.final_return_leg_km,r.additionalKm);
    assert.throws(()=>sql(`select fo_queue_final_leg_reconciliation_v251(array['${history}']::uuid[],'Protected unmatched identity')`),/ineligible/);
   });
+  await check('December full-duty recovery includes no-site travel and is bounded, owner-only and repeat-safe',async()=>{
+   sql(fs.readFileSync(root+'supabase/proposals/december_2026_full_duty_km_requeue.sql','utf8'));
+   const id=crypto.randomUUID(),profile=crypto.randomUUID(),code='LOCAL_DECEMBER_FULL';
+   sql(`insert into profiles(id,auth_user_id,employee_code,full_name,role,is_active,status) values('${profile}','${profile}','${code}','Synthetic December recovery','FO',true,'Active');
+    insert into fo_attendance(id,fo_user_id,employee_code,attendance_date,login_time,logout_time,status,start_latitude,start_longitude,end_latitude,end_longitude,travel_mode,payable_km_allowed,rate_per_km) values('${id}','${code}','${code}','2026-12-05','2026-12-05T03:00Z','2026-12-05T04:00Z','Completed',12,75,12,75.02,'bike',true,4);
+    insert into fo_location_logs(id,attendance_id,employee_code,fo_user_id,latitude,longitude,accuracy,captured_at,logged_at,source,is_mocked) select gen_random_uuid(),'${id}','${code}','${code}',12,75+n*0.02/120,5,'2026-12-05T03:00Z'::timestamptz+n*interval '30 seconds','2026-12-05T03:00Z'::timestamptz+n*interval '30 seconds','mobile',false from generate_series(0,120) n;
+    update fo_km_reconciliation_jobs set state='unchanged',lease=null,lease_until=null where attendance_id='${id}'`);
+   const queue=(reason='Isolated December full-duty recovery')=>`select fo_queue_december_full_duty_reconciliation(array['${id}']::uuid[],'${reason}')`;
+   assert.throws(()=>sql(queue(),true),/permission denied/);
+   assert.throws(()=>sql(`select fo_queue_december_full_duty_reconciliation(array['${id}','${id}']::uuid[],'Duplicate')`),/bounded_distinct/);
+   assert.throws(()=>sql(`select fo_queue_december_full_duty_reconciliation(array['${bike.id}']::uuid[],'Outside December')`),/date_or_eligibility/);
+   const initial=state(id);
+   sql(queue());assert.equal(state(id).job.final_leg_only,false);assert.deepEqual(state(id).credits,initial.credits);
+   assert.throws(()=>sql(queue('Concurrent')),/conflicting_job/);
+   const first=await dispatch(id);assert.equal(first.financial_posted,true,JSON.stringify(first));assert.ok(first.additionalKm>0);
+   const saved=state(id);assert.ok(saved.credits.length>0);
+   assert.throws(()=>sql(queue()),/already_reviewed/);
+   sql(queue('Isolated December replay'));const retry=await dispatch(id);
+   assert.equal(retry.additionalKm,0);assert.deepEqual(state(id).credits,saved.credits);
+   const multi=crypto.randomUUID(),multiProfile=crypto.randomUUID(),multiCode='LOCAL_DECEMBER_MULTI';
+   sql(`insert into profiles(id,auth_user_id,employee_code,full_name,role,is_active,status) values('${multiProfile}','${multiProfile}','${multiCode}','Synthetic December multi-site','FO',true,'Active');
+    insert into fo_attendance(id,fo_user_id,employee_code,attendance_date,login_time,logout_time,status,start_latitude,start_longitude,end_latitude,end_longitude,travel_mode,payable_km_allowed,rate_per_km) values('${multi}','${multiCode}','${multiCode}','2026-12-05','2026-12-05T03:00Z','2026-12-05T04:00Z','Completed',12,75,12,75.02,'bike',true,4);
+    insert into fo_location_logs(id,attendance_id,employee_code,fo_user_id,latitude,longitude,accuracy,captured_at,logged_at,source,is_mocked) select gen_random_uuid(),'${multi}','${multiCode}','${multiCode}',12,75+n*0.02/120,5,'2026-12-05T03:00Z'::timestamptz+n*interval '30 seconds','2026-12-05T03:00Z'::timestamptz+n*interval '30 seconds','mobile',false from generate_series(0,120) n;
+    insert into fo_site_visits(id,attendance_id,fo_user_id,employee_code,check_in_time,check_in_latitude,check_in_longitude,check_out_time,check_out_latitude,check_out_longitude,status,petrol_eligible_after_checkout)
+    values(gen_random_uuid(),'${multi}','${multiCode}','${multiCode}','2026-12-05T03:20Z',12,75.0066667,'2026-12-05T03:25Z',12,75.0083333,'Completed',true),
+    (gen_random_uuid(),'${multi}','${multiCode}','${multiCode}','2026-12-05T03:40Z',12,75.0133333,'2026-12-05T03:45Z',12,75.015,'Completed',true);
+    update fo_km_reconciliation_jobs set state='unchanged',lease=null,lease_until=null where attendance_id='${multi}'`);
+   const multiQueue=reason=>`select fo_queue_december_full_duty_reconciliation(array['${multi}']::uuid[],'${reason}')`;
+   sql(multiQueue('Isolated December multi-site')); const all=await dispatch(multi);
+   assert.equal(all.financial_posted,true,JSON.stringify(all));
+   const allSaved=state(multi);for(const type of ['start_to_first_checkin','site_checkout_to_next_checkin','last_checkout_to_end_day'])assert.ok(allSaved.credits.some(c=>c.evidence.type===type),type);
+   sql(multiQueue('Isolated December multi-site replay'));assert.equal((await dispatch(multi)).additionalKm,0);assert.deepEqual(state(multi).credits,allSaved.credits);
+  });
   await check('sparse final GPS uses actual provider response through real guarded persistence and outage retries',async()=>{
    const oldKey=process.env.GOOGLE_MAPS_API_KEY;const oldGoogleEnabled=process.env.ENABLE_GOOGLE_DIRECTIONS;
    try{process.env.ENABLE_GOOGLE_DIRECTIONS='true';process.env.GOOGLE_MAPS_API_KEY='isolated-provider-fixture';
