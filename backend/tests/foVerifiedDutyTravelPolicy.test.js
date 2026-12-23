@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recalculateAttendanceTravelLegs,calculateTravelLegKm} from '../foKmRecalculationService.js';
+import {recalculateAttendanceTravelLegs,calculateTravelLegKm,verifiedTravelPolicyEnabled} from '../foKmRecalculationService.js';
 import {buildIncrementalKmPlan} from '../services/foKmIncrementalReconciliationService.js';
 
 const time=n=>new Date(Date.parse('2026-12-21T03:00:00Z')+n*60000).toISOString();
@@ -8,7 +8,7 @@ const a={id:'a',employee_code:'FO1',fo_user_id:'FO1',attendance_date:'2026-12-21
 const rows=Array.from({length:61},(_,i)=>({id:'g'+i,attendance_id:'a',employee_code:'FO1',fo_user_id:'FO1',source:'mobile',latitude:12,longitude:i<=20?75+i*.001:i<=30?75.02:75.02-(i-30)*.02/30,accuracy:8,is_mocked:false,captured_at:time(i),logged_at:time(i)}));
 const visit={id:'v1',attendance_id:'a',check_in_time:time(20),check_out_time:time(45),check_in_latitude:12,check_in_longitude:75.02,check_out_latitude:12,check_out_longitude:75.01,checkout_location_status:'wrong_location',petrol_eligible_after_checkout:false,checkout_distance_meters:1100};
 const db={from(){throw Error('Unexpected database or financial write');}};
-const options=(attendance,visits,gps,enabled=true)=>({evidenceOnly:true,sharedRecovery:true,evidenceSnapshot:{attendance,visits,snapshots:[]},evidenceRows:gps,auditDelayedCheckout:false,environment:{KM_VERIFIED_DUTY_TRAVEL_ENABLED:enabled?'true':'false'},googleDirectionsContext:{enabled:false,maxCalls:0,callsAttempted:0}});
+const options=(attendance,visits,gps,enabled=true)=>({evidenceOnly:true,sharedRecovery:true,evidenceSnapshot:{attendance,visits,snapshots:[]},evidenceRows:gps,auditDelayedCheckout:false,environment:{KM_VERIFIED_DUTY_TRAVEL_ENABLED:enabled?'true':'false',KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM:'2026-12-01',KM_VERIFIED_DUTY_TRAVEL_SCOPE:'ALL'},googleDirectionsContext:{enabled:false,maxCalls:0,callsAttempted:0}});
 const final=r=>r.travel_legs.find(l=>l.type==='last_checkout_to_end_day');
 test('wrong checkout remains a recorded attendance violation but accepted completed duty GPS pays the return',async()=>{
  const old=await recalculateAttendanceTravelLegs(db,'a',options(a,[visit],rows,false));
@@ -58,4 +58,14 @@ test('zero GPS with verified endpoints alone allows labelled road fallback; unve
  assert.equal((await run(false)).payable,false);assert.equal(calls,0);
  const r=await run(true);assert.equal(r.legSource,'GOOGLE_ROUTE_FALLBACK');assert.equal(r.payable,true);assert.equal(calls,1);
  }finally{globalThis.fetch=oldFetch;}
+});
+
+test('policy fails closed outside the authorized date and single-attendance canary',()=>{
+ const env={KM_VERIFIED_DUTY_TRAVEL_ENABLED:'true',KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM:'2026-12-01',KM_VERIFIED_DUTY_TRAVEL_SCOPE:'12345678-1234-4234-a234-123456789abc'};
+ const opts={evidenceOnly:true,sharedRecovery:true,environment:env};
+ assert.equal(verifiedTravelPolicyEnabled(a,opts),false);
+ assert.equal(verifiedTravelPolicyEnabled({...a,id:env.KM_VERIFIED_DUTY_TRAVEL_SCOPE},opts),true);
+ assert.equal(verifiedTravelPolicyEnabled({...a,id:env.KM_VERIFIED_DUTY_TRAVEL_SCOPE,attendance_date:'2026-11-30'},opts),false);
+ assert.equal(verifiedTravelPolicyEnabled(a,{...opts,environment:{...env,KM_VERIFIED_DUTY_TRAVEL_SCOPE:'ALL'}}),true);
+ assert.equal(verifiedTravelPolicyEnabled(a,{...opts,environment:{...env,KM_VERIFIED_DUTY_TRAVEL_SCOPE:''}}),false);
 });
