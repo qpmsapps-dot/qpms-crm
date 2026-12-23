@@ -6,7 +6,10 @@ on:
       - 'backend/**'
       - 'supabase/**'
       - 'tests/**'
-      - '.github/workflows/retail-mepc-mis-validation.yml'
+      - '.github/**'
+      - 'package*.json'
+permissions:
+  contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
