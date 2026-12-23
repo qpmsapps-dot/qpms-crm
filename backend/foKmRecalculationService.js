@@ -2433,9 +2433,15 @@ async function recoverFinalLegEndpoints(client, attendance, visits, effectiveEnd
 // The new policy is limited to completed duty days and the shared, audited
 // incremental path. Existing active-job and legacy financial guards stay intact.
 export function verifiedTravelPolicyEnabled(attendance, options = {}) {
+  const env = options.environment || process.env;
+  const effectiveFrom = String(env.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM || '');
+  const scope = String(env.KM_VERIFIED_DUTY_TRAVEL_SCOPE || '');
   return Boolean(attendance?.logout_time && options.evidenceOnly === true &&
-    options.sharedRecovery === true &&
-    (options.environment || process.env).KM_VERIFIED_DUTY_TRAVEL_ENABLED === 'true');
+    options.sharedRecovery === true && env.KM_VERIFIED_DUTY_TRAVEL_ENABLED === 'true' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(attendance.attendance_date || '') &&
+    attendance.attendance_date >= effectiveFrom &&
+    (scope === 'ALL' || (/^[0-9a-f-]{36}$/i.test(scope) && scope === attendance.id)));
 }
 
 function wrongCheckoutDeparture(visit, until, options) {
