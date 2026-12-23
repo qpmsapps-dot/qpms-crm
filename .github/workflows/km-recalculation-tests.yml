@@ -44,6 +44,12 @@ jobs:
           node --test backend/tests/foKmCanonicalPolicy.test.js
           node --test backend/tests/foKmRecalculationAuthorization.test.js
           node --test backend/tests/foManualKmRefreshService.test.js
+      - name: Verify independent duty travel and GPS source policy
+        run: node --test backend/tests/foVerifiedDutyTravelPolicy.test.js
+      - name: Verify atomic KM posting with real isolated PostgreSQL
+        env:
+          RUN_KM_AUTOMATION_POSTGRES_TESTS: 'true'
+        run: node --test backend/tests/foKmLiveJourneysPostgres.test.js
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts
       - name: Build frontend
