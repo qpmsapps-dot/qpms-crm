@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 60392)
+Total output lines: 5564
+
 import {
   DEFAULT_KM_V2_POLICY,
   GPS_REJECTION_REASON,
@@ -2456,6 +2459,51 @@ function wrongCheckoutDeparture(visit, until, options) {
   return departure && departure.capturedAt < checkout ? departure : null;
 }
 
+// A mobile fix may be recorded a few seconds before the checkout request
+// commits its matching lifecycle leg. Recalculate inside that exact saved
+// window instead of relaxing the financial RPC's microsecond boundary check.
+// Preserve longer/ambiguous departures and mode changes for review.
+export function alignVerifiedCheckoutDeparture(leg, attendance, visits, snapshots, options) {
+  if (!options.verifiedDutyTravel || !options.sharedRecovery ||
+      !attendance.logout_time || !['site_checkout_to_next_checkin','last_checkout_to_end_day'].includes(leg.type) ||
+      leg.fromSource !== 'corroborated_mobile_departure' ||
+      !leg.reviewFlags?.includes('VERIFIED_PHYSICAL_DEPARTURE') ||
+      safeAttendanceMetadata(attendance).previous_travel_mode ||
+      safeAttendanceMetadata(attendance).travel_mode_changed_at) return leg;
+  const visit = visits.find(v => v.id === leg.fromVisitId);
+  if (!visit || visit.attendance_id !== attendance.id || visit.checkout_location_status !== 'wrong_location' ||
+      visit.petrol_eligible_after_checkout !== false) return leg;
+  const departure = travelLegTimestamp(leg.fromTime);
+  const checkout = travelLegTimestamp(visitCheckOutTime(visit));
+  const end = travelLegTimestamp(leg.toTime);
+  if (departure == null || checkout == null || end == null ||
+      checkout <= departure || checkout - departure > 6000 || end <= checkout) return leg;
+  // There must be exactly one recorded interval overlapping this journey.
+  // Do not align across other mode/attendance boundaries or active intervals.
+  const overlapping = snapshots.filter(s => {
+    const start = travelLegTimestamp(s.started_at), finish = travelLegTimestamp(s.ended_at);
+    return start != null && start < end && (finish == null || finish > departure);
+  });
+  if (overlapping.length !== 1) return leg;
+  const saved = overlapping[0];
+  const from = coordinateFrom(saved, ['start_lat'], ['start_lng']);
+  const to = coordinateFrom(saved, ['end_lat'], ['end_lng']);
+  if (!saved.id || saved.status !== 'completed' || saved.superseded_at ||
+      saved.attendance_id !== attendance.id ||
+      normalizeTravelMode(saved.travel_mode) !== normalizeTravelMode(attendance.travel_mode) ||
+      saved.payable_km_allowed !== true || !travelModeAllowsPayableKm(saved).payableKmAllowed ||
+      travelLegTimestamp(saved.started_at) !== checkout || travelLegTimestamp(saved.ended_at) !== end ||
+      !nonzeroCoordinate(from) || !nonzeroCoordinate(to) || !nonzeroCoordinate(leg.from) || !nonzeroCoordinate(leg.to) ||
+      haversineKm(from, leg.from) > 0.02 || haversineKm(to, leg.to) > 0.02) return leg;
+  return {...leg, fromTime: parseValidDate(saved.started_at), from,
+    persistedSnapshot: saved, persisted_travel_leg_id: saved.id,
+    endpointEvidence: {...(leg.endpointEvidence || {}), checkout_departure_alignment: {
+      gps_departure_at: isoOrNull(leg.fromTime), recorded_start: saved.started_at,
+      timestamp_difference_ms: checkout - departure, gps_anchor_distance_m: Math.round(haversineKm(from, leg.from)*1000)
+    }},
+    reviewFlags: [...leg.reviewFlags, 'VERIFIED_GPS_DEPARTURE_ALIGNED_TO_RECORDED_WINDOW']};
+}
+
 function nonzeroCoordinate(point) {
   return Boolean(point && isValidCoordinate(point.latitude,point.longitude) &&
     (Number(point.latitude)!==0 || Number(point.longitude)!==0));
@@ -2681,435 +2729,7 @@ export async function calculateTravelLegKm({
     contaminated: (normalizedEvidence.riskFlags || []).includes('OSCILLATION'),
     policy: options.kmV2Policy,
   });
-  const coverageTraceKm = Number(coverageTrace.distanceKm.toFixed(2));
-  const preliminaryCalculation = cleanedPoints.length >= 2
-    ? await calculateActualTravelKm(cleanedPoints, options)
-    : {
-        actualTravelKm: 0,
-        acceptedKm: 0,
-        reconstructedKm: 0,
-        segmentsAccepted: 0,
-        segmentsRejected: 0,
-        segmentsReconstructed: 0,
-        segmentSummary: [],
-      };
-  const preliminaryKm = Number(preliminaryCalculation.actualTravelKm.toFixed(2));
-  const quality = gpsWindowQuality(gpsRows, cleanedPoints, preliminaryKm);
-  const connectedPoints = quality.usable
-    ? connectWindowAnchors(cleanedPoints, {
-        latitude: normalizeNumber(fromLat),
-        longitude: normalizeNumber(fromLng),
-      }, legStart, {
-        latitude: normalizeNumber(toLat),
-        longitude: normalizeNumber(toLng),
-      }, legEnd)
-    : cleanedPoints;
-  const gpsCalculation = quality.usable
-    ? await calculateActualTravelKm(connectedPoints, options)
-    : preliminaryCalculation;
-  const gpsBasedKm = Number(gpsCalculation.actualTravelKm.toFixed(2));
-  const gpsLogCount = gpsRows.length;
-  const validPoints = cleanedPoints.length;
-  const rejectedPoints = Math.max(0, gpsLogCount - validPoints);
-  const gpsUsable = quality.usable && gpsBasedKm > 0;
-
-  const from = {
-    latitude: normalizeNumber(fromLat),
-    longitude: normalizeNumber(fromLng),
-  };
-  const to = {
-    latitude: normalizeNumber(toLat),
-    longitude: normalizeNumber(toLng),
-  };
-  const hasRouteAnchors = isValidCoordinate(from.latitude, from.longitude) && isValidCoordinate(to.latitude, to.longitude);
-  const legElapsedSeconds = (legEnd - legStart) / 1000;
-  const legStraightLineKm = hasRouteAnchors ? haversineKm(from, to) : null;
-  const shortWindowSpeedUncertain = hasRouteAnchors &&
-    legElapsedSeconds > 0 &&
-    legStraightLineKm < (options.kmV2Policy?.speedGateMinimumDistanceKm || DEFAULT_KM_V2_POLICY.speedGateMinimumDistanceKm) &&
-    legStraightLineKm / (legElapsedSeconds / 3600) >
-      (options.kmV2Policy?.maxPhysicalSpeedKmph || DEFAULT_KM_V2_POLICY.maxPhysicalSpeedKmph);
-  if (
-    hasRouteAnchors &&
-    legElapsedSeconds > 0 &&
-    legStraightLineKm >= (options.kmV2Policy?.speedGateMinimumDistanceKm || DEFAULT_KM_V2_POLICY.speedGateMinimumDistanceKm) &&
-    legStraightLineKm / (legElapsedSeconds / 3600) >
-      (options.kmV2Policy?.maxPhysicalSpeedKmph || DEFAULT_KM_V2_POLICY.maxPhysicalSpeedKmph)
-  ) {
-    return {
-      ...fallbackBase,
-      legKm: 0,
-      legSource: 'SKIPPED',
-      payable: false,
-      decision: KM_DECISION.MANUAL_REVIEW,
-      calculationVersion: KM_ENGINE_VERSION,
-      gpsLogCount,
-      validPoints,
-      rejectedPoints,
-      fallbackReason: GPS_REJECTION_REASON.IMPOSSIBLE_SPEED,
-      rawGpsKm,
-      filteredGpsKm: gpsBasedKm,
-      acceptedGpsKm: Number(gpsCalculation.acceptedKm.toFixed(2)),
-      reconstructedGapKm: Number(gpsCalculation.reconstructedKm.toFixed(2)),
-      googleDirectRouteKm: null,
-      gpsLogBindingSource: evidence.bindingSource,
-      reviewFlags: ['IMPOSSIBLE_SPEED'],
-      rejectionReasonCounts: { [GPS_REJECTION_REASON.IMPOSSIBLE_SPEED]: 1 },
-    };
-  }
-  // A weak or rejected recorded trace is not the same as no GPS.
-  // In the new policy a whole-leg road estimate is allowed only with a
-  // genuinely empty evidence window and independently verified endpoints.
-  if (options.verifiedDutyTravel && !gpsUsable && (gpsLogCount > 0 || !options.verifiedRoadEndpoints)) {
-    return {...fallbackBase,legKm:null,legSource:'UNRESOLVED',payable:false,
-      decision:KM_DECISION.MANUAL_REVIEW,gpsLogCount,validPoints,rejectedPoints,
-      rawGpsKm,filteredGpsKm:gpsBasedKm,gpsLogBindingSource:evidence.bindingSource,
-      fallbackReason:gpsLogCount>0?'gps_present_but_insufficient_verified_movement':'road_endpoints_unverified',
-      reviewFlags:['VERIFIED_DUTY_TRAVEL_REVIEW_REQUIRED']};
-  }
-  let googleDirectKm = null;
-  let googleDirectRoute = null;
-  if (hasRouteAnchors) {
-    googleDirectRoute = routeEvidence?.trusted===true?{ok:true,distanceKm:routeEvidence.distanceKm,durationSeconds:routeEvidence.durationSeconds??null}:await googleDirectionsRoute(from, to, options);
-    googleDirectKm = googleDirectRoute.ok
-      ? Number(googleDirectRoute.distanceKm.toFixed(2))
-      : null;
-    if (googleDirectKm === null && routeEvidence?.trusted === true) {
-      googleDirectKm = Number(Number(routeEvidence.distanceKm).toFixed(2));
-    }
-    if (googleDirectKm === null && gpsUsable && legType === 'last_checkout_to_end_day') {
-      const metadata = safeAttendanceMetadata(attendance);
-      const storedComparison = normalizeNumber(
-        metadata.final_return_google_km ?? metadata.final_return_source_comparison?.route_km,
-      );
-      googleDirectKm = Number.isFinite(storedComparison) ? Number(storedComparison.toFixed(2)) : null;
-    }
-  }
-
-  if (gpsUsable) {
-    const coverage = evaluateLegCoverage({
-      acceptedGpsKm: gpsCalculation.acceptedKm,
-      reconstructedGapKm: gpsCalculation.reconstructedKm,
-      coverageTraceKm,
-      straightLineKm: legStraightLineKm,
-      routeEvidence: routeEvidence?.trusted === true
-        ? routeEvidence
-        : googleDirectRoute?.ok
-          ? {
-              trusted: true,
-              exactWindow: true,
-              distanceKm: googleDirectRoute.distanceKm,
-              durationSeconds: googleDirectRoute.durationSeconds,
-              source: 'google_direct_exact_window',
-            }
-          : routeEvidence,
-      elapsedSeconds: legElapsedSeconds,
-      existingRiskFlags: [...(normalizedEvidence.riskFlags || []), ...(gpsCalculation.riskFlags || [])],
-      policy: options.kmV2Policy,
-    });
-    const selectedKm = Number(coverage.selectedKm.toFixed(2));
-    const routeSupportedGapKm = Number(coverage.reconstructedCoverageKm.toFixed(2));
-    const wholeLegGate = applyWholeLegSanityGate({
-      acceptedGpsKm: gpsCalculation.acceptedKm,
-      reconstructedGapKm: gpsCalculation.reconstructedKm + routeSupportedGapKm,
-      calculatedKm: selectedKm,
-      straightLineKm: legStraightLineKm,
-      directRouteKm: googleDirectKm,
-      routeDurationSeconds: googleDirectRoute?.durationSeconds ?? null,
-      elapsedSeconds: legElapsedSeconds,
-      startedAt: legStart,
-      endedAt: legEnd,
-      existingRiskFlags: [
-        ...coverage.riskFlags,
-        ...(shortWindowSpeedUncertain ? ['SHORT_WINDOW_SPEED_UNCERTAIN'] : []),
-      ],
-      policy: options.kmV2Policy,
-    });
-    const decision = coverage.decision === KM_DECISION.MANUAL_REVIEW
-      ? KM_DECISION.MANUAL_REVIEW
-      : wholeLegGate.decision;
-    return {
-      ...fallbackBase,
-      legKm: selectedKm,
-      legSource: coverage.classification === 'ROUTE_SUPPORTED' ? 'GPS_ROUTE_SUPPORTED' : 'GPS_BASED',
-      payable: [KM_DECISION.ACCEPTED, KM_DECISION.ACCEPTED_WITH_WARNING].includes(decision),
-      decision,
-      calculationVersion: KM_ENGINE_VERSION,
-      gpsLogCount,
-      validPoints,
-      rejectedPoints,
-      fallbackReason: null,
-      rawGpsKm,
-      filteredGpsKm: selectedKm,
-      acceptedGpsKm: Number(gpsCalculation.acceptedKm.toFixed(2)),
-      reconstructedGapKm: Number((gpsCalculation.reconstructedKm + routeSupportedGapKm).toFixed(2)),
-      googleDirectRouteKm: googleDirectKm,
-      gpsCoverageClassification: coverage.classification,
-      gpsCoverageTraceKm: coverageTraceKm,
-      routeEvidenceSource: routeEvidence?.source || (googleDirectRoute?.ok ? 'google_direct_exact_window' : null),
-      gpsLogBindingSource: evidence.bindingSource,
-      payableKmSourceReason: coverage.classification === 'ROUTE_SUPPORTED'
-        ? 'cleaned_gps_trace_recovered_with_exact_window_route_support'
-        : coverage.classification === 'MANUAL_REVIEW'
-          ? 'gps_undercoverage_requires_manual_review'
-          : 'gps_cleaned_reconstructed_route_used',
-      reviewFlags: wholeLegGate.riskFlags,
-      rejectionReasonCounts: mergeReasonCounts(
-        normalizedEvidence.rejectionCounts,
-        gpsCalculation.rejectionReasonCounts,
-      ),
-      segmentsAccepted: gpsCalculation.segmentsAccepted,
-      segmentsReconstructed: gpsCalculation.segmentsReconstructed,
-      segmentsRejected: gpsCalculation.segmentsRejected,
-    };
-  }
-
-  if (!hasRouteAnchors) {
-    return {
-      ...fallbackBase,
-      legKm: 0,
-      legSource: 'SKIPPED',
-      payable: false,
-      gpsLogCount,
-      validPoints,
-      rejectedPoints,
-      fallbackReason: 'gps_unusable_and_missing_route_anchors',
-      rawGpsKm,
-      filteredGpsKm: gpsBasedKm,
-      gpsLogBindingSource: evidence.bindingSource,
-    };
-  }
-
-  const googleRoute = googleDirectRoute?.ok
-    ? googleDirectRoute
-    : routeEvidence?.trusted === true
-      ? { ok: true, distanceKm: routeEvidence.distanceKm, durationSeconds: routeEvidence.durationSeconds ?? null }
-    : await googleDirectionsRoute(from, to, options);
-  const googleKm = googleRoute.ok ? googleRoute.distanceKm : null;
-  if (googleKm !== null) {
-    const wholeLegGate = applyWholeLegSanityGate({
-      calculatedKm: googleKm,
-      straightLineKm: legStraightLineKm,
-      directRouteKm: googleKm,
-      routeDurationSeconds: googleRoute.durationSeconds ?? null,
-      elapsedSeconds: legElapsedSeconds,
-      startedAt: legStart,
-      endedAt: legEnd,
-      existingRiskFlags: shortWindowSpeedUncertain ? ['SHORT_WINDOW_SPEED_UNCERTAIN'] : [],
-      policy: options.kmV2Policy,
-    });
-    return {
-      ...fallbackBase,
-      legKm: Number(googleKm.toFixed(2)),
-      legSource: 'GOOGLE_ROUTE_FALLBACK',
-      payable: [KM_DECISION.ACCEPTED, KM_DECISION.ACCEPTED_WITH_WARNING].includes(wholeLegGate.decision),
-      decision: wholeLegGate.decision,
-      calculationVersion: KM_ENGINE_VERSION,
-      gpsLogCount,
-      validPoints,
-      rejectedPoints,
-      rawGpsKm,
-      filteredGpsKm: gpsBasedKm,
-      googleDirectRouteKm: Number(googleKm.toFixed(2)),
-      gpsLogBindingSource: evidence.bindingSource,
-      payableKmSourceReason: 'google_route_used_because_gps_proof_did_not_pass_thresholds',
-      reviewFlags: [...new Set(['INSUFFICIENT_GPS_USED_GOOGLE_FALLBACK', ...wholeLegGate.riskFlags])],
-      fallbackReason: validPoints < 5
-        ? 'gps_valid_points_below_threshold'
-        : gpsLogCount < 10
-          ? 'gps_log_count_below_threshold'
-          : gpsBasedKm <= 0
-            ? 'gps_based_km_zero'
-            : 'gps_valid_ratio_below_threshold',
-    };
-  }
-
-  return {...fallbackBase,legKm:null,legSource:'UNRESOLVED',payable:false,gpsLogCount,validPoints,rejectedPoints,rawGpsKm,filteredGpsKm:gpsBasedKm,
-    straightLineSupportingKm:legStraightLineKm,fallbackReason:googleRoute.errorCode||'road_route_unavailable',reviewFlags:['ROAD_DISTANCE_UNRESOLVED']};
-
-}
-
-export async function recalculateAttendanceTravelLegs(serviceRoleClient, attendanceId, options = {}) {
-  // Evidence mode never finalizes open travel or invokes review/persistence writes.
-  if (options.evidenceOnly === true) options = { ...options, persist: false, persistLegResults: false, auditDelayedCheckout: false };
-  const client = requireServiceRoleClient(serviceRoleClient);
-  if (!attendanceId) {
-    const error = new Error('attendanceId is required for travel-leg recalculation.');
-    error.statusCode = 400;
-    throw error;
-  }
-  const attendance=options.evidenceSnapshot?.attendance||await findAttendance(client,{attendance_id:attendanceId});
-  const visits=options.evidenceSnapshot?.visits||await loadSiteVisits(client,attendance);
-  const travelPolicy = travelModeAllowsPayableKm(attendance);
-  const verifiedDutyTravel = verifiedTravelPolicyEnabled(attendance, options);
-  if (verifiedDutyTravel) options = {...options, verifiedDutyTravel:true};
-  let effectiveEnd = options.evidenceOnly === true && !attendance.logout_time
-    ? { time: null, coordinate: null, source: 'active_attendance_closed_windows_only', bindingSource: 'none', rows: [] }
-    : await resolveEffectiveAttendanceEnd(client, attendance, { includeEvidence:true,evidenceRows:options.evidenceRows });
-  if (options.evidenceOnly === true && !options.sharedRecovery) effectiveEnd = await recoverFinalLegEndpoints(client, attendance, visits, effectiveEnd);
-  const persistedLegSnapshots=options.evidenceSnapshot?.snapshots||await loadPersistedTravelLegSnapshots(client,attendance);
-  const canonicalSnapshots = canonicalizePersistedTravelLegSnapshots(persistedLegSnapshots);
-  const activePrivateLegs = canonicalSnapshots.active.filter((snapshot) => (
-    travelModeAllowsPayableKm(snapshot).payableKmAllowed
-  ));
-  if (activePrivateLegs.length && options.evidenceOnly !== true) {
-    const error = new Error(
-      'A private-vehicle travel leg is still open. Close it before KM recalculation.',
-    );
-    error.statusCode = 409;
-    error.code = 'travel_leg_closure_pending';
-    throw error;
-  }
-  if (!options.sharedRecovery && (canonicalSnapshots.invalid.length || canonicalSnapshots.overlaps.length)) {
-    const error = new Error(
-      'Travel-leg boundaries overlap or are invalid. Manual review is required before recalculation.',
-    );
-    error.statusCode = 409;
-    error.code = 'travel_leg_boundaries_ambiguous';
-    error.details = {
-      invalid_leg_ids: canonicalSnapshots.invalid.map((snapshot) => snapshot.id),
-      overlaps: canonicalSnapshots.overlaps,
-    };
-    throw error;
-  }
-  const expectedLegs=buildCompletedTravelLegs(attendance,visits,effectiveEnd,{...options,validPoints:trustworthyFixes(options.evidenceRows||effectiveEnd.rows||[],attendance)})
-    .filter(leg=>attendance.logout_time || !['last_checkout_to_end_day','full_day_no_site'].includes(leg.type));
-  const persistedCandidateLegs = completedPersistedTravelLegs(canonicalSnapshots.completed, expectedLegs);
-  let candidateLegs = persistedCandidateLegs.length > 0
-    ? persistedCandidateLegs
-    : buildCompletedTravelLegs(attendance, visits, effectiveEnd);
-  if (options.evidenceOnly === true) {
-    // Retain authoritative mode-split boundaries. Add only wholly missing
-    // windows, rather than counting an expected parent over its persisted children.
-    for (const expected of expectedLegs) {
-      if (!expected.fromTime || !expected.toTime || expected.toTime <= expected.fromTime) continue;
-      if (!candidateLegs.some(leg => leg.fromTime < expected.toTime && expected.fromTime < leg.toTime)) candidateLegs.push(expected);
-    }
-    candidateLegs = candidateLegs.filter(leg => leg.fromTime && leg.toTime && leg.toTime > leg.fromTime &&
-      (attendance.logout_time || leg.type !== 'last_checkout_to_end_day'));
-    candidateLegs.sort((a, b) => a.fromTime - b.fromTime);
-  }
-  if(options.sharedRecovery) {
-    candidateLegs=[];
-    for(const expected of expectedLegs) {
-      const overlaps=persistedCandidateLegs.filter(p=>expected.fromTime&&expected.toTime&&p.fromTime<expected.toTime&&p.toTime>expected.fromTime).sort((a,b)=>a.fromTime-b.fromTime);
-      const mixed=overlaps.some(p=>normalizeTravelMode(p.travel_mode)!==normalizeTravelMode(attendance.travel_mode));
-      const historicalSwitch=Boolean(safeAttendanceMetadata(attendance).previous_travel_mode||safeAttendanceMetadata(attendance).travel_mode_changed_at);
-      if(mixed||historicalSwitch) {
-        const complete=overlaps.length>0&&+overlaps[0].fromTime===+expected.fromTime&&+overlaps.at(-1).toTime===+expected.toTime&&overlaps.every((p,i)=>i===0||+overlaps[i-1].toTime===+p.fromTime);
-        if(complete)candidateLegs.push(...overlaps.map(p=>({...p,mode_segment:true,type:expected.type,fromVisitId:expected.fromVisitId,toVisitId:expected.toVisitId})));
-        else candidateLegs.push({...expected,forcedSkipReason:'recorded_mode_requires_review'});
-      } else candidateLegs.push(expected);
-    }
-  }
-  const legAudit = [];
-  const delayedCheckoutAudits = [];
-
-  for (const visit of options.auditDelayedCheckout === false ? [] : visits) {
-    try {
-      const audit = await auditDelayedCheckoutMissingKmForVisit(client, visit, options);
-      if (audit.audited || audit.updated) {
-        delayedCheckoutAudits.push({
-          visit_id: visit.id,
-          ...audit,
-        });
-      }
-    } catch (error) {
-      delayedCheckoutAudits.push({
-        visit_id: visit.id,
-        audited: false,
-        updated: false,
-        reason: 'delayed_checkout_audit_failed',
-        message: error.message,
-      });
-      log('DELAYED_CHECKOUT_REVIEW_AUDIT_FAILED', {
-        visit_id: visit.id,
-        employee_code: attendance.employee_code || attendance.fo_user_id || null,
-        attendance_id: attendance.id,
-        message: error.message,
-      });
-    }
-  }
-
-  // Give the final return its opportunity before previously paid inbound legs
-  // consume the shared, bounded provider budget. Results remain chronological.
-  const calculationOrder=options.sharedRecovery && attendance.logout_time
-    ? [...candidateLegs].sort((a,b)=>Number(b.type==='last_checkout_to_end_day')-Number(a.type==='last_checkout_to_end_day')) : candidateLegs;
-  for (const leg of calculationOrder) {
-    if (options.deadlineAt && Date.now() >= options.deadlineAt) {
-      const error = new Error('Travel evidence calculation exceeded its time budget. Retry this date.');
-      error.statusCode = 504;
-      error.code = 'KM_EVIDENCE_TIMEOUT';
-      throw error;
-    }
-    if(options.sharedRecovery && canonicalSnapshots.overlaps.some(o=>[o.previous_id,o.current_id].some(id=>persistedLegSnapshots.some(p=>p.id===id&&leg.fromTime&&leg.toTime&&new Date(p.started_at)<leg.toTime&&new Date(p.ended_at)>leg.fromTime)))){legAudit.push(skippedLegAudit(leg,'persisted_boundaries_require_review'));continue;}
-    if (leg.forcedSkipReason) {
-      legAudit.push(skippedLegAudit(leg, leg.forcedSkipReason));
-      continue;
-    }
-    if (!leg.fromTime || !leg.toTime || leg.toTime <= leg.fromTime) {
-      legAudit.push(skippedLegAudit(leg, 'incomplete_time_window'));
-      continue;
-    }
-    if (!leg.from || !leg.to) {
-      legAudit.push(skippedLegAudit(leg, 'missing_leg_coordinates'));
-      continue;
-    }
-    const persistedLegSnapshot = persistedSnapshotForLeg(leg, persistedLegSnapshots);
-    const legMode = normalizeTravelMode(leg.travel_mode || persistedLegSnapshot?.travel_mode || attendance.travel_mode);
-    const legPolicy = travelModeAllowsPayableKm({
-      travel_mode: legMode,
-      payable_km_allowed: leg.payable_km_allowed ?? persistedLegSnapshot?.payable_km_allowed ?? attendance.payable_km_allowed,
-      metadata: {},
-    });
-    const expectedWindow = options.evidenceOnly === true ? expectedLegs.find(expected =>
-      expected.fromTime && expected.toTime && expected.fromTime <= leg.fromTime && expected.toTime >= leg.toTime) : null;
-    const originVisit = expectedWindow?.fromVisitId ? visits.find(visit => visit.id === expectedWindow.fromVisitId) : null;
-    const destinationVisit = expectedWindow?.toVisitId ? visits.find(visit => visit.id === expectedWindow.toVisitId) : null;
-    const policyOptions = verifiedDutyTravel ? {...options,verifiedRoadEndpoints:
-      independentlyVerifiedRoadEndpoints(leg,originVisit,destinationVisit,attendance)} : options;
-    const calculationOptions = options.sharedRecovery && !legPolicy.payableKmAllowed
-      ? { ...policyOptions, googleDirectionsContext: { enabled: false, callsAttempted: 0, maxCalls: 0 }, maxGoogleDirectionsCalls: 0 }
-      : policyOptions;
-    const routeEvidence = trustedSiteRouteEvidenceForLeg(leg, visits, attendance);
-    const result = await calculateTravelLegKm({
-      client,
-      attendance,
-      fromTime: leg.fromTime,
-      toTime: leg.toTime,
-      fromLat: leg.from.latitude,
-      fromLng: leg.from.longitude,
-      toLat: leg.to.latitude,
-      toLng: leg.to.longitude,
-      employeeCode: attendance.employee_code || attendance.fo_user_id,
-      attendanceId: attendance.id,
-      legType: leg.type,
-      routeEvidence,
-      options: calculationOptions,
-    });
-    const source = leg.type === 'full_day_no_site' && result.legSource === 'GPS_BASED'
-      ? 'FULL_DAY_GPS_NO_SITE'
-      : result.legSource;
-    const legRatePerKm = ratePerKmForTravelMode(
-      legMode,
-      persistedLegSnapshot?.rate_per_km ?? leg.rate_per_km ?? attendance.rate_per_km,
-    );
-    // An absent checkout cannot have a successful-checkout eligibility flag.
-    // Corroborated physical departure is separate evidence, never approval of
-    // an actual wrong-location checkout or an explicit review restriction.
-    const recoveredDeparture = options.sharedRecovery && leg.fromSource === 'corroborated_mobile_departure' && originVisit && !visitCheckOutTime(originVisit);
-    const checkoutConcern = options.evidenceOnly === true && originVisit && (recoveredDeparture
-      ? safeVisitMetadata(originVisit).requires_checkout_review === true || Number(originVisit.checkout_distance_meters) > 1000
-      : originVisit.petrol_eligible_after_checkout !== true);
-    // Explicit wrong-location checkout remains an attendance alert. Only
-    // a completed, independently accepted GPS journey may bypass its KM
-    // penalty. No road-only estimates, unknown eligibility, spoofed travel
-    // or manual-review decisions are upgraded.
-    const verifiedWrongCheckoutTravel = Boolean(verifiedDutyTravel && checkoutConcern &&
-      originVisit.checkout_location_status === 'wrong_location' &&
-      originVisit.petrol_eligible_after_checkout === false &&
-      result.payable === true && ['GPS_BASED','GPS_ROUTE_SUPPORTED'].includes(result.legSource) &&
-      ['GPS_COMPLETE','ROUTE_SUPPORTED'].includes(result.gpsCoverageClassification) &&
+  const coverageTraceKm = Number(coverage…5392 tokens truncated….gpsCoverageClassification) &&
       result.gpsLogCount >= MIN_WINDOW_RAW_GPS_ROWS && result.validPoints >= MIN_WINDOW_VALID_GPS_POINTS &&
       result.validPoints / result.gpsLogCount >= MIN_WINDOW_VALID_GPS_RATIO && result.acceptedGpsKm > 0);
     const checkoutReview=checkoutConcern && !verifiedWrongCheckoutTravel;

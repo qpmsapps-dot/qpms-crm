@@ -154,6 +154,28 @@ test('ordinary site arrivals persist verified closed journeys before End Day wit
     const replay=await dispatch(journey.id);assert.equal(replay.additionalKm,0);assert.deepEqual(state(journey.id).credits,after.credits);
    }finally{delete environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED;delete environment.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM;delete environment.KM_VERIFIED_DUTY_TRAVEL_SCOPE;}
   });
+  await check('verified GPS checkout clock skew posts inside the exact saved lifecycle window once',async()=>{
+   const journey=fixture('LOCAL_VERIFIED_CLOCK');const visit=arrival(journey,'20',75.0066667);
+   const initial=await dispatch(journey.id);assert.equal(initial.financial_posted,true,JSON.stringify(initial));
+   const before=state(journey.id),leg=crypto.randomUUID(),departure='2026-10-26T03:23:01.043827Z',ended='2026-10-26T04:00:00.000765Z';
+   sql(`update fo_site_visits set check_out_time='${departure}',check_out_latitude=12,check_out_longitude=75.0076667,status='Completed',petrol_eligible_after_checkout=false,checkout_location_status='wrong_location',checkout_distance_meters=109 where id='${visit}';
+   insert into fo_travel_legs(id,attendance_id,employee_code,fo_user_id,travel_mode,payable_km_allowed,started_at,ended_at,start_lat,start_lng,end_lat,end_lng,status,rate_per_km)
+   values('${leg}','${journey.id}','${journey.code}','${journey.code}','bike',true,'${departure}','${ended}',12,75.0076667,12,75.02,'completed',4)`);
+   end(journey);
+   environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED='true';environment.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM='2026-10-26';environment.KM_VERIFIED_DUTY_TRAVEL_SCOPE=journey.id;
+   try {
+    const result=await dispatch(journey.id);assert.equal(result.financial_posted,true,JSON.stringify(result));
+    const after=state(journey.id),receipt=after.credits.find(c=>c.evidence.type==='last_checkout_to_end_day');
+    assert.ok(receipt?.evidence.review_flags.includes('VERIFIED_GPS_DEPARTURE_ALIGNED_TO_RECORDED_WINDOW'),JSON.stringify(receipt));
+    assert.ok(receipt.evidence.checkout_penalty_separated);
+    assert.equal(receipt.evidence.persisted_travel_leg_id,leg);
+    assert.equal(json(`select to_jsonb(started_at='${departure}'::timestamptz and ended_at='${ended}'::timestamptz) from fo_km_incremental_credits where id='${receipt.id}'`),true);
+    assert.equal(after.attendance.total_approved_km,Math.round((Number(before.attendance.total_approved_km)+result.additionalKm)*100)/100);
+    for(const c of before.credits)assert.deepEqual(after.credits.find(x=>x.id===c.id),c);
+    sql(`select fo_queue_final_leg_reconciliation_v251(array['${journey.id}']::uuid[],'Isolated checkout clock skew replay')`);
+    const replay=await dispatch(journey.id);assert.equal(replay.additionalKm,0);assert.deepEqual(state(journey.id).credits,after.credits);
+   } finally {delete environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED;delete environment.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM;delete environment.KM_VERIFIED_DUTY_TRAVEL_SCOPE;}
+  });
   await check('authenticated owner can switch modes after live payment without repricing or losing receipts',async()=>{
    const change=fixture('LOCAL_LIVE_CHANGE');const visit=arrival(change,'20',75.0066667);await dispatch(change.id);const before=state(change.id);
    sql('grant select,update on fo_attendance to authenticated');
