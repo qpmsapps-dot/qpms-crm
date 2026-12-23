@@ -1,4 +1,5 @@
 import {retainFaultTrackerUpdates} from './faultTrackerPersistence.js';
+import {retailStoreCodeIndex} from '../shared/retailStoreCodes.js';
 import {assertRetailMis,RETAIL_MIS_MODULES,retailOosState,retailMisState} from '../shared/retailMisAccess.js';
 import {indiaToday,validDate,stateLabel} from '../shared/retailAttendance.js';
 import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
@@ -51,11 +52,7 @@ export async function retailMisReport(client,profile,access,module,input={}){
   const code=value=>String(value??'').trim().toUpperCase();
   const allowed=new Set((access.states||[]).map(retailMisState).filter(Boolean));
   if(!allowed.size)throw Object.assign(Error('Verified MEPC MIS state assignment required.'),{statusCode:403});
-  const stores=new Map();
-  for(const store of result.stores){
-   const key=code(store.store_code);
-   if(key)stores.set(key,stores.has(key)?null:store);
-  }
+  const stores=retailStoreCodeIndex(result.stores);
   const candidates=result.rows.flatMap(row=>{
    const store=stores.get(code(row.store_code)),state=retailMisState(store?.state);
    return store?.status==='Active'&&allowed.has(state)&&row.is_active===true&&row.import_batch_id?[{row,state}]:[];
