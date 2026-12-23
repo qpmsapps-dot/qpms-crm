@@ -19,10 +19,10 @@ import RetailStatePerformance from '../../components/reliance-retail/RetailState
 import {summarizeReportedOperations} from '../../utils/retailStatePerformance.js';
 
 const emptyForm=()=>({store_id:'',scheduled_date:indiaToday(),request_id:crypto.randomUUID()});
-export default function RetailOperations({kind='maintenance'}) {
- return kind==='thermography'?<ThermographyReports/>:<RetailOperationsTracker kind={kind}/>;
+export default function RetailOperations({kind='maintenance',mepcMis=false}) {
+ return kind==='thermography'?<ThermographyReports/>:<RetailOperationsTracker kind={kind} mepcMis={mepcMis}/>;
 }
-function RetailOperationsTracker({kind}) {
+function RetailOperationsTracker({kind,mepcMis=false}) {
  const {user}=useAuth();
  const entry=useRef(null);
  const maintenance=kind==='maintenance',title=maintenance?'CM / PM Calls':'Thermography';
@@ -32,7 +32,7 @@ function RetailOperationsTracker({kind}) {
  const [month,setMonth]=useState(entryScope?.month||indiaToday().slice(0,7)),[state,setState]=useState(entryScope?.state||''),[store,setStore]=useState(entryScope?.store||''),[query,setQuery]=useState('');
  const [loadedReport,setReport]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[refresh,setRefresh]=useState(0);
  const [form,setForm]=useState(emptyForm),[confirmation,setConfirmation]=useState(null),[history,setHistory]=useState(null),[callKind,setCallKind]=useState(entryScope?.kind||'CM'),[page,setPage]=useState(0),[size,setSize]=useState(25);
- const endpoint=`/api/reliance-retail/operations/${kind}`;
+ const endpoint=mepcMis?'/api/reliance-retail/mis/mepc-standard/maintenance':`/api/reliance-retail/operations/${kind}`;
  const reportKey=JSON.stringify([kind,month,state,store]);
  const report=loadedReport?.key===reportKey&&isCompleteOperationsReport(loadedReport.data,kind)?loadedReport.data:null;
  useEffect(()=>{
@@ -48,7 +48,7 @@ function RetailOperationsTracker({kind}) {
  function openEntry(){entry.current?.scrollIntoView({behavior:'smooth',block:'center'});entry.current?.querySelector('select')?.focus({preventScroll:true});}
  const selected=report?.stores.find(s=>s.id===form.store_id);
  const module=report?.modules?.[callKind.toLowerCase()];
- const excel=useRetailExcelRows(maintenance?'cmpm':'thermography',month==='2026-10',month);
+ const excel=useRetailExcelRows(maintenance?'cmpm':'thermography',!mepcMis&&month==='2026-10',month);
  const completedForReport=r=>r.completed===true||Boolean(r.team_confirmed_as_of);
  const reported=excelOperationsRows(excel.rows,maintenance?callKind:'THERMOGRAPHY',{state,store,query});
  const unsearchedExcel=excelOperationsRows(excel.rows,maintenance?callKind:'THERMOGRAPHY',{state,store});
@@ -83,6 +83,7 @@ function RetailOperationsTracker({kind}) {
  // October Excel rows are source-reported, not canonical verified call logs.
  const performanceSource=unsearchedExcel.length?unsearchedExcel:maintenance?(module?.stores||[]):(report?.rows||[]);
  const statePerformance=summarizeReportedOperations(maintenance&&!unsearchedExcel.length?performanceSource.map(r=>({...r,completed:completedForReport(r)})):performanceSource);
+ if(mepcMis)statePerformance.rows=statePerformance.rows.filter(row=>report?.available_states?.some(s=>reportingState(s)===row.state));
  const sourceLabel=unsearchedExcel.length?'October Excel-reported rows':module?.team_confirmation_available===true?'Recorded calls and bulk-confirmed completions':'Recorded operational rows';
  const confirmationSummary=maintenance&&callKind==='CM'&&month==='2026-12'?module:null;
  return <section className={`retail-report ${maintenance ? "retail-maintenance-report" : "retail-thermography-report"}`}>
@@ -92,7 +93,7 @@ function RetailOperationsTracker({kind}) {
   </ReportHeader>
   <ReportFilters>
    <label>Month<input aria-label={`${title} month`} type="month" value={month} onChange={e=>resetFilters(()=>setMonth(e.target.value))}/></label>
-   <label>State<select aria-label={`${title} state`} value={state} onChange={e=>resetFilters(()=>{setState(e.target.value);setStore('');})}><option value="">All authorized states</option>{REPORTING_STATES.map(s=><option key={s.code} value={s.code}>{s.label}</option>)}</select></label>
+   <label>State<select aria-label={`${title} state`} value={state} onChange={e=>resetFilters(()=>{setState(e.target.value);setStore('');})}><option value="">All authorized states</option>{(mepcMis?(report?.available_states||[]).map(s=>({code:s,label:s})):REPORTING_STATES).map(s=><option key={s.code} value={s.code}>{s.label}</option>)}</select></label>
    <label>Store Code<select aria-label={`${title} store filter`} value={store} onChange={e=>resetFilters(()=>setStore(e.target.value))}><option value="">All authorized stores</option>{report?.stores.map(s=><option key={s.id} value={s.id}>{s.store_code} · {s.store_name}</option>)}</select></label>
    <label>Search<input aria-label={`${title} search`} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Store Code, name or status"/></label>
    {maintenance&&<label>Call<select aria-label="Maintenance kind" value={callKind} onChange={e=>{setCallKind(e.target.value);setPage(0);setConfirmation(null);}}><option>CM</option><option>PM</option></select></label>}
@@ -109,8 +110,8 @@ function RetailOperationsTracker({kind}) {
    {!maintenance&&<ReportNotice>Current recorded statuses for the selected schedule month, not reconstructed historical status at a cutoff.</ReportNotice>}
    <ReportNotice>{maintenance?`${callKind}: ${window.start} through ${window.end} · ${window.status}. Today (India): ${report.today}. Previous months are locked. Multiple call logs per store are allowed within the selected window. Existing logs cannot be edited or deleted.`:`Reports follow the scheduled month. Client approval is due 10 calendar days after completion; overdue starts the next day. Late approvals remain marked late.`}</ReportNotice>
    <RetailStatePerformance title={maintenance?`${callKind} — state-wise performance`:'Thermography — state-wise performance'}
-    summary={statePerformance} selectedState={state}
-    onState={value=>resetFilters(()=>{setState(value);setStore('');})}
+    summary={statePerformance} scopeLabel={mepcMis?"Assigned states":"Six reporting states"} selectedState={mepcMis?reportingState(state):state}
+    onState={value=>resetFilters(()=>{setState(mepcMis?report?.available_states?.find(s=>reportingState(s)===value)||'':value);setStore('');})}
     columns={[{key:'scheduled',label:maintenance?'Store / call rows':'Inspection rows'},
      {key:'completed',label:maintenance?'Reported complete':'Reports submitted / completed'},
      {key:'pending',label:'Pending'},

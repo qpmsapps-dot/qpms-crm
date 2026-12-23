@@ -8,15 +8,16 @@ async function rows(request){
  if(error||!Array.isArray(data))throw fail(503,'Training detail unavailable.');
  return data;
 }
-export async function retailHkTrainingDetail(client,profile,access,id){
- if(access?.role!=='MIS_HK'||!Array.isArray(access.states)||!access.states.length)throw fail(403,'Active HK MIS assignment required.');
- assertRetailMis(access,'training-hk');
+export async function retailHkTrainingDetail(client,profile,access,id,{mepc=false}={}){
+ const role=mepc?'MIS_MEPC':'MIS_HK',module=mepc?'training-mepc':'training-hk',category=mepc?'technical_mep':'hk',trainingClass=mepc?'MEPC':'HK';
+ if(access?.role!==role||!Array.isArray(access.states)||!access.states.length)throw fail(403,'Active HK MIS assignment required.');
+ assertRetailMis(access,module);
  if(!uuid.test(id))throw fail(400,'Select a valid Training session.');
  const pointer=(await rows(client.from('training_sessions').select('id,training_date').eq('id',id).limit(1)))[0];
  const notFound=()=>fail(404,'Training session was not found in your scope.');
  if(!pointer?.training_date)throw notFound();
- const report=await retailMisReport(client,profile,access,'training-hk',{from:pointer.training_date,to:pointer.training_date});
- const row=report.category==='hk'&&report.rows?.find(r=>r.id===id&&r.training_class==='HK'&&['submitted','completed'].includes(r.status)&&access.states.includes(r.state));
+ const report=await retailMisReport(client,profile,access,module,{from:pointer.training_date,to:pointer.training_date});
+ const row=report.category===category&&report.rows?.find(r=>r.id===id&&r.training_class===trainingClass&&['submitted','completed'].includes(r.status)&&access.states.includes(r.state));
  const store=row&&report.stores?.find(s=>s.id===row.retail_store_id&&s.state===row.state);
  if(!row||!store)throw notFound();
  const allowedFiles=new Set((report.evidence||[]).filter(e=>e.existing===true&&e.record_id===id&&e.status==='uploaded').map(e=>e.id));
@@ -29,7 +30,7 @@ export async function retailHkTrainingDetail(client,profile,access,id){
  return {
   session:{id:row.id,status:row.status,training_date:row.training_date,created_at:row.created_at,submitted_at:row.submitted_at,trainer_name_snapshot:row.trainer_name_snapshot,trainer_employee_code_snapshot:row.submitted_by_employee_code},
   store:{id:store.id,store_code:store.store_code,store_name:store.store_name,state:store.state},
-  category:{code:'hk'},attendees,topics:safeTopics,evidence:evidence.filter(e=>allowedFiles.has(e.id)),
+  category:{code:category},attendees,topics:safeTopics,evidence:evidence.filter(e=>allowedFiles.has(e.id)),
   counts:{topics:safeTopics.length,topics_covered:safeTopics.filter(t=>t.is_covered===true).length,attendees:attendees.length},
  };
 }

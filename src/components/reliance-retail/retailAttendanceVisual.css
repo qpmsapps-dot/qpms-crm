@@ -71,3 +71,5 @@
 }
 @media(max-width:420px){.rr-attendance-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){.rr-attendance-page *{scroll-behavior:auto!important}}
+
+@media(min-width:1151px){.rr-attendance-kpi-grid.rr-attendance-single-class{grid-template-columns:repeat(3,minmax(0,1fr))}}

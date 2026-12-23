@@ -1,3 +1,5 @@
+import {assertRetailMis,retailMisState} from '../shared/retailMisAccess.js';
+import {retailMisReport,misRpc} from './retailMisService.js';
 import {assertRetailAccess} from './relianceRetailManagementService.js';
 import {indiaToday,validDate} from '../shared/retailAttendance.js';
 import {operationMonth,maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
@@ -30,6 +32,9 @@ export async function retailOperationsReport(client,profile,kind,input={}) {
   const {source,month}=await retailOperationsSource(client,profile,kind,input);
   if(kind!=='maintenance')return thermographyReport(source,month,input);
   const report=maintenanceReport(source,month,input);
+  return decorateMaintenanceConfirmations(client,report,month);
+}
+async function decorateMaintenanceConfirmations(client,report,month){
   if(month!=='2026-12')return report;
   // Read only after the existing provider has checked access and returned the
   // authorized store cohort. Never use the submitted list to expand the cohort.
@@ -70,4 +75,36 @@ export async function commandRetailThermography(client,profile,input) {
     try{validDate(input.scheduled_date);}catch{throw fail(400,'Select a valid scheduled date.');}
   }else if(!uuid(input.id)||!Number.isInteger(input.revision)||input.revision<1)throw fail(400,'Inspection and current revision required.');
   return rpc(client,'rpc_retail_thermography_command',{p_actor:profile.id,p_action:input.status,p_store:input.store_id||null,p_record:input.id||null,p_scheduled:input.scheduled_date||null,p_revision:input.revision??null,p_request:input.request_id});
+}
+
+export async function mepcMaintenanceReport(client,profile,access,input={}){
+ if(profile.role!=='MIS_MEPC'||access.role!=='MIS_MEPC')throw fail(403,'MEPC MIS assignment required.');
+ assertRetailMis(access,'maintenance');
+ const month=input.month||indiaToday().slice(0,7),first=operationMonth(month),
+  last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10);
+ const state=input.state?retailMisState(input.state):null;
+ if(input.state&&!state)throw fail(400,'Select a valid state.');
+ if(state)assertRetailMis(access,'maintenance',state);
+ const source=await retailMisReport(client,profile,access,'maintenance',{from:first,to:last,state:state||undefined});
+ const states=new Set(access.states.map(retailMisState)),ids=new Set(source.stores?.map(s=>s.id));
+ if(source.complete!==true||!Array.isArray(source.stores)||!source.stores.every(s=>states.has(retailMisState(s.state)))||
+   !Array.isArray(source.rows)||!source.rows.every(r=>ids.has(r.retail_store_id)))throw fail(503,'Authorized CM/PM report unavailable.');
+ if(input.store&&!ids.has(input.store))throw fail(403,'Store is outside assigned state.');
+ const calls=source.rows,events=[];
+ for(let i=0;i<calls.length;i+=100){
+  const result=await client.from('reliance_retail_management_audit').select('id,entity_id,action,actor_profile_id,created_at,before_state,after_state')
+   .eq('entity_type','retail_maintenance').in('entity_id',calls.slice(i,i+100).map(c=>c.id)).limit(1000);
+  if(result.error||!Array.isArray(result.data)||result.data.length===1000)throw fail(503,'CM/PM audit unavailable.');
+  events.push(...result.data);
+ }
+ const report=maintenanceReport({today:indiaToday(),stores:source.stores.map(s=>({...s,can_save:s.status==='Active'&&access.read_only!==true})),calls,events},month,{store:input.store});
+ const allowedReporting=new Set(access.states.map(s=>s==='KA'?'KN':s==='PY'?'TN':s));
+ for(const kind of ['cm','pm'])report.modules[kind].rows=report.modules[kind].rows.filter(r=>allowedReporting.has(r.state));
+ return {...await decorateMaintenanceConfirmations(client,report,month),available_states:access.states};
+}
+export async function mepcMaintenanceComplete(client,profile,access,input){
+ if(profile.role!=='MIS_MEPC'||access.role!=='MIS_MEPC'||access.read_only===true)throw fail(403,'MEPC MIS editor required.');
+ assertRetailMis(access,'maintenance');
+ if(!uuid(input.store_id)||!uuid(input.request_id)||!['CM','PM'].includes(input.kind))throw fail(400,'Select an authorized store and call kind.');
+ return misRpc(client,'rpc_retail_mis_command',{p_actor:profile.id,p_module:'maintenance',p_action:'COMPLETE',p_data:{store_id:input.store_id,request_id:input.request_id,kind:input.kind,month:operationMonth(input.month),reason:'MEPC MIS recorded call completion'}});
 }

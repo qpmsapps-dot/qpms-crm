@@ -1,0 +1,10 @@
+import {useEffect,useState} from 'react';
+import {authenticatedApiRequest} from '../../services/api.js';
+const api=async(path,config={})=>(await authenticatedApiRequest({url:'/api/reliance-retail/mis/mepc-training/review'+path,...config})).data.result;
+export default function RetailMepcTrainingReview({from,to}){
+ const [report,setReport]=useState(null),[error,setError]=useState(''),[links,setLinks]=useState({});
+ useEffect(()=>{let live=true;queueMicrotask(()=>{if(live){setReport(null);setError('');setLinks({});}});api('',{params:{from,to}}).then(r=>{if(live)setReport(r);}).catch(e=>{if(live&&e.response?.status!==403)setError(e.response?.data?.message||e.message);});return()=>{live=false;};},[from,to]);
+ async function view(id){try{const r=await api('/evidence/'+encodeURIComponent(id));if(new URL(r.url).protocol!=='https:')throw Error('Evidence unavailable.');setLinks(l=>({...l,[id]:r.url}));}catch(e){setError(e.response?.data?.message||e.message);}}
+ if(!report?.active&&!error)return null;
+ return <section className="dc-card dc-work" aria-label="MEPC MIS submitted training"><div className="dc-card-heading"><h2>MEPC MIS submitted training</h2><span>Separate from verified FO training</span></div>{error&&<p role="alert">{error}</p>}<div className="dc-table-scroll"><table><thead><tr>{['Date','Store','State','Topic / trainer','Training details','Submitted by','Images'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{report?.rows?.map(r=><tr key={r.id}><td>{r.activity_date}</td><td>{r.store_code} · {r.store_name}</td><td>{r.state}</td><td>{r.topic_name||'Not recorded'} · {r.trainer_name||'Not recorded'} · {r.attendee_count??'Unknown'} attendees</td><td>{r.remarks}</td><td>{r.submitted_by}</td><td>{r.evidence?.map(e=><span key={e.id}>{links[e.id]?<a href={links[e.id]} target="_blank" rel="noopener noreferrer">View photo</a>:<button onClick={()=>void view(e.id)}>Open image</button>}</span>)}</td></tr>)}</tbody></table></div>{report&&!report.rows?.length&&<p>No submitted MIS training records for this date range.</p>}</section>;
+}

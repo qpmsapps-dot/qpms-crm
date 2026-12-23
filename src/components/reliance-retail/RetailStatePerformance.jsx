@@ -11,7 +11,7 @@ export default function RetailStatePerformance({
  title='State-wise performance',summary,columns=[
   {key:'scheduled',label:'Scheduled'},{key:'completed',label:'Completed'},
   {key:'pending',label:'Pending'},{key:'percentage',label:'Completion',rate:true}
- ],note='',onState,selectedState=''
+ ],note='',onState,selectedState='',scopeLabel='Six reporting states'
 }){
  const rows=summary?.rows||RETAIL_STATE_ORDER.map(s=>({state:s.code,label:s.label}));
  const total=summary?.total||{};
@@ -24,7 +24,7 @@ export default function RetailStatePerformance({
   return row[col.key]==null?'—':fmt(row[col.key]);
  };
  return <section className="retail-report-panel retail-state-performance" aria-label={title}>
-  <div className="retail-report-panel-heading"><h2>{title}</h2><span>Six reporting states · {summary?'Source-based':'Not loaded'}</span></div>
+  <div className="retail-report-panel-heading"><h2>{title}</h2><span>{scopeLabel} · {summary?'Source-based':'Not loaded'}</span></div>
   <div className="retail-report-table" role="region" aria-label={title+' table'} tabIndex={0}>
    <table><thead><tr><th scope="col">State</th>{columns.map(col=><th scope="col" key={col.key}>{col.label}</th>)}</tr></thead>
     <tbody>{rows.map(row=><tr key={row.state} className={selectedState===row.state?'retail-state-selected':''}>

@@ -31,6 +31,16 @@ export async function retailMisReport(client,profile,access,module,input={}){
  const requestedState=input.state?(stateLabel(input.state)==='KN'?'KA':stateLabel(input.state)):null;
  if(module.startsWith('attendance-')&&requestedState)assertRetailMis(access,module,requestedState);
  if(module.startsWith('attendance-')&&from!==(input.view==='daily'?to:to.slice(0,7)+'-01'))throw Object.assign(Error('Attendance targets require a month-start to cutoff reporting period.'),{statusCode:400});
+ if(module==='training-mepc'&&input.view==='mis-records'){
+  if(access.role!=='MIS_MEPC'||profile.role!=='MIS_MEPC')throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});
+  if(input.state)assertRetailMis(access,module,input.state);
+  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
+  const allowed=new Set(access.states.map(retailMisState)),stores=result.stores;
+  if(result.complete!==true||!Array.isArray(stores)||stores.some(s=>!allowed.has(retailMisState(s.state))))throw Object.assign(Error('Scoped MIS training records unavailable.'),{statusCode:503});
+  const ids=new Set(stores.map(s=>s.id));
+  const rows=result.rows.filter(r=>r.module===module&&ids.has(r.retail_store_id)&&r.details?.source_kind==='mis_operational').map(r=>({id:r.id,store_code:r.store_code,store_name:r.store_name,state:r.state,activity_date:r.activity_date,status:r.status,revision:r.revision,remarks:r.remarks,topic_id:r.details.topic_id,topic_name:r.details.topic_name,trainer_name:r.details.trainer_name,attendee_count:r.details.attendee_count,can_edit:r.created_by===profile.id&&r.status==='draft'&&access.read_only!==true}));
+  const recordIds=new Set(rows.map(r=>r.id));return {rows,stores,evidence:result.evidence.filter(e=>recordIds.has(e.record_id)&&!e.existing),can_create:access.read_only!==true,complete:true};
+ }
  if(['training-hk','training-mepc'].includes(module))return misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_from:from,p_to:to,p_state:input.state||null});
  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
  if(module==='fault'&&['MIS_MEPC','CENTRAL_MIS'].includes(access.role)&&input.view==='coordinator'){

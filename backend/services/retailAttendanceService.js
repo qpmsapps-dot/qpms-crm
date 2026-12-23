@@ -260,8 +260,12 @@ export async function retailAttendanceEmployees(client, profile, input) {
   if (!store) throw attendanceError(403, 'Store is outside your authorized scope.');
   const date = validDate(input.date);
   const page = Math.max(0, Number.parseInt(input.page, 10) || 0);
-  const rows = await data(client.from('retail_employee_daily_attendance').select('employee_code,employee_name,store_code_snapshot,class,attendance_subclass,attendance_date,original_status,credit')
-    .eq('retail_store_id', input.store_id).eq('attendance_date', date).is('superseded_at', null).order('employee_code').range(page * 100, page * 100 + 100));
+  let query=client.from('retail_employee_daily_attendance').select('employee_code,employee_name,store_code_snapshot,class,attendance_subclass,attendance_date,original_status,credit')
+    .eq('retail_store_id', input.store_id).eq('attendance_date', date).is('superseded_at', null);
+  const kind=retailMisRole(profile.role)?profile._retailMisModule==='attendance-hk'?'HK':profile._retailMisModule==='attendance-mepc'?'MEPC':null:null;
+  if(kind)query=query.eq('class',kind);
+  const rows=await data(query.order('employee_code').range(page*100,page*100+100));
+  if(kind&&rows.some(row=>row.class!==kind))throw attendanceError(502,'Attendance employee class mismatch.');
   return rows.map(row => ({ ...row, reporting_state: reportingState(store.state), original_geographic_state: store.state }));
 }
 

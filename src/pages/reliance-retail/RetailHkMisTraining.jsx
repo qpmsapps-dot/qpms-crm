@@ -15,8 +15,9 @@ import { authorizeHkTrainingEvidence, loadHkMisTraining, fetchHkTrainingDetail, 
 import { trainingOverview, trainingEvidenceState } from '../../utils/trainingView.js';
 import '../../components/reliance-retail/deepCleaningV2.css';
 import '../../components/reliance-retail/trainingV2.css';
-export default function RetailHkMisTraining() {
-  usePageTitle('Reliance Retail HK Training');
+import '../../components/reliance-retail/mepcTrainingUploads.css';
+export default function RetailHkMisTraining({mepc=false,extra=null}) {
+  usePageTitle(mepc?'Reliance Retail MEPC Training':'Reliance Retail HK Training');
   const location = useLocation();
   const [entryScope] = useState(() => readRetailNavigation(location.state, 'training', indiaToday()));
   const [hkReport, setHkReport] = useState(null);
@@ -72,13 +73,13 @@ export default function RetailHkMisTraining() {
         setDetailBusy(false);
       }
     });
-    loadHkMisTraining(authenticatedApiRequest,{from,to}).then(report=>{
+    loadHkMisTraining(authenticatedApiRequest,{from,to},mepc).then(report=>{
       if(live){setHkReport(report);setSessions(report.rows);setSnapshot(report.snapshot);}
     }).catch(cause=>{
       if(live)setError(cause.response?.data?.message||cause.message);
     }).finally(()=>{if(live)setBusy(false);});
     return ()=>{live=false;invalidateInspection();};
-  }, [from, to, refresh, invalidateInspection]);
+  }, [from, to, refresh, invalidateInspection,mepc]);
   const rows = useMemo(() => filterHkTrainingRows(sessions,filter,query),[sessions,filter,query]);
   const change = (key, value) => {
     resetView();
@@ -112,7 +113,7 @@ export default function RetailHkMisTraining() {
         ...previous,
         [evidence.id]: ''
       }));
-      const url=await authorizeHkTrainingEvidence(authenticatedApiRequest,detail.session.id,evidence.id);
+      const url=await authorizeHkTrainingEvidence(authenticatedApiRequest,detail.session.id,evidence.id,mepc);
       if (!url || !url.startsWith('https://')) throw Error('Evidence link unavailable.');
       if (request === inspection.current) setEvidenceLinks(previous => ({
         ...previous,
@@ -152,11 +153,11 @@ export default function RetailHkMisTraining() {
     setFrom(today.slice(0, 7) + '-01');
     setTo(today);
   }
-  return <section className={'retail-report dc-v2 tv-v2 dc-layout' + (selected ? ' dc-with-drawer' : '')}><div className="dc-main"><header className="dc-page-header"><div><p className="dc-eyebrow">RELIANCE RETAIL / OPERATIONS</p><div className="dc-title"><GraduationCap size={38} /><div><h1>HK Training</h1><p>Monitor training sessions, attendance, topics and evidence across stores.</p></div></div></div><div className="dc-actions"><button disabled={busy} onClick={() => {
+  return <section className={'retail-report dc-v2 tv-v2 dc-layout' + (selected ? ' dc-with-drawer' : '')}><div className="dc-main"><header className="dc-page-header"><div><p className="dc-eyebrow">RELIANCE RETAIL / OPERATIONS</p><div className="dc-title"><GraduationCap size={38} /><div><h1>{mepc?'MEPC Training':'HK Training'}</h1><p>Monitor training sessions, attendance, topics and evidence across stores.</p></div></div></div><div className="dc-actions">{mepc&&<button type="button" className="mepc-primary" onClick={()=>document.getElementById("mepc-mis-training-uploads")?.scrollIntoView({behavior:"smooth",block:"start"})}>Upload Training Photos</button>}<button disabled={busy} onClick={() => {
             resetView();
             setRefresh(v => v + 1);
           }}><RefreshCw size={14} />Refresh</button><TrainingExportControls rows={rows} hkReport={hkReport} snapshot={snapshot} filter={filter} query={query} from={from} to={to} disabled={busy || !!error || !hkReport}/></div></header>
- <TrainingV2Overview data={overview} available={available} hkOnly />
+ <TrainingV2Overview data={overview} available={available} hkOnly={!mepc} mepcOnly={mepc} />
  <section className="dc-card dc-filter-card"><div className="dc-card-heading"><h2><Filter size={17} />Filters <span className="dc-filter-count">{active} Active</span></h2><button onClick={resetFilters}><RefreshCw size={12} />Reset</button></div><div className="tv-filters"><label>From<input aria-label="Training from" type="date" value={from} max={to} onChange={e => {
               if (e.target.value) {
                 resetView();
@@ -182,6 +183,6 @@ export default function RetailHkMisTraining() {
                 const ev = trainingEvidenceState(row);
                 return <tr key={row.id} className={selected?.id === row.id ? 'dc-selected' : ''}><td>{row.training_date}</td><td><span className={'tv-class tv-' + row.training_class}>{row.training_class}</span></td><td><strong>{row.store?.store_code || 'Not recorded'}</strong></td><td>{row.store?.store_name || 'Not recorded'}</td><td>{row.store?.state || row.state || 'Not recorded'}</td><td>{row.trainer_name || 'Not recorded'}</td><td>{row.topic_count == null ? row.topics_text || 'Unknown' : row.topic_count + ' Topics'}</td><td>{row.attendee_count ?? 'Not recorded'}</td><td><span className={'tv-evidence tv-' + ev.replaceAll(' ', '-')} title={ev}>{ev === 'Available' ? <CheckCircle2 size={15} /> : ev === 'Missing required' ? <TriangleAlert size={15} /> : <Minus size={15} />}<span className="tv-sr">{ev}</span></span></td><td>{<TrainingExportControls row={row} hkReport={hkReport} disabled={busy||!hkReport} snapshot={snapshot}><button aria-label={'View Training evidence for ' + (row.store?.store_code || row.id)} onClick={() => void inspect(row.id, row)}>View</button></TrainingExportControls>}</td></tr>;
               })}</tbody></table></div>{available && !rows.length && <p className="dc-empty">No authorized Training records match these filters.</p>}<ReportPager label="Training records" count={rows.length} page={page} size={size} onPage={setPage} onSize={setSize} /></section>
- <p className="tv-record-extra">HK MIS: authorized HK records and verified evidence only. Attendee details, original evidence filenames, audit trail, and historical ownership are not available in this report.</p></div>
+ <p className="tv-record-extra">{mepc?"MEPC MIS: FO-submitted MEPC records and verified evidence only. MIS-uploaded records are listed separately below.":"HK MIS: authorized HK records and verified evidence only. Attendee details, original evidence filenames, audit trail, and historical ownership are not available in this report."}</p>{extra}</div>
  {selected && <TrainingV2Drawer key={selected.id} record={selected} detail={detail} busy={detailBusy} error={detailError} links={evidenceLinks} linkErrors={linkErrors} onAuthorize={viewEvidence} onRetry={() => void inspect(selected.id, selected)} onClose={closeDetail} />}</section>;
 }

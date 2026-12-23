@@ -5,7 +5,7 @@ export const attendanceColumns = [
   ['hk_pct', 'HK %'], ['mepc_pct', 'MEPC %'], ['overall_pct', 'Overall %'],
 ];
 export const attendanceColumnsFor = report=>{
-  const columns=report?.scope==='hk-mis'?attendanceColumns.filter(([key])=>key==='state'||key.startsWith('hk_')):attendanceColumns;
+  const columns=report?.scope==='hk-mis'?attendanceColumns.filter(([key])=>key==='state'||key.startsWith('hk_')):report?.scope==='mepc-mis'?attendanceColumns.filter(([key])=>key==='state'||key.startsWith('mepc_')):attendanceColumns;
   return report?.total?.goods_receiving_actual==null?columns:columns.flatMap(column=>column[0]==='hk_actual'
     ?[column,['goods_receiving_actual','Goods Receiving (included in HK)']]:[column]);
 };
@@ -65,7 +65,7 @@ export async function exportRetailAttendance(report, scope) {
   if(report.scope!=='hk-mis')sheet.addRow(['MEPC target policy', report.mepc_target_policy || 'Aggregate 7-day planning cycle; not employee weekly-off allocation']);
   sheet.addRow(['Unique employees with positive attendance', report.employee_counts?.unique_employees ?? 'N/A']);
   sheet.addRow(['Attended employee-days', report.employee_counts?.employee_days ?? 'N/A']);
-  sheet.addRow(['HK replacement attendance', report.replacement_mapping_status || 'Unavailable / pending source mapping']);
+  if(report.scope!=='mepc-mis')sheet.addRow(['HK replacement attendance', report.replacement_mapping_status || 'Unavailable / pending source mapping']);
   sheet.addRows(attendanceExportRows(report, scope));
   sheet.columns.forEach(column => { column.width = 22; });
   const bytes = await workbook.xlsx.writeBuffer();

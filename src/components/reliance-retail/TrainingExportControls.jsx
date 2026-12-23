@@ -21,13 +21,13 @@ export default function TrainingExportControls({row,rows=[],snapshot,filter,quer
       let selected=row?[row]:rows,master=snapshot,range={from,to},scoped=hkReport;
       if(scoped){
         range=monthly?trainingMonthRange(month):scoped.range;
-        scoped=await loadHkMisTraining(authenticatedApiRequest,range);
+        scoped=await loadHkMisTraining(authenticatedApiRequest,range,scoped.mepc===true);
         master=scoped.snapshot;
         if(row){scopedTrainingDetail(scoped,row.id);selected=scoped.rows.filter(item=>item.id===row.id);}
         else selected=filterHkTrainingRows(scoped.rows,filter,query);
       }
       else if(monthly){const result=await loadMonthlyTrainingExport({request:authenticatedApiRequest,loadSnapshot:retailUnifiedApi.snapshot,month,filter,query});selected=result.rows;master=result.snapshot;range=result.range;}
-      const data=await collectTrainingExport({rows:selected,snapshot:master,request:authenticatedApiRequest,photos:format==='pptx',onProgress:setMessage,...(scoped?{getDetail:id=>fetchHkTrainingDetail(authenticatedApiRequest,scoped,id),evidenceReference:hkTrainingEvidenceReference,authorizeEvidence:(id,evidence)=>authorizeHkTrainingEvidence(authenticatedApiRequest,id,evidence)}:{})});
+      const data=await collectTrainingExport({rows:selected,snapshot:master,request:authenticatedApiRequest,photos:format==='pptx',onProgress:setMessage,...(scoped?{getDetail:id=>fetchHkTrainingDetail(authenticatedApiRequest,scoped,id),evidenceReference:(id,item)=>hkTrainingEvidenceReference(id,item,scoped.mepc===true),authorizeEvidence:(id,evidence)=>authorizeHkTrainingEvidence(authenticatedApiRequest,id,evidence,scoped.mepc===true)}:{})});
       const {downloadTrainingExport}=await import('../../utils/trainingExportFiles.js');
       const session=row?data.sessions[0]:null;
       const scopeLabels=[filter?.state&&`State: ${filter.state}`,filter?.class&&`Class: ${filter.class}`,
@@ -35,7 +35,7 @@ export default function TrainingExportControls({row,rows=[],snapshot,filter,quer
         filter?.fo&&`FO: ${master?.fos?.find(fo=>fo.id===filter.fo)?.full_name||filter.fo}`,
         filter?.store&&`Store: ${master?.stores?.find(store=>store.id===filter.store)?.store_code||filter.store}`,
         query?.trim()&&`Search: ${query.trim()}`].filter(Boolean);
-      await downloadTrainingExport(data,{format,filename:trainingExportFilename({format,month:monthly?month:null,session,...range}),title:row?`${session.trainingClass} Training session`:scoped?'HK Training':'HK & MEPC Training',scope:row?`Session ${session.id}`:`${range.from} to ${range.to} (Asia/Kolkata) | ${scopeLabels.length?scopeLabels.join(' | '):'All authorized records'}`});
+      await downloadTrainingExport(data,{format,filename:trainingExportFilename({format,month:monthly?month:null,session,...range}),title:row?`${session.trainingClass} Training session`:scoped?(scoped.mepc?'MEPC Training':'HK Training'):'HK & MEPC Training',scope:row?`Session ${session.id}`:`${range.from} to ${range.to} (Asia/Kolkata) | ${scopeLabels.length?scopeLabels.join(' | '):'All authorized records'}`});
       if(format==='pptx'){
         const images=data.sessions.flatMap(session=>session.evidence).filter(e=>['image/jpeg','image/png'].includes(e.mime));
         const included=images.filter(e=>e.image).length;

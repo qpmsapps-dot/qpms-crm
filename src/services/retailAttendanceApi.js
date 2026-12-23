@@ -3,6 +3,9 @@ const base = '/api/reliance-retail/attendance';
 async function request(config) { return (await authenticatedApiRequest(config)).data; }
 export const retailAttendanceApi = {
   history: params => request({ url: `${base}/history`, params }),
+  mepcEmployees: async params=>({rows:(await request({url:'/api/reliance-retail/mis/mepc-standard/attendance/employees',params})).result}),
+  mepcExceptions: async params=>({report:(await request({url:'/api/reliance-retail/mis/mepc-standard/attendance/exceptions',params})).result}),
+  mepcStandardSummary: async params => ({ report:(await request({url:'/api/reliance-retail/mis/mepc-standard/attendance',params})).result }),
   hkStandardSummary: async params => ({ report:(await request({url:'/api/reliance-retail/mis/hk-standard/attendance',params})).result }),
   summary: params => request({ url: `${base}/summary`, params }),
   exceptions: params => request({ url: `${base}/exceptions`, params }),

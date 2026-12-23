@@ -1,0 +1,22 @@
+.mepc-training-upload{padding:18px;scroll-margin-top:84px}
+.mepc-training-upload .dc-card-heading{padding:0 0 12px}
+.mepc-training-upload .mepc-help{margin:0 0 16px;color:#506480;font-size:13px;line-height:1.5}
+.mepc-training-upload .mepc-date-filters{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+.mepc-upload-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:16px;border:1px solid #dbe6f8;border-radius:12px;background:#f7faff;margin:12px 0 18px}
+.mepc-upload-form label,.mepc-date-filters label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#334b70;font-weight:700;min-width:0}
+.mepc-upload-form input,.mepc-upload-form select,.mepc-date-filters input,.mepc-upload-form textarea{border:1px solid #cad9ef;border-radius:8px;background:white;color:#172b4d;padding:10px 12px;min-width:0;width:100%;font-size:13px;box-sizing:border-box}
+.mepc-upload-form textarea{min-height:72px;resize:vertical}
+.mepc-upload-form .mepc-details{grid-column:1/-1}
+.mepc-upload-form .mepc-form-actions{grid-column:1/-1;display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.mepc-upload-form .mepc-primary,.mepc-training-upload button.mepc-primary,.tv-v2 .dc-actions button.mepc-primary{background:#1455c5;color:white;border:1px solid #1455c5;border-radius:8px;padding:10px 14px;font-weight:700}
+.mepc-training-upload button:disabled{opacity:.55}
+.mepc-upload-file{display:inline-flex;align-items:center;padding:8px 10px;border:1px solid #c1d4f2;background:#edf4ff;border-radius:8px;color:#1455c5;font-weight:700;cursor:pointer;position:relative;margin:4px}
+.mepc-upload-file:focus-within{outline:2px solid #1455c5;outline-offset:2px}
+.mepc-upload-file input{position:absolute;opacity:0;width:1px;height:1px}
+.mepc-training-upload table{min-width:820px}
+.mepc-training-upload table td{white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.mepc-training-upload table td:last-child{min-width:135px}
+.mepc-training-upload .mepc-status{display:inline-block;border-radius:999px;background:#edf2f8;color:#44556d;padding:5px 10px;font-weight:700;text-transform:capitalize}
+.mepc-training-upload .mepc-status.submitted{background:#dcf7e9;color:#11653b}
+@media(max-width:1050px){.mepc-upload-form{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:640px){.mepc-upload-form{grid-template-columns:1fr;padding:12px}.mepc-training-upload{padding:12px}}

@@ -503,6 +503,13 @@ if (process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true') {
   }
 }
 
+app.post('/api/reliance-retail/mis/fault/import',requireSupabaseJwt,async(request,response)=>{
+ if(request.profile?.role!=='MIS_MEPC'||process.env.RETAIL_MEPC_FAULT_IMPORT_ENABLED!=='true')return response.status(403).json({ok:false,message:'Scoped MEPC Fault Tracker import is unavailable.'});
+ const client=requireServiceRoleSupabase();
+ try{const {data,error}=await client.rpc('rpc_retail_mis_access',{p_actor:request.profile.id,p_auth:request.authUser.id});if(error||data?.role!=='MIS_MEPC'||data.active!==true||!data.states?.length)return response.status(403).json({ok:false,message:'Verified MEPC state assignment required.'});
+ return faultTrackerImportHandler(request,response,true);
+ }catch(e){return respondFaultTrackerError(response,e);}
+});
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
 
 app.use(
@@ -5409,7 +5416,8 @@ app.post('/api/fault-tracker/import', requireSupabaseJwtOrDemoApiRead, async (re
   if(data?.role!=='CENTRAL_MIS'||data.active!==true)return response.status(403).json({ok:false,message:'Verified Central MIS assignment required.'});
   next();
  }catch(error){respondFaultTrackerError(response,error);}
-}, async (request, response) => {
+}, (request,response)=>faultTrackerImportHandler(request,response,false));
+async function faultTrackerImportHandler(request,response,mepcScoped){
   try {
     const client = requireServiceRoleSupabase();
     console.log('[Fault Tracker] import route hit', {
@@ -5446,11 +5454,12 @@ app.post('/api/fault-tracker/import', requireSupabaseJwtOrDemoApiRead, async (re
       rowsByTicketNo.set(faultImportIdentity(row), row);
     }
     const validatedRows = Array.from(rowsByTicketNo.values());
+    if(mepcScoped&&(invalidRowCount||validatedRows.some(r=>!r.store_code||r.is_active!==true)))throw faultTrackerHttpError(400,'invalid_scoped_import','Every row must have an active canonical store and ticket number.');
     if (!validatedRows.length) {
       throw faultTrackerHttpError(400, 'no_valid_tickets', 'No valid ticket rows were found. ticket_no is required.');
     }
 
-    const {data: batch, error} = await client.rpc('rpc_fault_tracker_import', {
+    const {data: batch, error} = await client.rpc(mepcScoped?'rpc_retail_mepc_fault_import':'rpc_fault_tracker_import', {
       p_actor: request.profile.id, p_rows: validatedRows,
       p_file_name: faultTrackerText(request.body.file_name),
       p_sheet_name: faultTrackerText(request.body.sheet_name) || 'Pending Tickets',
@@ -5462,6 +5471,7 @@ app.post('/api/fault-tracker/import', requireSupabaseJwtOrDemoApiRead, async (re
       },
     });
     if (error) {
+      if(mepcScoped&&error.code==='42501')throw faultTrackerHttpError(403,'outside_state',error.message);
       logFaultTrackerDbError('POST /api/fault-tracker/import', 'fault_tracker_import_batches', 'atomic_import', error);
       if (['PGRST202','42883'].includes(error.code)) throw faultTrackerHttpError(503,'persistence_unavailable','Reviewed Fault Tracker database capability required. No import was saved.');
       throw error;
@@ -5476,7 +5486,7 @@ app.post('/api/fault-tracker/import', requireSupabaseJwtOrDemoApiRead, async (re
   } catch (error) {
     respondFaultTrackerError(response, error);
   }
-});
+}
 
 app.get('/api/access/me', requireSupabaseJwtAllowMissingProfile, async (request, response) => {
   try {

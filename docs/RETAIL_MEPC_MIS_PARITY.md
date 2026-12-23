@@ -1,0 +1,9 @@
+# MEPC MIS operational parity review
+This release preserves the existing verified MIS_MEPC assignments and does not promote anyone to Admin or change any Retail state grants.
+- Attendance: shared dashboard, MEPC class-only trend, KPIs, exceptions, employee drill-down, Excel and existing reviewed upload/correction workflow.
+- CM/PM: shared report with assigned-state store selection, call entry, history and Excel. Existing half-month windows and immutable completed logs are unchanged.
+- Thermography: same existing V2 dashboard, scoped schedule and PDF upload/replacement. Client review retains its existing approval permissions.
+- Training: same FO evidence dashboard for MEPC only, plus same-page web upload for separately attributed MIS records. Topic catalog is restricted to technical MEPC; author owns draft; submitted records immutable. Admin can review submitted MIS records separately, not misattribute them to FO KPIs.
+- Fault Tracker: existing MIS/Project Coordinator view, stage/remarks updates, assigned-state pending Excel import. Whole workbook must resolve to active unique stores in the actor's authorized states. Latest Admin report combines state snapshots without replacing untouched states; inferred cross-batch closures disabled when snapshots are composited.
+- Existing scoped Store Master access is preserved; no new HK, OOS, finance or Admin permission.
+Release gates: apply reviewed SQL proposals retail_mepc_mis_training_write.sql and retail_mepc_fault_state_import.sql only after isolated tests and compatibility review; deploy both existing Railway services. Enable RETAIL_MEPC_TRAINING_WRITES_ENABLED and RETAIL_MEPC_FAULT_IMPORT_ENABLED only after both migrations and deployment are verified. Original FO images and previous upload records are never rewritten. No real test uploads in production.
