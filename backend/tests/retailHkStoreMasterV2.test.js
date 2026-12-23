@@ -19,6 +19,12 @@ test('AOP API validation distinguishes omitted, null, zero, four decimals and re
  assert.equal(validateStoreMasterSave({...saveBase,hk_aop:''}).hk_aop,null);assert.equal(validateStoreMasterSave({...saveBase,hk_aop:0}).hk_aop,0);assert.equal(Object.hasOwn(validateStoreMasterSave(saveBase),'mepc_aop'),false);
  assert.deepEqual(retailMisScopeStates(['TN','PY'],{role:'MIS_HK'}),['PY','TN']);assert.deepEqual(retailMisScopeStates(['TN','PY']),['TN']);
 });
+test('controlled store-code edit accepts a normalized code and rejects mixed or forged edits',()=>{
+ const edit={...saveBase,mode:'edit'};
+ assert.equal(validateStoreMasterSave({...edit,preferred_store_code:' new-01 '}).preferred_store_code,'NEW-01');
+ for(const value of ['',null,'bad code','!bad',true])assert.throws(()=>validateStoreMasterSave({...edit,preferred_store_code:value}));
+ for(const changes of [{mode:'create'},{hk_aop:1},{mepc_aop:1},{state:'AP-2'},{store_code:'OTHER'}])assert.throws(()=>validateStoreMasterSave({...edit,preferred_store_code:'NEW-01',...changes}));
+});
 test('monthly NULL revision prevents resurrection or November fallback',()=>{
  const rows=[{retail_store_id:'s',hk_count:2,mepc_count:1,aop_class:null,effective_from:'2026-07-01'},{retail_store_id:'s',hk_count:null,mepc_count:null,aop_class:'HK',effective_from:'2026-12-02'}];
  const resolved=monthlyAttendanceAop(rows,'2026-12-03');assert.equal(resolved[0].hk_count,null);assert.equal(resolved[0].mepc_count,1);
@@ -184,6 +190,26 @@ test('native isolated PostgreSQL: combined revisions, audited lifecycle, ACLs an
   const exported=call('export',{state:'AP-1',q:'Synthetic load',format:'Load format'});assert.equal(exported.rows.length,120);assert.equal(exported.summary.total,page.summary.total);assert.ok(exported.rows.every(r=>r.state==='AP-1'));assert.ok(!JSON.stringify(exported).includes('private_internal_source'));
   assert.equal(call('list',{},other,other).total,21);assert.throws(()=>call('export',{state:'AP'},other,other),/outside your explicit/);
   console.log('Isolated 140-store fixture: paginated RPC '+elapsed.toFixed(1)+' ms including Docker/psql process overhead; '+Buffer.byteLength(JSON.stringify(page))+' response bytes. Not hosted latency.');
+ });
+ await t.test('controlled corrected store code is linked without rewriting the registered store, AOP or scope',()=>{
+  pg.sql(file('supabase/proposals/retail_store_alternate_codes.sql').split('-- Preserve deployed security')[0]+'commit;');
+  pg.sql(file('supabase/proposals/retail_mis_store_code_correction.sql'));
+  const row=current(id),before=pg.json(`select jsonb_agg(to_jsonb(a) order by a.id) from retail_attendance_aop_versions a where retail_store_id='${id}'`);
+  const input=edit(row,{preferred_store_code:'new-code-01'});
+  const saved=call('save',input);
+  assert.equal(saved.store_id,id);assert.equal(saved.store.store_code,'0012');assert.equal(saved.store.preferred_store_code,'NEW-CODE-01');
+  assert.deepEqual(saved.store.alternate_store_codes,['NEW-CODE-01']);assert.deepEqual(call('save',input),saved);
+  assert.deepEqual(pg.json(`select jsonb_agg(to_jsonb(a) order by a.id) from retail_attendance_aop_versions a where retail_store_id='${id}'`),before);
+  assert.equal(call('list',{q:'NEW-CODE-01'}).total,1);assert.equal(call('list',{q:'0012'}).rows.some(r=>r.id===id),true);
+  assert.throws(()=>call('save',edit(current(id),{preferred_store_code:'0013'})),/already belongs|23505/);
+  assert.throws(()=>call('save',edit(current(id),{preferred_store_code:'BAD-EDIT',hk_aop:1})),/separately/);
+  assert.throws(()=>call('save',edit(current(id),{preferred_store_code:'STATE-FAIL'}),other,other),/authorized scope/);
+  assert.throws(()=>call('save',edit(row,{preferred_store_code:'STALE'})),/changed/);
+  const audit=pg.json(`select before_state from reliance_retail_management_audit where id='${input.request_id}'`);
+  assert.equal(audit.preferred_store_code,'0012');
+  const restored=call('save',edit(current(id),{preferred_store_code:'0012'})).store;
+  assert.equal(restored.preferred_store_code,'0012');assert.deepEqual(restored.alternate_store_codes,['NEW-CODE-01']);
+  assert.throws(()=>call('save',{...saveBase,request_id:randomUUID(),store_code:'NEW-CODE-01',store_name:'Duplicate alias',state:'AP-1'}),/already belongs|23505/);
  });
  assert.equal(pg.json("select count(*)::int from (select a.id from retail_attendance_aop_versions a join retail_attendance_aop_versions b on a.retail_store_id=b.retail_store_id and a.id<b.id and a.superseded_at is null and b.superseded_at is null and (a.aop_class is null or b.aop_class is null or a.aop_class=b.aop_class) and daterange(a.effective_from,a.effective_to,'[]')&&daterange(b.effective_from,b.effective_to,'[]')) x"),0);
  }finally{pg.close();}

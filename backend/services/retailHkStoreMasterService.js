@@ -1,11 +1,16 @@
 const failure=(message,statusCode=400)=>Object.assign(Error(message),{statusCode});
-export const STORE_MASTER_FIELDS=Object.freeze(['id','baseline','request_id','store_code','store_name','state','store_format','city','hk_aop','mepc_aop','effective_from','reason','confirm_backdate','mode']);
+export const STORE_MASTER_FIELDS=Object.freeze(['id','baseline','request_id','store_code','store_name','state','store_format','city','hk_aop','mepc_aop','effective_from','reason','confirm_backdate','mode','preferred_store_code']);
 export function validateStoreMasterSave(input={}){
  if(!input||Array.isArray(input)||Object.keys(input).some(k=>!STORE_MASTER_FIELDS.includes(k)))throw failure('Unsupported Store Master fields.');
  const data={...input};
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.request_id||''))throw failure('A submission request ID is required.');
  if(!['create','edit','deactivate','reactivate'].includes(data.mode))throw failure('Select a valid Store Master action.');
  if(typeof data.reason!=='string'||data.reason.trim().length<3||data.reason.length>2000)throw failure('Enter a reason of 3–2,000 characters.');
+ if(Object.hasOwn(data,'preferred_store_code')){
+  if(data.mode!=='edit'||['hk_aop','mepc_aop','store_code','state'].some(k=>Object.hasOwn(data,k)))throw failure('Save the store-code correction separately from AOP or geography.');
+  if(typeof data.preferred_store_code!=='string'||!(/^[A-Z0-9][A-Z0-9_-]{0,99}$/.test(data.preferred_store_code.trim().toUpperCase())))throw failure('Enter a valid corrected store code.');
+  data.preferred_store_code=data.preferred_store_code.trim().toUpperCase();
+ }
  for(const field of ['hk_aop','mepc_aop'])if(Object.hasOwn(data,field)){
   const value=data[field];
   if(value===null||value===''){data[field]=null;continue;}
