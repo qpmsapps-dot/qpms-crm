@@ -50,7 +50,8 @@ function VerifiedFoLink({scheduleId,onSaved}) {
   </form></details>;
 }
 export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
-  const hkMis=hkMisAccess?.role==='MIS_HK';
+  const centralMis=hkMisAccess?.role==='CENTRAL_MIS';
+  const hkMis=hkMisAccess?.role==='MIS_HK'||centralMis;
   const reportUrl=hkMis?HK_MIS_CLEANING_REPORT:'/api/reliance-retail/module-reports/deep-cleaning';
   const regionOptions=hkMis?(hkMisAccess.states||[]).map(code=>({code,label:REPORTING_STATES.find(item=>item.code===(code==='KA'?'KN':code))?.label||(code==='PY'?'Puducherry':code)})):REPORTING_STATES;
   usePageTitle('Reliance Retail Deep Cleaning');
@@ -207,7 +208,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
   }
   const schedulingAccess = useCallback(async () => {
     if(hkMis){
-      setMonthlyAllowed(!isReadOnlyUser(user)&&hkMisAccess.hk_monthly_cleaning_import===true);
+      setMonthlyAllowed(!isReadOnlyUser(user)&&(centralMis?hkMisAccess.active===true&&hkMisAccess.modules?.includes('cleaning'):hkMisAccess.hk_monthly_cleaning_import===true));
       return;
     }
     try {
@@ -219,7 +220,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
     } catch {
       setMonthlyAllowed(false);
     }
-  }, [user,hkMis,hkMisAccess]);
+  }, [user,hkMis,hkMisAccess,centralMis]);
   useEffect(()=>{let live=true;Promise.resolve().then(()=>{if(live)void schedulingAccess();});return()=>{live=false;};},[schedulingAccess]);
   async function exportReport() {
     setExporting(true);
@@ -247,7 +248,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
   }
   return <section className="retail-report dc-v2 dc-layout thermo-v2 dc-thermo-layout" aria-busy={busy}>
     <div className="dc-main">
-      <header className="thv2-header"><div><p className="thv2-eyebrow">RELIANCE RETAIL / {hkMis?'HK MIS':'OPERATIONS'}</p><h1>Deep Cleaning</h1><p>Manage monthly cleaning schedules, completed visits and photo evidence.</p></div>
+      <header className="thv2-header"><div><p className="thv2-eyebrow">RELIANCE RETAIL / {centralMis?'CENTRAL MIS':hkMis?'HK MIS':'OPERATIONS'}</p><h1>Deep Cleaning</h1><p>Manage monthly cleaning schedules, completed visits and photo evidence.</p></div>
         <div className="thv2-actions">
           <DeepCleaningExportControls hkMis={hkMis} report={report} from={from} to={to} state={state} stateLabel={regionOptions.find(item=>item.code===state)?.label} store={store} status={status} query={query} disabled={!report || busy || exporting}><button disabled={!report || busy || exporting} onClick={()=>void exportReport()}><Download size={16}/>{exporting?'Exporting...':'Export Report'}</button></DeepCleaningExportControls>
           <button aria-expanded={scheduleHistory} aria-controls="dc-schedule-history" onClick={()=>{setTab('scheduled');setScheduleHistory(value=>!value);requestAnimationFrame(()=>historySection.current?.scrollIntoView({block:'nearest'}));}}><History size={16}/>Schedule History</button>
@@ -266,7 +267,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
       <DeepCleaningOverview view={view} available={Boolean(report&&totals&&!busy)} from={from} to={to} today={today}/>
       <section className="dc-monthly-area" ref={monthlySection} aria-label="Monthly schedule import">
         <div className="thv2-upload-strip"><CalendarDays aria-hidden="true"/><div><h2>Upload Monthly Schedule</h2><p>Excel (.xlsx) / STATE, STORE_CODE, SCHEDULE_DATE / up to 500 rows / FO assignment optional</p></div>
-          {(!hkMis||monthlyAllowed)&&<details className="dc-schedule-menu" onToggle={e=>{if(e.currentTarget.open)void schedulingAccess();}}><summary><CalendarDays size={15}/>Schedule Deep Cleaning<ChevronDown size={14}/></summary><div>{!hkMis&&<button disabled={isReadOnlyUser(user)} onClick={e=>{e.currentTarget.closest('details').open=false;setScheduling(true);}}>Schedule a visit</button>}{monthlyAllowed&&<button onClick={e=>{e.currentTarget.closest('details').open=false;setMonthly(true);requestAnimationFrame(()=>monthlySection.current?.scrollIntoView({block:'nearest'}));}}>Monthly Excel schedule import</button>}</div></details>}
+          {(!hkMis||monthlyAllowed)&&<details className="dc-schedule-menu" onToggle={e=>{if(e.currentTarget.open)void schedulingAccess();}}><summary><CalendarDays size={15}/>Schedule Deep Cleaning<ChevronDown size={14}/></summary><div>{(!hkMis||centralMis)&&<button disabled={isReadOnlyUser(user)} onClick={e=>{e.currentTarget.closest('details').open=false;setScheduling(true);}}>Schedule a visit</button>}{monthlyAllowed&&<button onClick={e=>{e.currentTarget.closest('details').open=false;setMonthly(true);requestAnimationFrame(()=>monthlySection.current?.scrollIntoView({block:'nearest'}));}}>Monthly Excel schedule import</button>}</div></details>}
         </div>
         {monthlyAllowed?(monthly?<div className="dc-monthly"><div className="dc-import-heading"><h2>Monthly Excel Schedule Import</h2><button onClick={()=>setMonthly(false)}>Close import</button></div><RetailCleaningMonthlyPlan showManagement={false} onImported={()=>setRefresh(value=>value+1)}/></div>:<button className="thv2-primary" onClick={()=>setMonthly(true)}>Monthly Excel schedule import</button>):<p className="dc-permission-note">Monthly import is available only with your existing verified schedule-write permission. Read-only access is unchanged.</p>}
       </section>
@@ -289,7 +290,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
             <td><details className="dc-row-details"><summary>Details &amp; evidence</summary><p>Actual visit: {row.completion?.actual_date||'Not recorded'}</p><p>{row.not_done_reason||'No recorded exception reason'}</p>{(row.submission_ids||[]).map(id=><button key={id} disabled={evidenceBusy} onClick={()=>void inspect(id)}>Before / after evidence</button>)}</details>{!hkMis&&!isExcelSource(row)&&isPlatformAdmin(user)&&!isReadOnlyUser(user)&&row.display_status==='Scheduled'&&<VerifiedFoLink scheduleId={row.id} onSaved={()=>{resetView();setRefresh(value=>value+1);}}/>}</td>
           </tr>)}</tbody></table>{!rows.length&&<p className="dc-empty">No matching recorded schedules.</p>}</div>
           <ReportPager label="Cleaning schedules" count={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
-          <section id="dc-schedule-history" ref={historySection} hidden={!scheduleHistory} className="dc-inline-note" aria-label="Schedule history"><h2>Schedule History</h2><p>Full-month administration is separate from the date-filtered reporting table above. Corrections require the existing permission, a reason and the recorded revision. Historical completion links retain original dates.</p>{monthlyAllowed&&!hkMis?<RetailCleaningMonthlyPlan key={from.slice(0,7)} showImport={false} initialMonth={from.slice(0,7)} refreshKey={refresh} onImported={()=>setRefresh(value=>value+1)}/>:<p>Use Details &amp; evidence to inspect available schedule records. Additional administration history requires your existing schedule-write permission.</p>}</section>
+          <section id="dc-schedule-history" ref={historySection} hidden={!scheduleHistory} className="dc-inline-note" aria-label="Schedule history"><h2>Schedule History</h2><p>Full-month administration is separate from the date-filtered reporting table above. Corrections require the existing permission, a reason and the recorded revision. Historical completion links retain original dates.</p>{monthlyAllowed&&(!hkMis||centralMis)?<RetailCleaningMonthlyPlan key={from.slice(0,7)} showImport={false} initialMonth={from.slice(0,7)} refreshKey={refresh} onImported={()=>setRefresh(value=>value+1)}/>:<p>Use Details &amp; evidence to inspect available schedule records. Additional administration history requires your existing schedule-write permission.</p>}</section>
         </section>
         <section id="dc-panel-submitted" role="tabpanel" aria-labelledby="dc-tab-submitted" hidden={tab!=='submitted'} tabIndex={0} className="dc-work">
           <div className="thv2-table-title"><h2><Table2 size={17}/>Store-wise Submitted Work</h2><p>{work.length.toLocaleString('en-IN')} submissions <button disabled={!work.length} onClick={()=>{setSize(100);setWorkPage(0);}}>Show 100</button></p></div>

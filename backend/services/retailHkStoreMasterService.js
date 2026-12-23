@@ -15,7 +15,7 @@ export function validateStoreMasterSave(input={}){
  return data;
 }
 export async function hkStoreMasterCommand(client,profile,authUser,action,input={},environment=process.env){
- if(profile?.role!=='MIS_HK'||!authUser?.id||profile.auth_user_id!==authUser.id)throw failure('Verified HK-MIS account required.',403);
+ if(!['MIS_HK','CENTRAL_MIS'].includes(profile?.role)||!authUser?.id||profile.auth_user_id!==authUser.id)throw failure('Verified Retail MIS account required.',403);
  if(!['list','details','export','save','history-proposal'].includes(action))throw failure('Unsupported Store Master operation.');
  if(['save','history-proposal'].includes(action)&&environment.RETAIL_HK_STORE_MASTER_WRITES_ENABLED!=='true')throw failure('Store Master saving is not enabled for this release.',503);
  const data=action==='save'?validateStoreMasterSave(input):input;

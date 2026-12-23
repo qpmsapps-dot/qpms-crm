@@ -4,20 +4,20 @@ import { exceptionColumns, exceptionExportRows, exportAttendanceExceptions } fro
 
 const button = 'rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50';
 const count = value => value == null ? 'N/A' : value.toLocaleString('en-IN');
-export default function RetailAttendanceExceptions({ cutoff, view, state, refresh }) {
+export default function RetailAttendanceExceptions({ cutoff, view, state, refresh, mepcMis=false }) {
   const [result, setResult] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [metric, setMetric] = useState(''), [category, setCategory] = useState(''), [page, setPage] = useState(0), [retry, setRetry] = useState(0);
   useEffect(() => {
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBusy(true); setResult(null); setError(''); setMetric(''); setPage(0);
-    retailAttendanceApi.exceptions({ cutoff, view, state }).then(r => {
+    (mepcMis?retailAttendanceApi.mepcExceptions:retailAttendanceApi.exceptions)({ cutoff, view, state }).then(r => {
       if (live && r.report) setResult(r.report);
       else if (live) setError('Attendance exception data is unavailable.');
     }).catch(e => { if (live) setError(e.response?.data?.message || e.message || 'Attendance exception data is unavailable.'); })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [cutoff, view, state, refresh, retry]);
+  }, [cutoff, view, state, refresh, retry,mepcMis]);
   const rows = result?.details?.filter(r => (!category || r.class === category) && (metric === 'issues' ? r.issues.length : r[metric])) || [];
   async function download() { try { await exportAttendanceExceptions(result, rows); } catch (e) { setError(e.message); } }
   return <section aria-label="Attendance exceptions" className="rounded-xl border border-blue-100 bg-blue-50/30 p-4">

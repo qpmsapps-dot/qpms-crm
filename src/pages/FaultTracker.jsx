@@ -873,7 +873,7 @@ function ImportButton({ onImport }) {
     <label className="focus-ring inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-qpms-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-qpms-600/20 hover:bg-qpms-700">
       <Upload className="h-4 w-4" />
       Import Excel
-      <input type="file" accept=".xlsx,.xls" className="hidden" onChange={onImport} />
+      <input type="file" aria-label="Import Excel" accept=".xlsx,.xls" className="sr-only" onChange={onImport} />
     </label>
   );
 }
@@ -1515,6 +1515,7 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
   const [editingTicket, setEditingTicket] = useState(null);
   const [draftStage, setDraftStage] = useState('');
   const [mepcStates, setMepcStates] = useState([]);
+  const [mepcImportEnabled,setMepcImportEnabled]=useState(false);
   const [mepcSnapshots, setMepcSnapshots] = useState([]);
   const [draftReason, setDraftReason] = useState('');
   const [draftRemarks, setDraftRemarks] = useState('');
@@ -1526,13 +1527,14 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
   const userId = user?.id || '';
   const demoReadOnly = isReadOnlyUser(user);
   const canSwitchView = !mepcMis && isAdminDeveloperUser(user);
-  const canImport = !mepcMis && !retailScope && isAdminDeveloperUser(user);
-  const isStateRestricted = isCoordinatorMisUser(user) && !canSwitchView;
+  const centralMis = mepcMis && (user?.rawRole||user?.role)==='CENTRAL_MIS';
+  const canImport = !demoReadOnly && (centralMis || (mepcMis?mepcImportEnabled:!retailScope&&isAdminDeveloperUser(user)));
+  const isStateRestricted = !centralMis && isCoordinatorMisUser(user) && !canSwitchView;
   const mappedUserState = useMemo(() => groupedStateFromUser(user), [user]);
   const viewMode = mepcMis ? 'Project Coordinator / MIS View' : canSwitchView ? (manualViewMode || defaultFaultTrackerView(user)) : defaultFaultTrackerView(user);
-  const pcState = mepcMis && mepcStates.length === 1 ? mepcStates[0] : isStateRestricted ? mappedUserState : filters.groupedState;
+  const pcState = mepcMis ? (mepcStates.length === 1 ? mepcStates[0] : filters.groupedState) : isStateRestricted ? mappedUserState : filters.groupedState;
   const pcStateLabel = pcState ? stateLongLabel(pcState) : mepcMis ? 'Assigned states' : 'All States';
-  const stateMappingMissing = isStateRestricted && !mappedUserState;
+  const stateMappingMissing = !mepcMis&&isStateRestricted && !mappedUserState;
   const pcStateTickets = useMemo(() => {
     if (stateMappingMissing) return [];
     if (!pcState) return tickets;
@@ -1566,9 +1568,10 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
     try {
       if (mepcMis) {
         const {result: access} = await faultTrackerApiRequest({url:'/api/reliance-retail/mis/access'});
-        if (access?.role !== 'MIS_MEPC' || access.active !== true || !access.states?.length) {
+        if (access?.role !== (centralMis?'CENTRAL_MIS':'MIS_MEPC') || access.active !== true || !access.states?.length) {
           throw Error('Active MEPC MIS assignment required.');
         }
+        setMepcImportEnabled(access.mepc_fault_import_enabled===true);
         const {result: report} = await faultTrackerApiRequest({url:'/api/reliance-retail/mis/report/fault',params:{view:'coordinator'}});
         const scoped = mepcFaultDashboardRows(report, access);
         setMepcSnapshots(Array.isArray(report.source_snapshots)?report.source_snapshots:[]);
@@ -1597,6 +1600,7 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
     } catch (error) {
       setTickets([]);
       setMepcStates([]);
+      setMepcImportEnabled(false);
       setMepcSnapshots([]);
       setActiveImportBatch(null);
       setReconciliation(null);
@@ -1606,7 +1610,7 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
     } finally {
       setIsFaultTrackerLoading(false);
     }
-  }, [retailScope,includeInactiveStores,mepcMis]);
+  }, [retailScope,includeInactiveStores,mepcMis,centralMis]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -1635,9 +1639,10 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
       const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256',buffer))]
         .map(byte=>byte.toString(16).padStart(2,'0')).join('');
       const parsed = parseTicketRows(rows);
+      if(mepcMis&&!centralMis){if(!parsed.length||parsed.length!==rows.length)throw Error('Use a complete pending-ticket workbook for your assigned state(s) only. Every row must be recognized.');if(!window.confirm('Import this complete assigned-state pending ticket snapshot? Other states remain unchanged.'))return;}
       const result = await faultTrackerApiRequest({
         method: 'POST',
-        url: '/api/fault-tracker/import',
+        url: mepcMis&&!centralMis?'/api/reliance-retail/mis/fault/import':'/api/fault-tracker/import',
         data: {
           file_name: file.name,
           sheet_name: 'Pending Tickets',
@@ -1649,8 +1654,8 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
           },
         },
       });
-      await loadFaultTrackerTickets({ import_batch_id: result.import_batch_id, latest: false });
-      setImportMessage(`${result.ticket_count || parsed.length} South zone tickets imported and saved from ${file.name}.`);
+      await loadFaultTrackerTickets(mepcMis?{}:{ import_batch_id: result.import_batch_id, latest: false });
+      setImportMessage(`${result.ticket_count || parsed.length} tickets imported and saved from ${file.name}.`);
     } catch (error) {
       setImportError(error?.message || 'Unable to read this Excel file. Please check the format and try again.');
     }
@@ -1678,7 +1683,7 @@ export default function FaultTracker({ retailScope = false, mepcMis = false }) {
       if(mepcMis){
         await faultTrackerApiRequest({method:'POST',url:'/api/reliance-retail/mis/command/fault',data:{action:'UPDATE',data:{id:editingTicket.id,stage:draftStage,remarks:draftRemarks,reason:draftReason.trim(),expected_updated_at:editingTicket.version,request_id:editingTicket.requestId}}});
       }else await faultTrackerApiRequest({method:'PATCH',url:`/api/fault-tracker/tickets/${encodeURIComponent(editingTicket.id)}`,data:{stage:draftStage,remarks:draftRemarks,expected_updated_at:editingTicket.version,import_batch_id:editingTicket.importBatchId,request_id:editingTicket.requestId}});
-      const refreshed=await loadFaultTrackerTickets({import_batch_id:editingTicket.importBatchId,latest:false});
+      const refreshed=await loadFaultTrackerTickets();
       if(refreshed)setEditingTicket(null);
       else setImportError('Update saved, but the saved record could not be reloaded. Refresh and reopen before making another change.');
     }

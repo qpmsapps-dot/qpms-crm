@@ -4,12 +4,13 @@ import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import {assertRetailMis,RETAIL_MIS_ROLES,RETAIL_MIS_MODULES,retailMisScopeStates,RETAIL_MIS_ASSIGNABLE_ROLES,isRetailMisOnboardingAdmin} from '../shared/retailMisAccess.js';
 import {retailMisAccess,retailMisReport,retailMisPermissions,retailMisQuotation,misRpc,signMisTrainingEvidence} from '../services/retailMisService.js';
+import {mepcMaintenanceReport,mepcMaintenanceComplete} from '../services/retailOperationsService.js';
 import {isInitialRetailAdmin} from '../services/retailInitialAdminAccess.js';
-import {retailHkStandardAttendance} from '../services/retailHkMisStandardService.js';
+import {retailHkStandardAttendance,retailMepcStandardAttendance} from '../services/retailHkMisStandardService.js';
 import {retailHkMisOperations} from '../services/retailHkMisOperationsService.js';
 import {retailHkMisOperationsRoute} from '../services/retailHkMisOperationsRouteService.js';
 import {retailHkMisOperationsHistory} from '../services/retailHkMisOperationsHistoryService.js';
-import {previewRetailAttendance} from '../services/retailAttendanceService.js';
+import {previewRetailAttendance,retailAttendanceEmployees,retailAttendanceExceptions} from '../services/retailAttendanceService.js';
 import {commitMisAttendance,misAttendanceStatus} from '../services/retailAttendanceCommitService.js';
 import {parseCleaningPlan,cleaningPlanCommand,cleaningScheduleWriterAccess,cleaningScheduleAdminAccess} from '../services/retailCleaningPlanService.js';
 import {hkMisScheduleImportCapability,hkMisScheduleImportCommand} from '../services/retailHkMisSchedule.js';
@@ -32,6 +33,17 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  }});
  const run=fn=>async(req,res)=>{try{res.json({ok:true,result:await fn(req,getClient())});}catch(e){res.status(e.statusCode||400).json({ok:false,message:e.statusCode===503?'Retail MIS capability or approved activation is unavailable.':e.message});}};
  const planAccess=r=>{if((r.cleaningScheduleAdmin||r.cleaningScheduleWriter)&&r.retailMis?.active)return;assertRetailMis(r.retailMis,'cleaning');};
+ router.get('/mepc-training/review',run(async(r,c)=>{
+  if(!isInitialRetailAdmin(r.profile,r.authUser))throw Object.assign(Error('Retail administrator required.'),{statusCode:403});
+  if(environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED!=='true')return {active:false,rows:[]};
+  return {active:true,rows:await misRpc(c,'rpc_retail_mepc_training_review',{p_actor:r.profile.id,p_auth:r.authUser.id,p_from:r.query.from,p_to:r.query.to})};
+ }));
+ router.get('/mepc-training/review/evidence/:id',run(async(r,c)=>{
+  if(!isInitialRetailAdmin(r.profile,r.authUser)||environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED!=='true')throw Object.assign(Error('Retail administrator required.'),{statusCode:403});
+  const meta=await misRpc(c,'rpc_retail_mepc_training_review_evidence',{p_actor:r.profile.id,p_auth:r.authUser.id,p_evidence:r.params.id});
+  if(meta?.bucket!=='retail-mis-evidence'||typeof meta.path!=='string')throw Object.assign(Error('MIS evidence unavailable.'),{statusCode:403});
+  const signed=await c.storage.from(meta.bucket).createSignedUrl(meta.path,120);if(signed.error||!signed.data?.signedUrl?.startsWith('https://'))throw Object.assign(Error('MIS evidence unavailable.'),{statusCode:503});return {url:signed.data.signedUrl};
+ }));
  router.get('/assignments',run(async(r,c)=>{if(!isRetailMisOnboardingAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});return {roles:RETAIL_MIS_ROLES,permissions:RETAIL_MIS_MODULES,assignments:await misRpc(c,'rpc_retail_mis_assignments',{p_actor:r.profile.id})};}));
  router.get('/identity',run(async(r,c)=>{if(!isRetailMisOnboardingAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});return misRpc(c,'rpc_retail_mis_identity',{p_actor:r.profile.id,p_employee:r.query.employee_code});}));
  router.get('/store-reviews',run(async(r,c)=>{if(!isInitialRetailAdmin(r.profile,r.authUser))throw Object.assign(Error('Super Admin required.'),{statusCode:403});return misRpc(c,'rpc_retail_mis_store_reviews',{p_actor:r.profile.id});}));
@@ -57,11 +69,25 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
    return res.status(403).json({ok:false,message:'HK MIS is view and download only.'});
   next();
  });
+ router.get('/mepc-standard/maintenance',run((r,c)=>mepcMaintenanceReport(c,r.profile,r.retailMis,r.query)));
+ router.post('/mepc-standard/maintenance',express.json({limit:'8kb'}),run((r,c)=>mepcMaintenanceComplete(c,r.profile,r.retailMis,r.body||{})));
+ const mepcAttendanceProfile=r=>{if(r.retailMis.role!=='MIS_MEPC')throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});assertRetailMis(r.retailMis,'attendance-mepc');return {...r.profile,_retailMis:r.retailMis,_retailMisModule:'attendance-mepc'};};
+ router.get('/mepc-standard/attendance/employees',run((r,c)=>retailAttendanceEmployees(c,mepcAttendanceProfile(r),r.query)));
+ router.get('/mepc-standard/attendance/exceptions',run((r,c)=>retailAttendanceExceptions(c,mepcAttendanceProfile(r),r.query)));
+ router.get('/mepc-standard/attendance',run((r,c)=>retailMepcStandardAttendance(c,r.profile,r.retailMis,r.query)));
  router.get('/hk-standard/attendance',run((r,c)=>retailHkStandardAttendance(c,r.profile,r.retailMis,r.query)));
  router.get('/hk-standard/operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state,mapScope:r.query.map_scope,presenceOnly:true})));
  router.get('/hk-standard/operations/route',run((r,c)=>retailHkMisOperationsRoute(c,r.retailMis,r.query)));
  router.get('/hk-standard/operations/history',run((r,c)=>retailHkMisOperationsHistory(c,r.retailMis,r.query)));
  router.get('/hk-operations',run((r,c)=>retailHkMisOperations(c,r.retailMis,{state:r.query.state})));
+ router.get('/mepc-training/topics',run(async(r,c)=>{
+  if(r.retailMis.role!=='MIS_MEPC')throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});assertRetailMis(r.retailMis,'training-mepc');
+  const category=await c.from('training_categories').select('id').eq('code','technical_mep').single();
+  if(category.error||!category.data?.id)throw Object.assign(Error('MEPC Training topics unavailable.'),{statusCode:503});
+  const {data,error}=await c.from('training_topics').select('id,module_name,sort_order').eq('category_id',category.data.id).order('sort_order').limit(100);
+  if(error||!Array.isArray(data))throw Object.assign(Error('MEPC Training topics unavailable.'),{statusCode:503});return data;
+ }));
+ router.get('/mepc-training/sessions/:id',run((r,c)=>retailHkTrainingDetail(c,r.profile,r.retailMis,r.params.id,{mepc:true})));
  router.get('/hk-training/sessions/:id',run((r,c)=>retailHkTrainingDetail(c,r.profile,r.retailMis,r.params.id)));
  const cleaningRead=(key,read)=>async(req,res)=>{
   try{res.json({ok:true,[key]:await read(req,getClient())});}
@@ -82,7 +108,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   if(typeof body.store_id!=='string'||typeof body.request_id!=='string'||typeof body.scheduled_date!=='string')throw Object.assign(Error('Store, date and request required.'),{statusCode:400});
   return misRpc(c,'rpc_retail_cleaning_schedule_direct',{p_actor:r.profile.id,p_store:body.store_id,p_scheduled:body.scheduled_date,p_request:body.request_id,p_reason:String(body.reason||'')});
  }));
- router.get('/access',run(async(r,c)=>({...(r.cleaningScheduleWriter?r.retailMis:r.retailMis?.phase6_admin_read?{...r.retailMis,modules:['training-hk','training-mepc'],can_administer:false}:retailMisPermissions(r.retailMis)),...(r.cleaningScheduleAdmin?{cleaning_schedule_admin:true}:{}),...(r.retailMis.role==='MIS_HK'?{hk_monthly_cleaning_import:await hkMisScheduleImportCapability(c,r,environment)}:{})})));
+ router.get('/access',run(async(r,c)=>({...(r.cleaningScheduleWriter?r.retailMis:r.retailMis?.phase6_admin_read?{...r.retailMis,modules:['training-hk','training-mepc'],can_administer:false}:retailMisPermissions(r.retailMis)),...(r.cleaningScheduleAdmin?{cleaning_schedule_admin:true}:{}),...(r.retailMis.role==='MIS_MEPC'?{mepc_training_writes_enabled:environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED==='true',mepc_fault_import_enabled:environment.RETAIL_MEPC_FAULT_IMPORT_ENABLED==='true'}:{}),...(r.retailMis.role==='MIS_HK'?{hk_monthly_cleaning_import:await hkMisScheduleImportCapability(c,r,environment)}:{})})));
  router.get('/oos/register',run((r,c)=>{assertRetailMis(r.retailMis,'oos');return misRpc(c,'rpc_retail_oos_register',{p_actor:r.profile.id});}));
  router.get('/oos/capabilities',run(async(r,c)=>{assertRetailMis(r.retailMis,'oos');const result=await misRpc(c,'rpc_retail_oos12_capabilities',{p_actor:r.profile.id});return {...result,environment_writes_enabled:environment.RETAIL_OOS_MUTATIONS_FROZEN==='false'&&environment.RETAIL_MIS_OOS_WRITES_ENABLED==='true',writes_enabled:result.database_writes_enabled===true&&environment.RETAIL_OOS_MUTATIONS_FROZEN==='false'&&environment.RETAIL_MIS_OOS_WRITES_ENABLED==='true'};}));
  router.get('/oos/history/:id',run((r,c)=>{assertRetailMis(r.retailMis,'oos');return misRpc(c,'rpc_retail_oos12_history',{p_actor:r.profile.id,p_order:r.params.id});}));
@@ -102,10 +128,10 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  router.get('/existing-evidence/:module/:record/:id',run(async(r,c)=>{assertRetailMis(r.retailMis,r.params.module);if(['training-hk','training-mepc'].includes(r.params.module))return signMisTrainingEvidence(c,r.profile,r.retailMis,r.params.module,r.params.record,r.params.id);const meta=await misRpc(c,'rpc_retail_mis_existing_evidence',{p_actor:r.profile.id,p_module:r.params.module,p_record:r.params.record,p_evidence:r.params.id});const result=await c.storage.from(meta.bucket).createSignedUrl(meta.path,120);if(result.error)throw Object.assign(Error('Private evidence unavailable.'),{statusCode:503});return {url:result.data.signedUrl};}));
  router.get('/linked-evidence/:schedule',run(async(r,c)=>{assertRetailMis(r.retailMis,'cleaning');const source=await misRpc(c,'rpc_retail_mis_linked_evidence',{p_actor:r.profile.id,p_schedule:r.params.schedule});if(!source)throw Object.assign(Error('Verified linked evidence unavailable.'),{statusCode:403});return signVerifiedFoCleaningSource(c,source,120);}));
  for(const operation of ['preview','import'])router.post('/oos/quotation/'+operation,express.raw({type:'application/octet-stream',limit:'10mb'}),run((r,c)=>retailMisQuotation(c,r.profile,r.retailMis,r.body,decodeURIComponent(r.get('x-file-name')||''),operation==='import',environment,r.get('x-quotation-review')?JSON.parse(r.get('x-quotation-review')):null)));
- router.post('/command/:module',express.json({limit:'64kb'}),run((r,c)=>{const module=r.params.module;assertRetailMis(r.retailMis,module);if(module==='training-mepc'&&r.retailMis.role==='MIS_MEPC')throw Object.assign(Error('MEPC MIS Training access is read-only.'),{statusCode:403});if(module==='oos')requireOos12Environment(environment);const b=r.body||{},d=b.data||{};if(module==='oos'&&String(b.action).startsWith('OOS12_'))return misRpc(c,'rpc_retail_oos12_transition',{p_actor:r.profile.id,p_order:d.order_id,p_action:b.action,p_revision:d.revision,p_request:d.request_id,p_fields:d.fields,p_evidence:d.evidence_ids,p_remarks:d.reason});return misRpc(c,'rpc_retail_mis_command',{p_actor:r.profile.id,p_module:module,p_action:b.action,p_data:d});}));
- router.post('/evidence/prepare',express.json({limit:'8kb'}),run(async(r,c)=>{if(r.body?.module==='training-mepc'&&r.retailMis.role==='MIS_MEPC')throw Object.assign(Error('MEPC MIS Training access is read-only.'),{statusCode:403});const meta=await misRpc(c,'rpc_retail_mis_evidence_prepare',{p_actor:r.profile.id,p_module:r.body?.module,p_record:r.body?.record_id,p_mime:r.body?.mime_type,p_size:r.body?.file_size});const result=await c.storage.from(meta.bucket).createSignedUploadUrl(meta.path,{upsert:false});if(result.error)throw Object.assign(Error('Evidence upload unavailable.'),{statusCode:503});return {id:meta.id,...result.data};}));
- router.post('/evidence/finalize',express.json({limit:'4kb'}),run(async(r,c)=>{const meta=await misRpc(c,'rpc_retail_mis_evidence_object',{p_actor:r.profile.id,p_evidence:r.body?.id,p_write:true});const slash=meta.path.lastIndexOf('/'),objects=await c.storage.from(meta.bucket).list(meta.path.slice(0,slash),{limit:10,search:meta.path.slice(slash+1)});if(objects.error||!(objects.data||[]).some(x=>x.name===meta.path.slice(slash+1)&&Number(x.metadata?.size)===meta.file_size&&x.metadata?.mimetype===meta.mime_type))throw Object.assign(Error('Stored evidence size/type does not match.'),{statusCode:409});return misRpc(c,'rpc_retail_mis_evidence_finalize',{p_actor:r.profile.id,p_evidence:r.body?.id});}));
+ router.post('/command/:module',express.json({limit:'64kb'}),run((r,c)=>{const module=r.params.module;assertRetailMis(r.retailMis,module);if(module==='training-mepc'&&r.retailMis.role==='MIS_MEPC'&&environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED!=='true')throw Object.assign(Error('MEPC MIS Training writes await activation.'),{statusCode:403});if(module==='oos')requireOos12Environment(environment);const b=r.body||{},d=b.data||{};if(module==='oos'&&String(b.action).startsWith('OOS12_'))return misRpc(c,'rpc_retail_oos12_transition',{p_actor:r.profile.id,p_order:d.order_id,p_action:b.action,p_revision:d.revision,p_request:d.request_id,p_fields:d.fields,p_evidence:d.evidence_ids,p_remarks:d.reason});return misRpc(c,'rpc_retail_mis_command',{p_actor:r.profile.id,p_module:module,p_action:b.action,p_data:d});}));
+ router.post('/evidence/prepare',express.json({limit:'8kb'}),run(async(r,c)=>{if(r.body?.module==='training-mepc'&&r.retailMis.role==='MIS_MEPC'&&environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED!=='true')throw Object.assign(Error('MEPC MIS Training writes await activation.'),{statusCode:403});const meta=await misRpc(c,'rpc_retail_mis_evidence_prepare',{p_actor:r.profile.id,p_module:r.body?.module,p_record:r.body?.record_id,p_mime:r.body?.mime_type,p_size:r.body?.file_size});const result=await c.storage.from(meta.bucket).createSignedUploadUrl(meta.path,{upsert:false});if(result.error)throw Object.assign(Error('Evidence upload unavailable.'),{statusCode:503});return {id:meta.id,...result.data};}));
+ router.post('/evidence/finalize',express.json({limit:'4kb'}),run(async(r,c)=>{if(r.retailMis.role==='MIS_MEPC'&&environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED!=='true')throw Object.assign(Error('MEPC MIS Training writes await activation.'),{statusCode:403});const meta=await misRpc(c,'rpc_retail_mis_evidence_object',{p_actor:r.profile.id,p_evidence:r.body?.id,p_write:true});const slash=meta.path.lastIndexOf('/'),objects=await c.storage.from(meta.bucket).list(meta.path.slice(0,slash),{limit:10,search:meta.path.slice(slash+1)});if(objects.error||!(objects.data||[]).some(x=>x.name===meta.path.slice(slash+1)&&Number(x.metadata?.size)===meta.file_size&&x.metadata?.mimetype===meta.mime_type))throw Object.assign(Error('Stored evidence size/type does not match.'),{statusCode:409});return misRpc(c,'rpc_retail_mis_evidence_finalize',{p_actor:r.profile.id,p_evidence:r.body?.id});}));
  router.get('/evidence/:id',run(async(r,c)=>{const meta=await misRpc(c,'rpc_retail_mis_evidence_object',{p_actor:r.profile.id,p_evidence:r.params.id,p_write:false});const result=await c.storage.from(meta.bucket).createSignedUrl(meta.path,120);if(result.error)throw Object.assign(Error('Evidence unavailable.'),{statusCode:503});return {url:result.data.signedUrl};}));
- router.delete('/evidence/:id',run((r,c)=>misRpc(c,'rpc_retail_mis_evidence_retire',{p_actor:r.profile.id,p_evidence:r.params.id,p_reason:r.body?.reason})));
+ router.delete('/evidence/:id',run((r,c)=>{if(r.retailMis.role==='MIS_MEPC'&&environment.RETAIL_MEPC_TRAINING_WRITES_ENABLED!=='true')throw Object.assign(Error('MEPC MIS Training writes await activation.'),{statusCode:403});return misRpc(c,'rpc_retail_mis_evidence_retire',{p_actor:r.profile.id,p_evidence:r.params.id,p_reason:r.body?.reason});}));
  return router;
 }

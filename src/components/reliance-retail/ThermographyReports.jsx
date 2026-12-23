@@ -20,7 +20,7 @@ const defaultRange=month=>{
 };
 const date=v=>v&&Number.isFinite(Date.parse(v))?new Date(v+'T00:00:00+05:30').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}).replaceAll(' ','-'):'—';
 export default function ThermographyReports(){
- usePageTitle('Reliance Retail Thermography');const {user}=useAuth(),userKey=user?.profileId||user?.id||'unverified';
+ usePageTitle('Reliance Retail Thermography');const {user}=useAuth(),userKey=user?.profileId||user?.id||'unverified',mepcMis=(user?.rawRole||user?.role)==='MIS_MEPC';
  const location=useLocation(),[entryScope]=useState(()=>readRetailNavigation(location.state,'thermography',indiaToday()));
  const [month,setMonth]=useState(()=>entryScope?.month||indiaToday().slice(0,7)),[state,setState]=useState(entryScope?.state==='KN'?'KA':entryScope?.state||''),[store,setStore]=useState(entryScope?.store||''),[range,setRange]=useState(()=>entryScope?{from:entryScope.from,to:entryScope.to}:defaultRange(indiaToday().slice(0,7))),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[page,setPage]=useState(0);
  const [data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[modal,setModal]=useState(null),[file,setFile]=useState(null),[reason,setReason]=useState(''),[progress,setProgress]=useState(0);
@@ -71,8 +71,8 @@ export default function ThermographyReports(){
    <button onClick={()=>setModal({kind:'instructions'})}><Info size={16}/> Instructions</button></div></header>
   <section className="thv2-filters" aria-label="Thermography filters">
    <label>Month<input type="month" value={month} onChange={e=>change(()=>{setMonth(e.target.value);setRange(defaultRange(e.target.value));})}/></label>
-   <label>State<select value={state} onChange={e=>change(()=>{setState(e.target.value);setStore('');})}><option value="">All States</option>{states.map(s=><option key={s}>{s}</option>)}</select></label>
-   <label>Store<select value={store} onChange={e=>change(()=>setStore(e.target.value))}><option value="">All Stores</option>{stores.map(s=><option key={s.id} value={s.id}>{s.store_code} — {s.store_name}</option>)}</select></label>
+   <label>State<select value={state} onChange={e=>change(()=>{setState(e.target.value);setStore('');})}><option value="">{mepcMis?"All assigned states":"All States"}</option>{states.map(s=><option key={s}>{s}</option>)}</select></label>
+   <label>Store<select value={store} onChange={e=>change(()=>setStore(e.target.value))}><option value="">{mepcMis?"All assigned stores":"All Stores"}</option>{stores.map(s=><option key={s.id} value={s.id}>{s.store_code} — {s.store_name}</option>)}</select></label>
    <fieldset><legend>KPI Date Range</legend><div className="thv2-dates"><input aria-label="KPI start date" type="date" value={range.from} onChange={e=>change(()=>setRange({...range,from:e.target.value}))}/><span>–</span><input aria-label="KPI end date" type="date" value={range.to} onChange={e=>change(()=>setRange({...range,to:e.target.value}))}/></div></fieldset>
   </section>
   {error&&<div className="thv2-error" role="alert">{error} <button disabled={busy} onClick={reload}>Retry</button></div>}{notice&&<p className="thv2-notice" role="status">{notice}</p>}

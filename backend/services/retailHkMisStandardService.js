@@ -27,3 +27,17 @@ export async function retailHkStandardAttendance(client,profile,access,input={})
  return {...result.summary,scope:'hk-mis',trend:result.trend,available_states:access.states,can_upload:false,
   trend_latest_imported_date:result.attendance_cutoff,latest_imported_date:result.attendance_cutoff};
 }
+
+export async function retailMepcStandardAttendance(client,profile,access,input={}){
+ if(profile?.role!=='MIS_MEPC'||access?.role!=='MIS_MEPC')throw fail(403,'MEPC MIS access required.');
+ assertRetailMis(access,'attendance-mepc');
+ const {from,to}=period(input.cutoff);
+ const result=await retailMisReport(client,profile,access,'attendance-mepc',{
+  from:input.view==='daily'?to:from,to,view:input.view,state:input.state,store_id:input.store
+ });
+ verifyInventory(access,result.stores);
+ const trendReport=input.view==='daily'?await retailMisReport(client,profile,access,'attendance-mepc',{from,to,view:'mtd',state:input.state,store_id:input.store}):result;
+ verifyInventory(access,trendReport.stores);
+ return {...result.summary,scope:'mepc-mis',trend:trendReport.trend,available_states:access.states,can_upload:access.read_only!==true,
+  trend_latest_imported_date:trendReport.attendance_cutoff,latest_imported_date:trendReport.attendance_cutoff};
+}

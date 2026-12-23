@@ -64,16 +64,43 @@ export function filterScopedFaultTickets(tickets,input={},stateCode){
   &&(!input.date_from||String(t.created_at_source||'').slice(0,10)>=input.date_from)&&(!input.date_to||String(t.created_at_source||'').slice(0,10)<=input.date_to)
   &&(!search||[t.ticket_no,t.canonical_store_code,t.store_name,t.supervisor_name,t.remarks,t.stage].some(v=>String(v??'').toLowerCase().includes(search))));
 }
+// Scoped snapshots replace only their own canonical states; the last full Admin
+// snapshot remains the baseline for every untouched state.
+const mepcBatch=batch=>batch?.uploaded_by_role==='MIS_MEPC'&&batch?.source_name==='Reliance Retail IFMS'&&Array.isArray(batch.metadata?.mepc_scoped_states);
+export function composeFaultSnapshotPlan(batches){
+ const byState=new Map(),base=batches.find(b=>!mepcBatch(b));
+ for(const b of batches){
+  if(!mepcBatch(b))break;
+  const states=b.metadata.mepc_scoped_states;
+  if(!states.length||states.some(s=>!['AP-1','AP-2','KA','KL','TG','TN','PY'].includes(s)))throw fail(503,'Scoped IFMS batch metadata is incomplete.');
+  for(const state of states)if(!byState.has(state))byState.set(state,b.id);
+ }
+ return {base:base?.id||null,byState};
+}
+export function composeFaultSnapshotRows(plan,master,sources){
+ const map=new Map(master.map(s=>[normalizedFaultStoreCode(s.store_code),s.state]));
+ const stateFor=row=>map.get(normalizedFaultStoreCode(row.store_code));
+ const rows=(sources.get(plan.base)||[]).filter(row=>!plan.byState.has(stateFor(row)));
+ for(const id of new Set(plan.byState.values()))for(const row of sources.get(id)||[])if(plan.byState.get(stateFor(row))===id)rows.push(row);
+ return rows;
+}
 export async function scopedFaultTrackerReport(client,profile,input,authorization){
  if(profile.is_active===false||String(profile.status||'Active').toUpperCase()!=='ACTIVE')throw fail(403,'Active profile required.');
- let batchId=String(input.import_batch_id||'').trim();
- if(!batchId||input.latest==='true'){const latest=await rows(client.from('fault_tracker_import_batches').select('*').order('imported_at',{ascending:false}).limit(1));batchId=latest[0]?.id;}
+ let batchId=String(input.import_batch_id||'').trim(),latestBatch=null;
+ if(!batchId||input.latest==='true'){const latest=await rows(client.from('fault_tracker_import_batches').select('*').order('imported_at',{ascending:false}).limit(1));latestBatch=latest[0];batchId=latestBatch?.id;}
  if(!batchId)return {ok:true,import_batch:null,tickets:[]};
- const [master,source,grants]=await Promise.all([
+ const [master,initialSource,grants]=await Promise.all([
   pages(()=>client.from('reliance_retail_store_master').select('id,store_code,state,status').order('id')),
   pages(()=>client.from('fault_tracker_tickets').select('*').eq('import_batch_id',batchId).order('created_at_source',{ascending:false,nullsFirst:false}).order('id')),
   faultTrackerAssignmentGrants(client,profile,authorization.isAdmin),
  ]);
+ let source=initialSource,combined=false;
+ if(mepcBatch(latestBatch)){
+  const batches=await pages(()=>client.from('fault_tracker_import_batches').select('id,source_name,uploaded_by_role,metadata,imported_at').eq('source_name','Reliance Retail IFMS').order('imported_at',{ascending:false}).order('id',{ascending:false}));
+  const plan=composeFaultSnapshotPlan(batches),ids=[...new Set([plan.base,...plan.byState.values()].filter(Boolean))],sources=new Map([[batchId,initialSource]]);
+  for(const id of ids)if(!sources.has(id))sources.set(id,await pages(()=>client.from('fault_tracker_tickets').select('*').eq('import_batch_id',id).order('created_at_source',{ascending:false,nullsFirst:false}).order('id')));
+  source=composeFaultSnapshotRows(plan,master,sources);combined=true;
+ }
  // Explicit reporting-only history. State/store grants still intersect, and the
  // update service never supplies this option. Default operational scope is unchanged.
  const includeInactiveStores=input.include_inactive_stores==='true';
@@ -87,7 +114,7 @@ export async function scopedFaultTrackerReport(client,profile,input,authorizatio
  // A pending IFMS Excel is a snapshot. Only compare the latest to an older
  // same-family report; duplicate uploads must not reset the closure baseline.
  let closed_since_previous=null;
- if(batch){
+ if(batch&&!combined&&!mepcBatch(batch)){
   // An explicitly opened old batch must not be treated as today's latest.
   const newest=(!input.import_batch_id||input.latest==='true')?[{id:batch.id}]:await rows(client.from('fault_tracker_import_batches').select('id').order('imported_at',{ascending:false}).limit(1));
   if(newest[0]?.id===batch.id){
@@ -112,5 +139,5 @@ export async function scopedFaultTrackerReport(client,profile,input,authorizatio
  }
  let tickets=filtered;
  if(input.page||input.limit){const size=Math.min(500,Math.max(1,parseInt(input.limit,10)||100)),page=Math.max(1,parseInt(input.page,10)||1);tickets=filtered.slice((page-1)*size,page*size);}
- return {ok:true,import_batch:batch?{id:batch.id,original_file_name:batch.original_file_name,imported_at:batch.imported_at,ticket_count:scoped.tickets.length}:null,tickets,total:filtered.length,closed_since_previous,...(scoped.reconciliation?{reconciliation:scoped.reconciliation}:{})};
+ return {ok:true,import_batch:batch?{id:batch.id,original_file_name:combined?'Latest state-scoped snapshots':batch.original_file_name,imported_at:batch.imported_at,ticket_count:scoped.tickets.length}:null,tickets,total:filtered.length,closed_since_previous,...(scoped.reconciliation?{reconciliation:scoped.reconciliation}:{})};
 }

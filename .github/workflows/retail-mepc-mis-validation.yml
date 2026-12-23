@@ -1,0 +1,28 @@
+name: Retail MEPC MIS operational parity
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'backend/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - '.github/**'
+      - 'package*.json'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/mepcMisOperationalParity.test.js tests/mepcFaultDashboard.test.js tests/retailHkMisTraining.test.js tests/retailAttendanceAopDisplay.test.js tests/retailAttendanceVisualModel.test.js backend/tests/retailMisAccess.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/trainingPhase2.test.js backend/tests/retailHkMisStandard.test.js backend/tests/faultTrackerStoreScope.test.js backend/tests/retailAttendanceReportScope.test.js
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config playwright.mepc-mis.config.js

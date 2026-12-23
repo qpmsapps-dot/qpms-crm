@@ -1,3 +1,5 @@
+import RetailMisAttendanceUpload from '../../components/reliance-retail/RetailMisAttendanceUpload.jsx';
+import {authenticatedApiRequest} from '../../services/api.js';
 import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import {isHkStandardView} from '../../utils/retailHkMisStandardRoutes.js';
 import { useLocation } from 'react-router-dom';
@@ -82,7 +84,8 @@ function UploadDialog({ onClose, onImported, fallbackFocusRef }) {
   </section></div>;
 }
 
-export default function RetailAttendance() {
+const mepcAttendanceRequest=async(url,config={})=>(await authenticatedApiRequest({url:"/api/reliance-retail/mis"+url,...config})).data.result;
+export default function RetailAttendance({mepcMis=false}) {
   usePageTitle('Reliance Retail Attendance');
   const headingRef = useRef(null);
   const uploadButtonRef = useRef(null);
@@ -103,17 +106,17 @@ export default function RetailAttendance() {
     // Reset server-request state on filter changes; cleanup prevents stale responses.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setBusy(true); setError(''); setReport(null); setDrill(null); setEmployeeStore(null);
-    const summary=hkMis?retailAttendanceApi.hkStandardSummary:retailAttendanceApi.summary;
+    const summary=mepcMis?retailAttendanceApi.mepcStandardSummary:hkMis?retailAttendanceApi.hkStandardSummary:retailAttendanceApi.summary;
     summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.requested_cutoff || r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [cutoff, view, state, refresh,hkMis]);
+  }, [cutoff, view, state, refresh,hkMis,mepcMis]);
   useEffect(() => {
     if (!employeeStore||hkMis) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setEmployeeBusy(true); setEmployeeError(''); setEmployees([]);
-    retailAttendanceApi.employees({ store_id: employeeStore.id, date: employeeDate, page: employeePage }).then(r => { if (live) setEmployees(r.rows); }).catch(e => { if (live) setEmployeeError(errorText(e)); }).finally(() => { if (live) setEmployeeBusy(false); });
+    (mepcMis?retailAttendanceApi.mepcEmployees:retailAttendanceApi.employees)({ store_id: employeeStore.id, date: employeeDate, page: employeePage }).then(r => { if (live) setEmployees(r.rows); }).catch(e => { if (live) setEmployeeError(errorText(e)); }).finally(() => { if (live) setEmployeeBusy(false); });
     return () => { live = false; };
-  }, [employeeStore, employeeDate, employeePage,hkMis]);
+  }, [employeeStore, employeeDate, employeePage,hkMis,mepcMis]);
   function selectMonth(month) {
     if (!/^\d{4}-\d{2}$/.test(month)) return;
     const last = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0)).getUTCDate();
@@ -129,7 +132,7 @@ export default function RetailAttendance() {
   return <div className="retail-report retail-attendance-workspace rr-attendance-page text-slate-800">{entryScope?.store&&<p role="status">Dashboard period and state applied. This Attendance endpoint does not support a store filter; use the store summary for drill-down.</p>}
     <header className="rr-attendance-page-header">
       <div className="rr-attendance-page-title"><h1 ref={headingRef} tabIndex={-1}>Reliance Retail Attendance</h1>
-        <p>{hkMis?'HK':'HK & MEPC'} · Digital attendance and AOP performance</p></div>
+        <p>{mepcMis?'MEPC':hkMis?'HK':'HK & MEPC'} · Digital attendance and AOP performance</p></div>
       <div className="rr-attendance-page-controls">
         <label className="rr-attendance-control"><CalendarDays size={15}/><input aria-label="Month and year"
          type="month" max={today.slice(0,7)} value={cutoff.slice(0,7)} onChange={e=>selectMonth(e.target.value)}/></label>
@@ -165,7 +168,7 @@ export default function RetailAttendance() {
       {report.state_aop_source==='nov_2026_central_mis_carry_forward'&&<p className="text-xs text-slate-500">{report.aop_scope_note}</p>}
       <RetailAttendanceTrend report={report}/>
       <RetailAttendanceKpis report={report}/>
-      {!hkMis&&<RetailAttendanceExceptions cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>}
+      {!hkMis&&<RetailAttendanceExceptions mepcMis={mepcMis} cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>}
       <RetailAttendanceSummary report={report} onState={setDrill} onExport={exportReport}/>
       {!total.complete&&<details className="rr-attendance-caution" role="status">
         <summary><AlertTriangle size={14} className="inline mr-1"/>Incomplete attendance or AOP coverage — verified percentages are N/A</summary>
@@ -176,10 +179,10 @@ export default function RetailAttendance() {
       <details className="rr-attendance-technical">
         <summary>Source coverage and calculation details</summary>
         <p>Period: {period} · Latest imported: {report.latest_imported_date||'None'} · {temporaryStateAop ? 'Temporary Central MIS November state AOP' : 'Approved store AOP coverage'}: {number(aop.total_aop)} across {aop.configured}/{aop.stores} {temporaryStateAop ? 'states (not store allocations)' : 'stores'}.
-         HK: {number(aop.hk_aop)}{!hkMis&&<> · MEPC: {number(aop.mepc_aop)}</>}.</p>
+         {!mepcMis&&<>HK: {number(aop.hk_aop)}</>}{!hkMis&&<> {mepcMis?"":" · "}MEPC: {number(aop.mepc_aop)}</>}.</p>
         <p>{!hkMis&&report.mepc_target_policy} Decimal AOPs are preserved. Percentages require complete {temporaryStateAop ? 'uploaded attendance dates' : 'approved coverage'}.</p>
         <p>Unique attended employees: {number(report.employee_counts?.unique_employees)} · Attended employee-days: {number(report.employee_counts?.employee_days)}.
-         HK replacement mapping: {report.replacement_mapping_status||'Unavailable'}.</p>
+         {!mepcMis&&<>HK replacement mapping: {report.replacement_mapping_status||'Unavailable'}.</> }</p>
       </details>
       {isPlatformAdmin(user)&&<details className="rr-attendance-technical">
        <summary>Admin · AOP and source reconciliation</summary><RetailResponsibilityPanel/>
@@ -193,8 +196,9 @@ export default function RetailAttendance() {
     </>}
 
     </div>
-    {report?.can_upload && <ImportHistory refresh={refresh}/>}
-    {upload && <UploadDialog fallbackFocusRef={headingRef} onClose={()=>setUpload(false)} onImported={async()=>{setCutoff('');setRefresh(n=>n+1);}}/>}
+    {report?.can_upload && !mepcMis && <ImportHistory refresh={refresh}/>}
+    {upload && mepcMis && <section role="region" aria-label="MEPC Attendance upload"><button onClick={()=>setUpload(false)}>Close upload</button><RetailMisAttendanceUpload module="attendance-mepc" actor={user?.profileId||user?.id} request={mepcAttendanceRequest} disabled={busy} onCommitted={()=>{setRefresh(n=>n+1);setUpload(false);}}/></section>}
+    {upload && !mepcMis && <UploadDialog fallbackFocusRef={headingRef} onClose={()=>setUpload(false)} onImported={async()=>{setCutoff('');setRefresh(n=>n+1);}}/>}
   </div>;
 }
 

@@ -1,0 +1,31 @@
+name: Central MIS controlled release validation
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  central-mis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: backend
+      - run: node --test tests/centralMisPromotion.test.js tests/mepcFaultDashboard.test.js backend/tests/retailMisAccess.test.js backend/tests/retailMisMountedAuth.test.js backend/tests/retailHkCleaningRead.test.js
+      - run: npm run build

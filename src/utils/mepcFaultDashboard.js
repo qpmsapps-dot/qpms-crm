@@ -5,7 +5,7 @@ const displayState = state => ({KA:'KN','AP-1':'AP1','AP-2':'AP2'})[state] || st
 
 export function mepcFaultDashboardRows(report, access) {
   assertRetailMis(access, 'fault');
-  if (access.role !== 'MIS_MEPC' || !access.states?.length || report?.complete !== true
+  if (!['MIS_MEPC','CENTRAL_MIS'].includes(access.role) || !access.states?.length || report?.complete !== true
       || !Array.isArray(report.rows) || !Array.isArray(report.stores)) {
     throw Error('Verified MEPC MIS Fault Tracker report is unavailable.');
   }

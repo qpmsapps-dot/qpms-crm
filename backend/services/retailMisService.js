@@ -20,8 +20,9 @@ export async function signMisTrainingEvidence(client,profile,access,module,sessi
  return {url:result.data.signedUrl,expires_in:120};
 }
 export async function retailMisReport(client,profile,access,module,input={}){
- assertRetailMis(access,module);
  if(profile.is_active===false||profile.status&&String(profile.status).toUpperCase()!=='ACTIVE')throw Object.assign(Error('Active verified Retail account required.'),{statusCode:403});
+ if(module==='manpower')return centralManpowerReport(client,access,input);
+ assertRetailMis(access,module);
  const today=indiaToday(),to=input.to||today,from=input.from||(input.view==='daily'?to:to.slice(0,7)+'-01');
  if(module.startsWith('attendance-')){
   validDate(to);validDate(from);
@@ -30,9 +31,19 @@ export async function retailMisReport(client,profile,access,module,input={}){
  const requestedState=input.state?(stateLabel(input.state)==='KN'?'KA':stateLabel(input.state)):null;
  if(module.startsWith('attendance-')&&requestedState)assertRetailMis(access,module,requestedState);
  if(module.startsWith('attendance-')&&from!==(input.view==='daily'?to:to.slice(0,7)+'-01'))throw Object.assign(Error('Attendance targets require a month-start to cutoff reporting period.'),{statusCode:400});
+ if(module==='training-mepc'&&input.view==='mis-records'){
+  if(access.role!=='MIS_MEPC'||profile.role!=='MIS_MEPC')throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});
+  if(input.state)assertRetailMis(access,module,input.state);
+  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
+  const allowed=new Set(access.states.map(retailMisState)),stores=result.stores;
+  if(result.complete!==true||!Array.isArray(stores)||stores.some(s=>!allowed.has(retailMisState(s.state))))throw Object.assign(Error('Scoped MIS training records unavailable.'),{statusCode:503});
+  const ids=new Set(stores.map(s=>s.id));
+  const rows=result.rows.filter(r=>r.module===module&&ids.has(r.retail_store_id)&&r.details?.source_kind==='mis_operational').map(r=>({id:r.id,store_code:r.store_code,store_name:r.store_name,state:r.state,activity_date:r.activity_date,status:r.status,revision:r.revision,remarks:r.remarks,topic_id:r.details.topic_id,topic_name:r.details.topic_name,trainer_name:r.details.trainer_name,attendee_count:r.details.attendee_count,can_edit:r.created_by===profile.id&&r.status==='draft'&&access.read_only!==true}));
+  const recordIds=new Set(rows.map(r=>r.id));return {rows,stores,evidence:result.evidence.filter(e=>recordIds.has(e.record_id)&&!e.existing),can_create:access.read_only!==true,complete:true};
+ }
  if(['training-hk','training-mepc'].includes(module))return misRpc(client,'rpc_retail_mis_training_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_from:from,p_to:to,p_state:input.state||null});
  const result=await misRpc(client,'rpc_retail_mis_report',{p_actor:profile.id,p_module:module,p_from:from,p_to:to,p_state:input.state||null});
- if(module==='fault'&&access.role==='MIS_MEPC'&&input.view==='coordinator'){
+ if(module==='fault'&&['MIS_MEPC','CENTRAL_MIS'].includes(access.role)&&input.view==='coordinator'){
   // Get row IDs only from the existing actor-authorized RPC above. Never
   // accept a caller-supplied batch or resolve history for unscoped tickets.
   if(result?.complete!==true||!Array.isArray(result.rows)||!Array.isArray(result.stores))
@@ -113,3 +124,21 @@ export async function retailMisQuotation(client,profile,access,bytes,name,save,e
  return misRpc(client,'rpc_retail_oos12_import',{p_actor:profile.id,p_sha256:parsed.sha256,p_filename:name,p_original:parsed.original_base64,p_groups:parsed.groups});
 }
 export function retailMisPermissions(access){return {...access,...(access?.role==='MIS_OOS'?{states:[...new Set((access.states||[]).map(retailOosState))]}:{}),modules:RETAIL_MIS_MODULES[access?.role]||[],can_administer:false};}
+
+export async function centralManpowerReport(client,access,input={}){
+ if(access?.role!=='CENTRAL_MIS'||access.active!==true)throw Object.assign(Error('Verified Central MIS required.'),{statusCode:403});
+ const allowed=['TN','KA','KL','TG','AP-1','AP-2'];
+ const state=input.state?retailMisState(input.state):null;
+ if(input.state&&(!state||!allowed.includes(state)&&state!=='PY'))throw Object.assign(Error('Select a valid reporting state.'),{statusCode:400});
+ if((input.from&&input.from>'2026-10-31')||(input.to&&input.to<'2026-10-01')||state==='PY')return {module:'manpower',rows:[],read_only:true,complete:true};
+ const rows=[];
+ for(let offset=0;offset<10000;offset+=500){
+  let q=client.from('retail_ifms_source_rows').select('id,module,reporting_state,store_code,record_date,status,data').in('module',['manpower_vacancy','shortage']).eq('snapshot_month','2026-10-01').in('reporting_state',allowed);
+  if(state)q=q.eq('reporting_state',state);
+  const {data,error}=await q.order('id').range(offset,offset+499);
+  if(error||!Array.isArray(data))throw Object.assign(Error('Manpower source report unavailable.'),{statusCode:503});
+  rows.push(...data.map(row=>({id:row.id,record_type:row.module,state:row.reporting_state,store_code:row.store_code,record_date:row.record_date,status:row.status,vacant_count:row.data?.vacant_count??null,total_shortage:row.data?.total_shortage??null})));
+  if(data.length<500)return {module:'manpower',rows,read_only:true,complete:true,source:'October 2026 Excel-reported history; no live staffing write workflow'};
+ }
+ throw Object.assign(Error('Manpower report too large; select a state.'),{statusCode:413});
+}

@@ -11,14 +11,17 @@ import {indiaToday} from '../../../backend/shared/retailAttendance.js';
 import {RETAIL_FAULT_STAGES} from '../../../backend/shared/retailFaultWorkflow.js';
 import {OOS_STAGES} from '../../../backend/shared/retailServiceWorkflow.js';
 const ThermographyReports = lazy(() => import('../../components/reliance-retail/ThermographyReports.jsx'));
+const RetailOperations = lazy(() => import('./RetailOperations.jsx'));
+const RetailAttendance = lazy(() => import('./RetailAttendance.jsx'));
 const RetailDashboard = lazy(() => import('./RetailDashboard.jsx'));
 const RetailHkMisWorkspace = lazy(() => import('./RetailHkMisWorkspace.jsx'));
 const RetailHkStoreMaster = lazy(() => import('./RetailHkStoreMaster.jsx'));
+const RetailMepcTrainingUploads = lazy(() => import('./RetailMepcTrainingUploads.jsx'));
 const RetailHkMisTraining = lazy(() => import('./RetailHkMisTraining.jsx'));
 const FaultTracker = lazy(() => import('../FaultTracker.jsx'));
 const RetailScopedDeepCleaning = lazy(() => import('./RetailScopedDeepCleaning.jsx'));
 
-const titles={'dashboard':'Retail Dashboard',stores:'Store Master','attendance-hk':'HK M-Here Attendance','attendance-mepc':'MEPC M-Here Attendance',cleaning:'Deep Cleaning',pest:'Pest Control','training-hk':'HK Training','training-mepc':'MEPC Training',fault:'Fault Tracker',maintenance:'CM/PM',thermography:'Thermography',oos:'OOS Tracker',imports:'MIS Imports'};
+const titles={'dashboard':'Retail Dashboard',stores:'Store Master','attendance-hk':'HK M-Here Attendance','attendance-mepc':'MEPC M-Here Attendance',cleaning:'Deep Cleaning',pest:'Pest Control','training-hk':'HK Training','training-mepc':'MEPC Training',fault:'Fault Tracker',maintenance:'CM/PM',thermography:'Thermography',oos:'OOS Tracker',imports:'MIS Imports',manpower:'Manpower Vacancy'};
 const api=async(url,config={})=>(await authenticatedApiRequest({url:'/api/reliance-retail/mis'+url,...config})).data.result;
 const flatValue=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v);
 const displayCell=(column,value)=>column==='topic_names'&&Array.isArray(value)?value.join(', '):flatValue(value);
@@ -27,22 +30,25 @@ export default function RetailMisWorkspace() {
  const {module}=useParams();
  const {user}=useAuth();
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='dashboard')return <RetailDashboard key={user?.profileId||user?.id} hkMis/>;
- if((user?.rawRole||user?.role)==='MIS_HK'&&module==='stores')return <RetailHkStoreMaster/>;
- if((user?.rawRole||user?.role)==='MIS_HK'&&module==='cleaning')return <HkDeepCleaningEntry key={user?.profileId||user?.id}/>;
+ if(['MIS_HK','CENTRAL_MIS'].includes(user?.rawRole||user?.role)&&module==='stores')return <RetailHkStoreMaster centralMis={(user?.rawRole||user?.role)==='CENTRAL_MIS'}/>;
+ if(['MIS_HK','CENTRAL_MIS'].includes(user?.rawRole||user?.role)&&module==='cleaning')return <HkDeepCleaningEntry key={user?.profileId||user?.id} expectedRole={user?.rawRole||user?.role}/>;
  if((user?.rawRole||user?.role)==='MIS_HK'&&module==='training-hk')return <RetailHkMisTraining key={user?.profileId||user?.id}/>;
- if((user?.rawRole||user?.role)==='MIS_MEPC'&&module==='fault')return <FaultTracker key={user?.profileId||user?.id} retailScope mepcMis/>;
+if((user?.rawRole||user?.role)==='MIS_MEPC'&&module==='training-mepc')return <RetailHkMisTraining mepc extra={<RetailMepcTrainingUploads/>}/>;
+ if((user?.rawRole||user?.role)==='MIS_MEPC'&&module==='maintenance')return <RetailOperations kind="maintenance" mepcMis/>;
+ if((user?.rawRole||user?.role)==='MIS_MEPC'&&module==='attendance-mepc')return <RetailAttendance mepcMis/>;
+ if(['MIS_MEPC','CENTRAL_MIS'].includes(user?.rawRole||user?.role)&&module==='fault')return <FaultTracker key={user?.profileId||user?.id} retailScope mepcMis/>;
  if(isHkStandardView(user)&&hkMisStandardRoutes[module])return <Navigate to={hkMisStandardRoutes[module]} state={location.state} replace/>;
- return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace/>;
+ return (user?.rawRole||user?.role)==='MIS_HK' ? <RetailHkMisWorkspace/> : module==='thermography' ? <ThermographyReports/> : <RetailMisLegacyWorkspace key={(user?.rawRole||user?.role)==='CENTRAL_MIS'?module:undefined}/>;
 }
-function HkDeepCleaningEntry(){
+function HkDeepCleaningEntry({expectedRole='MIS_HK'}){
  const [access,setAccess]=useState(null),[error,setError]=useState('');
  useEffect(()=>{let live=true;
   api('/access').then(value=>{
-   if(value?.role!=='MIS_HK'||value.active!==true||!value.states?.length)throw Error('Verified HK MIS assignment required.');
+   if(value?.role!==expectedRole||value.active!==true||!value.states?.length)throw Error('Verified Retail MIS assignment required.');
    if(live)setAccess(value);
   }).catch(cause=>{if(live)setError(cause.response?.data?.message||cause.message);});
   return()=>{live=false;};
- },[]);
+ },[expectedRole]);
  if(error)return <p role="alert">{error}</p>;
  if(!access)return <RetailLoadingOverlay label="Verifying your Deep Cleaning access…" />;
  return <RetailScopedDeepCleaning hkMisAccess={access}/>;
@@ -50,7 +56,7 @@ function HkDeepCleaningEntry(){
 function RetailMisLegacyWorkspace(){
  const {module}=useParams(),{user}=useAuth(),role=user?.rawRole||user?.role;
  const [access,setAccess]=useState(null),[report,setReport]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
- const [from,setFrom]=useState(indiaToday().slice(0,7)+'-01'),[to,setTo]=useState(indiaToday()),[state,setState]=useState(''),[refresh,setRefresh]=useState(0),[page,setPage]=useState(0),[search,setSearch]=useState('');
+ const [from,setFrom]=useState(module==='manpower'?'2026-10-01':indiaToday().slice(0,7)+'-01'),[to,setTo]=useState(module==='manpower'?'2026-10-31':indiaToday()),[state,setState]=useState(''),[refresh,setRefresh]=useState(0),[page,setPage]=useState(0),[search,setSearch]=useState('');
  const [history,setHistory]=useState([]);
 
  const [selected,setSelected]=useState(null),[action,setAction]=useState(''),[fields,setFields]=useState({}),[confirm,setConfirm]=useState(false),[preview,setPreview]=useState(null),[file,setFile]=useState(null);
@@ -70,13 +76,13 @@ function RetailMisLegacyWorkspace(){
  const visibleEvidence=(report?.evidence||[]).filter(e=>e.status==='uploaded'&&(!evidenceByRecord||e.record_id===selected?.id));
  const options=report?.read_only||module?.startsWith('training-')?[]:activity?['CREATE',...(selected?.status==='draft'&&!selected.source_kind?['UPDATE','SUBMIT']:[]),...(module==='cleaning'&&selected?.source_kind==='existing_schedule'&&['Planned','Scheduled'].includes(selected.status)?['LINK_FO']:[])]:module==='stores'?['PROPOSE']:module==='maintenance'?['COMPLETE']:module==='thermography'?['Scheduled',...(selected?.status==='Scheduled'?['Completed']:selected?.status==='Completed'?['Client Approved']:[])]:module==='fault'&&selected?['UPDATE']:module==='oos'&&selected&&!selected.retired?[OOS_STAGES[OOS_STAGES.indexOf(selected.status)+1],...(selected.status==='QUOTED'?['RETIRE']:[])].filter(Boolean):[];
  return <section className="retail-report p-4"><header><h1 className="text-2xl font-bold">{titles[module]||'Retail MIS'}</h1><p>{RETAIL_MIS_ROLES[role]} · {access?.states?.join(', ')||'Verifying assigned states…'}</p></header>
-  <nav className="my-4 flex flex-wrap gap-3">{(RETAIL_MIS_MODULES[role]||[]).map(m=><Link key={m} to={'/reliance-retail/mis/'+m} aria-current={module===m?'page':undefined}>{titles[m]}</Link>)}</nav>
+  <nav className="my-4 flex flex-wrap gap-3">{(RETAIL_MIS_MODULES[role]||[]).filter(m=>role!=='CENTRAL_MIS'||m!=='oos').map(m=><Link key={m} to={'/reliance-retail/mis/'+m} aria-current={module===m?'page':undefined}>{titles[m]}</Link>)}</nav>
   <div className="flex flex-wrap gap-3"><label>From<input aria-label="Report from" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To<input aria-label="Report to" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><label>Geographic state<select aria-label="Geographic state" value={state} onChange={e=>setState(e.target.value)}><option value="">All assigned states</option>{(access?.states||[]).map(s=><option key={s}>{s}</option>)}</select></label><label>Search<input aria-label="Search report" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label><button disabled={busy||!report} onClick={()=>void exportReport()}>Export Excel</button></div>
   <p>TN and PY remain separate geographic permissions; attendance reporting consolidates PY under TN. AP-1 and AP-2 remain separate.</p>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Loading…</p>}
   {report?.summary&&<p>Selected reporting date: {report.requested_cutoff || to} | Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p>}
   {report?.summary&&<p>Actual man-days: {report.summary.total.total_actual}; attendance percentage: {report.summary.total.overall_pct==null?'N/A':report.summary.total.overall_pct.toFixed(2)+'%'}. Missing AOP never becomes zero.</p>}
-  {module==='oos'&&<p>OOS writes remain unavailable until separately approved activation. Commercial and financial reviewer permissions are separate. Retirement preserves original quotations and history.</p>}
+  {module==='manpower'&&<p>Read-only October 2026 Excel-reported manpower history. No operational vacancy write workflow exists.</p>}{module==='oos'&&<p>OOS writes remain unavailable until separately approved activation. Commercial and financial reviewer permissions are separate. Retirement preserves original quotations and history.</p>}
   <div className="my-4 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th>Action</th>{columns.map(c=><th className="p-2" key={c}>{c.replaceAll('_',' ')}</th>)}</tr></thead><tbody>{rows.slice(page*25,page*25+25).map((r,i)=><tr key={r.id||i}><td><button aria-label={'Select record '+(r.store_code||r.reference||r.id||i)} onClick={()=>{setSelected(r);setFields({});setConfirm(false);setAction('');}}>Select</button>{activity&&r.status==='draft'&&!r.source_kind&&<label>Upload image<input aria-label={'Upload image '+r.id} type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>e.target.files?.[0]&&void uploadImage(r,e.target.files[0])}/></label>}</td>{columns.map(c=><td key={c} className="max-w-xs break-words p-2">{displayCell(c,r[c])}</td>)}</tr>)}</tbody></table></div>
   <p>{rows.length} authorized records</p><button disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><button disabled={(page+1)*25>=rows.length} onClick={()=>setPage(p=>p+1)}>Next</button>
   {module==='oos'&&selected&&<section aria-label="Quotation history"><h2>Quotation {selected.reference} ? reworks: {selected.rework_count||0}</h2><pre className="overflow-auto">{JSON.stringify(selected.details?.items,null,2)}</pre>{history.map(e=><article key={e.id}><p>{e.created_at} ? {e.action} ? {e.actor_id}</p><pre className="overflow-auto">{JSON.stringify(e.evidence,null,2)}</pre>{e.has_workbook&&<button onClick={async()=>{try{const a=await api('/oos/attachment/'+e.id),bytes=Uint8Array.from(atob(a.original_base64),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),link=document.createElement('a');link.href=url;link.download='Quotation_'+e.id+'.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(err){setError(err.message);}}}>Download original workbook</button>}</article>)}</section>}

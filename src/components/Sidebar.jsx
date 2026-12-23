@@ -341,12 +341,18 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     'training-hk': { label: 'Training', icon: ListChecks },
     cleaning: { label: 'Deep Cleaning', icon: Sparkles },
   };
-  const authorizedNavGroups = misRole ? [{
+  const mepcMisNavigation = {stores:{label:'Store Master',icon:Store},maintenance:{label:'CM/PM',icon:Wrench},thermography:{label:'Thermography',icon:BarChart3},'training-mepc':{label:'Training',icon:ListChecks},fault:{label:'Fault Tracker',icon:ClipboardList},'attendance-mepc':{label:'Attendance',icon:ClipboardCheck}};
+  const centralModules=['dashboard','attendance-hk','cleaning','training-hk','maintenance','thermography','fault','oos','manpower','stores'];
+  const centralNavItems=relianceRetailNavGroup.items.map((item,index)=>({...item,to:'/reliance-retail/mis/'+centralModules[index],...(centralModules[index]==='oos'?{disabledReason:'Under development'}:{}),...(centralModules[index]==='attendance-hk'||centralModules[index]==='training-hk'?{matchPrefix:false}: {})}));
+  const authorizedNavGroups = misRole==='CENTRAL_MIS' ? [
+    {title:'Reliance Retail',items:centralNavItems.slice(0,7)},
+    {title:'Retail tools',items:centralNavItems.slice(7)}
+  ] : misRole ? [{
     title: misRole === 'MIS_HK' ? 'Reliance Retail' : RETAIL_MIS_ROLES[misRole],
-    items: RETAIL_MIS_MODULES[misRole].map(module => ({
-      label: misRole === 'MIS_HK' ? hkMisNavigation[module]?.label || module : module.replaceAll('-', ' '),
+    items: (misRole==='MIS_MEPC'?['attendance-mepc','training-mepc','maintenance','thermography','fault','stores'].filter(m=>RETAIL_MIS_MODULES[misRole].includes(m)):RETAIL_MIS_MODULES[misRole]).map(module => ({
+      label: misRole === 'MIS_HK' ? hkMisNavigation[module]?.label || module : misRole==='MIS_MEPC'?mepcMisNavigation[module]?.label||module:module.replaceAll('-', ' '),
       to: (isHkStandardView(user) && hkMisStandardRoutes[module]) || '/reliance-retail/mis/' + module,
-      icon: misRole === 'MIS_HK' ? hkMisNavigation[module]?.icon || ClipboardList : ClipboardList,
+      icon: misRole === 'MIS_HK' ? hkMisNavigation[module]?.icon || ClipboardList : misRole==='MIS_MEPC'?mepcMisNavigation[module]?.icon||ClipboardList:ClipboardList,
     })),
   }] : isOos12Specialist({role:user?.rawRole||user?.role,business:user?.business}) ? [{title:'OOS workflow',items:[{label:'OOS Tracker',to:'/reliance-retail/mis/oos',icon:ClipboardList}]},...roleNavGroups] : retailWorkspace ? [
     {...relianceRetailNavGroup,items:relianceRetailNavGroup.items.slice(0,7)},
