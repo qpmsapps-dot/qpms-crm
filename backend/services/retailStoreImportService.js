@@ -20,7 +20,7 @@ export async function previewStoreImport(client, profile, bytes, filename) {
   catch(e) {
     if (!['PGRST202','42P01'].includes(e.code))throw e;
     // Read-only validation remains available before the separately reviewed schema installation.
-    const stores=[];for(let start=0;;start+=1000){const page=await result(client.from('reliance_retail_store_master').select('id,store_code,store_name,state,status').order('id').range(start,start+999));stores.push(...page);if(page.length<1000)break;}
+    const stores=[];for(let start=0;;start+=1000){const page=await result(client.from('reliance_retail_store_master').select('id,store_code,store_name,state,status,metadata').order('id').range(start,start+999));stores.push(...page);if(page.length<1000)break;}
     return {...validateStoreReview(parsed,stores),id:null,installed:false,can_confirm:false,note:'Validation only. Import setup and approval evidence must be reviewed before confirmation is available.'};
   }
   const review=validateStoreReview(parsed,source.stores,{decisions:source.decisions,aop:source.aop});

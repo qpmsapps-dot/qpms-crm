@@ -3,6 +3,7 @@ import {stateLabel,reportingState,validDate} from '../shared/retailAttendance.js
 import {summarizeDisappearedFaultTickets} from '../shared/retailFaultWorkflow.js';
 import {resolveCurrentUserAccess} from './accessControlService.js';
 import {canEditFaultTracker} from './faultTrackerEditAccess.js';
+import {retailStoreCodeIndex,alternateRetailStoreCodes} from '../shared/retailStoreCodes.js';
 
 export const normalizedFaultStoreCode=value=>String(value??'').trim().toUpperCase();
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
@@ -34,8 +35,7 @@ export function scopeFaultTickets(source,master,{readAll=false,profileState='',s
   Array.isArray(allowedStates)?allowedStates.map(s=>geographicState(s,stateCode)).filter(Boolean):[]);
  if(roleStates&&roleStates.size===0)throw fail(403,'Verified Retail state grant required.');
  if(!readAll&&!ownState&&!roleStates)throw fail(403,'State mapping not configured for your profile.');
- const byCode=new Map(),ambiguous=new Set();
- for(const store of master){const code=normalizedFaultStoreCode(store.store_code);if(!code)continue;if(byCode.has(code))ambiguous.add(code);else byCode.set(code,store);}
+ const byCode=retailStoreCodeIndex(master);
  const allowed=store=>{
   const storeState=geographicState(store.state,stateCode);
   if(roleStates ? !roleStates.has(storeState) : !readAll&&storeState!==ownState)return false;
@@ -45,9 +45,9 @@ export function scopeFaultTickets(source,master,{readAll=false,profileState='',s
  const unmatched=new Set(),tickets=[];
  for(const ticket of source){
   const code=normalizedFaultStoreCode(ticket.store_code),store=byCode.get(code);
-  if(!store||ambiguous.has(code)){unmatched.add(code||'[MISSING STORE CODE]');continue;}
+  if(!store){unmatched.add(code||'[MISSING STORE CODE]');continue;}
   if(ticket.is_active===false||(!includeInactiveStores&&compact(store.status)!=='ACTIVE')||!allowed(store))continue;
-  tickets.push({...ticket,canonical_store_id:store.id,canonical_store_code:code,canonical_store_status:store.status,operational_state_code:stateCode(reportingState(store.state))});
+  tickets.push({...ticket,canonical_store_id:store.id,canonical_store_code:normalizedFaultStoreCode(store.store_code),alternate_store_codes:alternateRetailStoreCodes(store),canonical_store_status:store.status,operational_state_code:stateCode(reportingState(store.state))});
  }
  return {tickets,...(isAdmin?{reconciliation:{imported_tickets:source.length,matched_in_scope_tickets:tickets.length,excluded_tickets:source.length-tickets.length,unmatched_store_codes:[...unmatched].sort()}}:{})};
 }
@@ -56,13 +56,13 @@ export function filterScopedFaultTickets(tickets,input={},stateCode){
  if(input.state&&!state)throw fail(400,'Select a supported reporting state.');
  if(input.month&&!/^\d{4}-\d{2}$/.test(input.month))throw fail(400,'Select a reporting month.');
  try{for(const value of [input.date_from,input.date_to])if(value)validDate(value);}catch{throw fail(400,'Select valid reporting dates.');}
- return tickets.filter(t=>(!state||t.operational_state_code===state)&&(!store||t.canonical_store_code===store)
+ return tickets.filter(t=>(!state||t.operational_state_code===state)&&(!store||t.canonical_store_code===store||t.alternate_store_codes?.includes(store))
   &&(!input.ticket_id||t.id===input.ticket_id)&&(!input.id||t.id===input.id)&&(!input.ticket_no||t.ticket_no===input.ticket_no)
   &&(!input.stage||t.stage===input.stage)&&(!input.ageing_bucket||t.ageing_bucket===input.ageing_bucket)&&(!input.category||t.category_group===input.category)
   &&(!input.supervisor||t.supervisor_name===input.supervisor)&&(!input.month||String(t.created_at_source||'').startsWith(input.month))
   &&(!(input.date_from||input.date_to)||/^\d{4}-\d{2}-\d{2}/.test(String(t.created_at_source||'')))
   &&(!input.date_from||String(t.created_at_source||'').slice(0,10)>=input.date_from)&&(!input.date_to||String(t.created_at_source||'').slice(0,10)<=input.date_to)
-  &&(!search||[t.ticket_no,t.canonical_store_code,t.store_name,t.supervisor_name,t.remarks,t.stage].some(v=>String(v??'').toLowerCase().includes(search))));
+  &&(!search||[t.ticket_no,t.canonical_store_code,...(t.alternate_store_codes||[]),t.store_name,t.supervisor_name,t.remarks,t.stage].some(v=>String(v??'').toLowerCase().includes(search))));
 }
 // Scoped snapshots replace only their own canonical states; the last full Admin
 // snapshot remains the baseline for every untouched state.
@@ -78,8 +78,8 @@ export function composeFaultSnapshotPlan(batches){
  return {base:base?.id||null,byState};
 }
 export function composeFaultSnapshotRows(plan,master,sources){
- const map=new Map(master.map(s=>[normalizedFaultStoreCode(s.store_code),s.state]));
- const stateFor=row=>map.get(normalizedFaultStoreCode(row.store_code));
+ const map=retailStoreCodeIndex(master);
+ const stateFor=row=>map.get(normalizedFaultStoreCode(row.store_code))?.state;
  const rows=(sources.get(plan.base)||[]).filter(row=>!plan.byState.has(stateFor(row)));
  for(const id of new Set(plan.byState.values()))for(const row of sources.get(id)||[])if(plan.byState.get(stateFor(row))===id)rows.push(row);
  return rows;
@@ -90,7 +90,7 @@ export async function scopedFaultTrackerReport(client,profile,input,authorizatio
  if(!batchId||input.latest==='true'){const latest=await rows(client.from('fault_tracker_import_batches').select('*').order('imported_at',{ascending:false}).limit(1));latestBatch=latest[0];batchId=latestBatch?.id;}
  if(!batchId)return {ok:true,import_batch:null,tickets:[]};
  const [master,initialSource,grants]=await Promise.all([
-  pages(()=>client.from('reliance_retail_store_master').select('id,store_code,state,status').order('id')),
+  pages(()=>client.from('reliance_retail_store_master').select('id,store_code,state,status,alternate_store_codes:metadata->alternate_store_codes').order('id')),
   pages(()=>client.from('fault_tracker_tickets').select('*').eq('import_batch_id',batchId).order('created_at_source',{ascending:false,nullsFirst:false}).order('id')),
   faultTrackerAssignmentGrants(client,profile,authorization.isAdmin),
  ]);

@@ -86,7 +86,7 @@ export async function listRetailStores(client, profile, input = {}) {
   if (text(input.fo_profile_id)) query = query.eq('current_responsible_fo_profile_id', text(input.fo_profile_id));
   if (text(input.format)) query = query.eq('store_format', text(input.format));
   if (text(input.status)) query = query.eq('status', text(input.status));
-  if (text(input.q)) query = query.or(`store_code.ilike.%${text(input.q).replace(/[,%()]/g, '')}%,store_name.ilike.%${text(input.q).replace(/[,%()]/g, '')}%`);
+  if (text(input.q)) { const term=text(input.q).replace(/[,%()]/g, ''); query=query.or(`store_code.ilike.%${term}%,store_name.ilike.%${term}%,metadata->>alternate_store_codes.ilike.%${term}%`); }
   const { data, error, count } = await query;
   if (error) throw error;
   const ids = (data || []).map((row) => row.id);
