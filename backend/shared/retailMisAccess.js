@@ -6,7 +6,7 @@ export const retailOosState = value => retailMisState(value)==='PY'?'TN':retailM
 export const RETAIL_MIS_STATES = Object.freeze(['AP-1','AP-2','KA','KL','TG','TN','PY']);
 export const retailMisAssignableStates=role=>role==='MIS_HK'?RETAIL_MIS_STATES:RETAIL_OOS_STATES;
 export const RETAIL_MIS_MODULES = Object.freeze({
- CENTRAL_MIS:['dashboard','stores','attendance-hk','attendance-mepc','cleaning','pest','training-hk','training-mepc','fault','maintenance','thermography','oos','imports'],
+ CENTRAL_MIS:['dashboard','operations','stores','attendance-hk','attendance-mepc','cleaning','pest','training-hk','training-mepc','fault','maintenance','thermography','oos','imports'],
  MIS_HK:['dashboard','operations','attendance-hk','training-hk','cleaning','stores'],
  MIS_MEPC:['stores','attendance-mepc','fault','maintenance','thermography','training-mepc'],
  MIS_OOS:['oos'],
@@ -50,3 +50,18 @@ export function assertScopedQuotation(groups,stores,access){
  if(states.size!==1)throw Object.assign(Error('Cross-state quotation files must be resolved as separately approved quotations; no partial import.'),{statusCode:403});
  return [...states][0];
 }
+
+// Scope based on verified assignment and the actual Retail roster, not UI role claims.
+export const CENTRAL_TRACKED_ROLES=Object.freeze(['FO','Operations Manager','Branch Head']);
+export function retailOperationsRoles(access){return access?.role==='CENTRAL_MIS'?CENTRAL_TRACKED_ROLES:['FO'];}
+export function retailOperationsProfileStates(profile){
+ const value=String(profile?.state||'').trim().toUpperCase();
+ if(value==='AP')return ['AP-1','AP-2'];
+ if(value==='AP & TG')return ['AP-1','AP-2','TG'];
+ const single=retailMisState(value);return single?[single]:[];
+}
+export function centralOperationsProfileAllowed(access,profile,states){
+ return isCentralOperationsAccess(access)&&profile?.business==='Reliance Retail'&&profile.is_active===true&&String(profile.status).toUpperCase()==='ACTIVE'&&CENTRAL_TRACKED_ROLES.includes(profile.role)&&retailOperationsProfileStates(profile).some(s=>states.includes(s));
+}
+
+export function isCentralOperationsAccess(access){return access?.role==='CENTRAL_MIS'&&access.active===true&&Array.isArray(access.states)&&RETAIL_MIS_STATES.every(s=>access.states.includes(s))&&access.states.every(s=>RETAIL_MIS_STATES.includes(s));}

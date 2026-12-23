@@ -85,7 +85,7 @@ function UploadDialog({ onClose, onImported, fallbackFocusRef }) {
 }
 
 const mepcAttendanceRequest=async(url,config={})=>(await authenticatedApiRequest({url:"/api/reliance-retail/mis"+url,...config})).data.result;
-export default function RetailAttendance({mepcMis=false}) {
+export default function RetailAttendance({mepcMis=false,centralMis=false}) {
   usePageTitle('Reliance Retail Attendance');
   const headingRef = useRef(null);
   const uploadButtonRef = useRef(null);
@@ -106,17 +106,17 @@ export default function RetailAttendance({mepcMis=false}) {
     // Reset server-request state on filter changes; cleanup prevents stale responses.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setBusy(true); setError(''); setReport(null); setDrill(null); setEmployeeStore(null);
-    const summary=mepcMis?retailAttendanceApi.mepcStandardSummary:hkMis?retailAttendanceApi.hkStandardSummary:retailAttendanceApi.summary;
+    const summary=centralMis?retailAttendanceApi.centralSummary:mepcMis?retailAttendanceApi.mepcStandardSummary:hkMis?retailAttendanceApi.hkStandardSummary:retailAttendanceApi.summary;
     summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.requested_cutoff || r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [cutoff, view, state, refresh,hkMis,mepcMis]);
+  }, [cutoff, view, state, refresh,hkMis,mepcMis,centralMis]);
   useEffect(() => {
     if (!employeeStore||hkMis) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setEmployeeBusy(true); setEmployeeError(''); setEmployees([]);
-    (mepcMis?retailAttendanceApi.mepcEmployees:retailAttendanceApi.employees)({ store_id: employeeStore.id, date: employeeDate, page: employeePage }).then(r => { if (live) setEmployees(r.rows); }).catch(e => { if (live) setEmployeeError(errorText(e)); }).finally(() => { if (live) setEmployeeBusy(false); });
+    (centralMis?retailAttendanceApi.centralEmployees:mepcMis?retailAttendanceApi.mepcEmployees:retailAttendanceApi.employees)({ store_id: employeeStore.id, date: employeeDate, page: employeePage }).then(r => { if (live) setEmployees(r.rows); }).catch(e => { if (live) setEmployeeError(errorText(e)); }).finally(() => { if (live) setEmployeeBusy(false); });
     return () => { live = false; };
-  }, [employeeStore, employeeDate, employeePage,hkMis,mepcMis]);
+  }, [employeeStore, employeeDate, employeePage,hkMis,mepcMis,centralMis]);
   function selectMonth(month) {
     if (!/^\d{4}-\d{2}$/.test(month)) return;
     const last = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0)).getUTCDate();
@@ -168,7 +168,7 @@ export default function RetailAttendance({mepcMis=false}) {
       {report.state_aop_source==='nov_2026_central_mis_carry_forward'&&<p className="text-xs text-slate-500">{report.aop_scope_note}</p>}
       <RetailAttendanceTrend report={report}/>
       <RetailAttendanceKpis report={report}/>
-      {!hkMis&&<RetailAttendanceExceptions mepcMis={mepcMis} cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>}
+      {!hkMis&&<RetailAttendanceExceptions centralMis={centralMis} mepcMis={mepcMis} cutoff={report.cutoff} view={view} state={state} refresh={refresh}/>}
       <RetailAttendanceSummary report={report} onState={setDrill} onExport={exportReport}/>
       {!total.complete&&<details className="rr-attendance-caution" role="status">
         <summary><AlertTriangle size={14} className="inline mr-1"/>Incomplete attendance or AOP coverage — verified percentages are N/A</summary>
@@ -196,8 +196,8 @@ export default function RetailAttendance({mepcMis=false}) {
     </>}
 
     </div>
-    {report?.can_upload && !mepcMis && <ImportHistory refresh={refresh}/>}
-    {upload && mepcMis && <section role="region" aria-label="MEPC Attendance upload"><button onClick={()=>setUpload(false)}>Close upload</button><RetailMisAttendanceUpload module="attendance-mepc" actor={user?.profileId||user?.id} request={mepcAttendanceRequest} disabled={busy} onCommitted={()=>{setRefresh(n=>n+1);setUpload(false);}}/></section>}
+    {report?.can_upload && !mepcMis && !centralMis && !centralMis && <ImportHistory refresh={refresh}/>}
+    {upload && (mepcMis||centralMis) && <section role="region" aria-label="MEPC Attendance upload"><button onClick={()=>setUpload(false)}>Close upload</button><RetailMisAttendanceUpload module={centralMis?"imports":"attendance-mepc"} actor={user?.profileId||user?.id} request={mepcAttendanceRequest} disabled={busy} onCommitted={()=>{setRefresh(n=>n+1);setUpload(false);}}/></section>}
     {upload && !mepcMis && <UploadDialog fallbackFocusRef={headingRef} onClose={()=>setUpload(false)} onImported={async()=>{setCutoff('');setRefresh(n=>n+1);}}/>}
   </div>;
 }

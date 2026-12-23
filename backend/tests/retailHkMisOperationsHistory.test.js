@@ -110,3 +110,13 @@ test('History preserves explicit zero and never imputes a missing stored allowan
   assert.deepEqual(result.days.map(d=>[d.payable_km,d.rate_per_km,d.petrol_amount,d.travel_mode]),
     [[null,null,null,null],[0,null,null,null]]);
 });
+
+test('Central history requires all-state access plus exact Retail field role',async()=>{
+ const central={role:'CENTRAL_MIS',active:true,states:['AP-1','AP-2','KA','KL','TG','TN','PY']};
+ for(const role of ['FO','Operations Manager','Branch Head']){
+  const result=await invoke(db({profiles:[{...profile,role}]}),central,{map_scope:'all',employee_code:'FO1'});
+  assert.equal(result.map_scope,'all');
+ }
+ const denied=db({profiles:[{...profile,role:'Operations Manager',business:'Standalone'}]});
+ await assert.rejects(invoke(denied,central,{map_scope:'all',employee_code:'FO1'}),{statusCode:404});
+});

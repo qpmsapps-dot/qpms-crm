@@ -135,3 +135,16 @@ test('projects only owned, verified store check-ins in chronological order witho
     expected(2,'Second store','KA02','06:00',81.1435,'Checked In'),
   ]);
 });
+
+test('verified Central MIS can view owned Retail OM and Branch Head routes only',async()=>{
+ const central={role:'CENTRAL_MIS',active:true,states:['AP-1','AP-2','KA','KL','TG','TN','PY']};
+ const scope={map_scope:'all',employee_code:'FO1'};
+ for(const role of ['FO','Operations Manager','Branch Head']){
+  const result=await route(fixture({profiles:[{...profile,role}],sessions:[]}),central,scope,now);
+  assert.equal(result.map_scope,'all');
+ }
+ const nonRetail=fixture({profiles:[{...profile,role:'Operations Manager',business:'Standalone'}]});
+ await assert.rejects(route(nonRetail,central,scope,now),{statusCode:404});
+ assert.deepEqual(nonRetail.touched,['profiles']);
+ await assert.rejects(route(fixture(),access(['KA']),scope,now),{statusCode:400});
+});

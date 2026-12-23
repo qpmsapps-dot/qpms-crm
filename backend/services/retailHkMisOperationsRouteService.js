@@ -1,4 +1,4 @@
-import { assertRetailMis, retailMisState } from '../shared/retailMisAccess.js';
+import { assertRetailMis, retailMisState, centralOperationsProfileAllowed, isCentralOperationsAccess } from '../shared/retailMisAccess.js';
 import { indiaToday } from '../shared/retailAttendance.js';
 import { normalizeGpsEvidence, planGpsSegments } from './foCanonicalKmEngineV2.js';
 
@@ -109,11 +109,12 @@ async function verifiedCheckInPins(client, code, sameOwner, workWindows, dayStar
 }
 
 export async function retailHkMisOperationsRoute(client, access, input = {}, now = new Date()) {
-  if (access?.role !== 'MIS_HK') throw fail(403, 'HK MIS Operations access required.');
+  const central=isCentralOperationsAccess(access);
+  if (!central && access?.role !== 'MIS_HK') throw fail(403, 'HK MIS Operations access required.');
   assertRetailMis(access, 'operations');
-  const combined = input.map_scope === 'ap-combined';
+  const combined = input.map_scope === 'ap-combined',all=central&&input.map_scope==='all';
   const selectedState = typeof input.state === 'string' ? retailMisState(input.state) : null;
-  if (combined) {
+  if (all) {if(input.state!=null)throw fail(400,'Select one Operations scope.');} else if (combined) {
     if (input.state != null) throw fail(400, 'Select one Operations scope.');
     for (const state of AP) assertRetailMis(access, 'operations', state);
   } else {
@@ -135,9 +136,8 @@ export async function retailHkMisOperationsRoute(client, access, input = {}, now
   const profile = profiles[0];
   const homeState = combined && norm(profile?.state) === 'AP' ? 'AP' : retailMisState(profile?.state);
   if (profiles.length !== 1 || norm(profile.employee_code) !== employee_code ||
-      profile.is_active !== true || norm(profile.status) !== 'ACTIVE' || norm(profile.role) !== 'FO' ||
-      norm(profile.business) !== 'RELIANCE RETAIL' ||
-      !(combined ? ['AP', ...AP].includes(homeState) : homeState === selectedState)) {
+      profile.is_active !== true || norm(profile.status) !== 'ACTIVE' || norm(profile.business) !== 'RELIANCE RETAIL' ||
+      (central ? !centralOperationsProfileAllowed(access,profile,all?access.states:combined?AP:[selectedState]) : norm(profile.role) !== 'FO' || !(combined ? ['AP', ...AP].includes(homeState) : homeState === selectedState))) {
     throw fail(404, 'Assigned Reliance Retail field officer not found.');
   }
 
@@ -145,7 +145,7 @@ export async function retailHkMisOperationsRoute(client, access, input = {}, now
   const dayStart = Date.parse(date + 'T00:00:00+05:30');
   const dayEnd = dayStart + DAY;
   const route_segments = [];
-  const result = { employee_code, state:selectedState, map_scope:combined ? 'ap-combined' : null, date, route_segments, site_pins:[] };
+  const result = { employee_code, state:selectedState, map_scope:all?'all':combined ? 'ap-combined' : null, date, route_segments, site_pins:[] };
   const sessions = rows(await client.from('fo_attendance')
     .select('id,employee_code,fo_user_id,attendance_date,login_time,logout_time,status,metadata')
     .eq('employee_code', employee_code).eq('attendance_date', date)

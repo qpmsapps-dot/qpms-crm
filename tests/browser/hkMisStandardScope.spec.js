@@ -288,3 +288,36 @@ test('overview prioritizes officer pins and long directory cards fit',async({pag
   expect(badge.x+badge.width).toBeLessThanOrEqual(bounds.x+bounds.width);
  }
 });
+
+test('Central MIS uses the shared executive and Operations UI, with Retail-only role filters',async({page})=>{
+ const states=['AP-1','AP-2','KA','KL','TG','TN','PY'], requests=[],errors=[];
+ page.on('pageerror',err=>errors.push(err.message));
+ await page.addInitScript(()=>{
+  localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'fixture-central',profileId:'fixture-central',name:'Synthetic Central',role:'CENTRAL_MIS',rawRole:'CENTRAL_MIS',business:'Reliance Retail',status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true,read_only:false}));
+  sessionStorage.setItem('qpms-crm-backend-token','fixture-token');
+ });
+ await page.route('https://**',route=>route.abort());
+ await page.route('**/api/**',route=>{
+  const u=new URL(route.request().url()),p=u.pathname;requests.push({path:p,scope:u.searchParams.get('map_scope')});
+  const send=result=>route.fulfill({json:{ok:true,result}});
+  if(p.endsWith('/mis/access'))return send({active:true,role:'CENTRAL_MIS',states,modules:['dashboard','operations','attendance-hk','attendance-mepc','imports','cleaning','training-hk','training-mepc']});
+  if(p.endsWith('/central-standard/dashboard'))return send({from:u.searchParams.get('from'),to:u.searchParams.get('to'),stores:[{id:'fixture-retail',store_code:'FIXTURE',store_name:'Fixture Retail',state:'TN'}],modules:{}});
+  if(p.endsWith('/hk-standard/operations'))return send({read_only:true,presence_only:true,map_scope:'all',states,officers:['FO','Operations Manager','Branch Head'].map((role,i)=>({employee_code:'FIXTURE'+i,name:role+' Fixture',role,state:'TN',day_status:'Not Started',viewer_details_allowed:true,active_today:false,online:false}))});
+  return send({});
+ });
+ await page.goto('/reliance-retail/mis/dashboard');
+ await expect(page.getByRole('heading',{name:'Reliance Retail Operations Dashboard'})).toBeVisible();
+ await expect(page.getByLabel('Global reporting state')).toBeVisible();
+ await expect(page.getByRole('link',{name:'Operations',exact:true})).toBeVisible();
+ await page.getByRole('link',{name:'Operations',exact:true}).click();
+ await expect(page).toHaveURL(/\/reliance-retail\/mis\/operations$/);
+ await expect(page.getByLabel('Operations state')).toHaveValue('all');
+ await expect(page.getByText('Operations Manager Fixture',{exact:true})).toBeVisible();
+ await expect(page.getByText('Branch Head Fixture',{exact:true})).toBeVisible();
+ await page.getByLabel('Operations role').selectOption('Branch Head');
+ await expect(page.getByText('Operations Manager Fixture',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Branch Head Fixture',{exact:true})).toBeVisible();
+ expect(requests.some(r=>r.path.endsWith('/hk-standard/operations')&&r.scope==='all')).toBe(true);
+ expect(requests.filter(r=>/\/api\/fo\/operations/.test(r.path))).toEqual([]);
+ expect(errors).toEqual([]);
+});

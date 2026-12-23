@@ -1,3 +1,4 @@
+import {centralStandardProfile,centralAttendance,centralDashboard,centralManpowerHistory} from '../services/retailCentralStandardService.js';
 import {phase6AdminReadAccess} from '../services/phase6AdminReadAccess.js';
 import {createRetailHkStoreMasterRouter} from './retailHkStoreMasterRoutes.js';
 import express from 'express';
@@ -69,6 +70,11 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
    return res.status(403).json({ok:false,message:'HK MIS is view and download only.'});
   next();
  });
+ router.get('/central-standard/dashboard',run((r,c)=>centralDashboard(c,r.profile,r.retailMis,r.query)));
+ router.get('/central-standard/attendance',run((r,c)=>centralAttendance(c,r.profile,r.retailMis,r.query)));
+ router.get('/central-standard/attendance/employees',run((r,c)=>retailAttendanceEmployees(c,centralStandardProfile(r.profile,r.retailMis,'imports'),r.query)));
+ router.get('/central-standard/attendance/exceptions',run((r,c)=>retailAttendanceExceptions(c,centralStandardProfile(r.profile,r.retailMis,'imports'),r.query)));
+ router.get('/central-standard/manpower',run((r,c)=>centralManpowerHistory(c,r.profile,r.retailMis,r.query)));
  router.get('/mepc-standard/maintenance',run((r,c)=>mepcMaintenanceReport(c,r.profile,r.retailMis,r.query)));
  router.post('/mepc-standard/maintenance',express.json({limit:'8kb'}),run((r,c)=>mepcMaintenanceComplete(c,r.profile,r.retailMis,r.body||{})));
  const mepcAttendanceProfile=r=>{if(r.retailMis.role!=='MIS_MEPC')throw Object.assign(Error('MEPC MIS assignment required.'),{statusCode:403});assertRetailMis(r.retailMis,'attendance-mepc');return {...r.profile,_retailMis:r.retailMis,_retailMisModule:'attendance-mepc'};};

@@ -70,3 +70,18 @@ test('non-AP HK MIS presence shows only the canonical in-state current store nam
  assert.equal(rejected.current_site,null);
  assert.equal(rejected.latitude,null);
 });
+
+test('Central MIS all-state view includes only active Retail FO, OM and Branch Head profiles',async()=>{
+ const states=['AP-1','AP-2','KA','KL','TG','TN','PY'], access={role:'CENTRAL_MIS',active:true,states};
+ const row=(employee_code,role,state,business='Reliance Retail',is_active=true)=>({employee_code,role,state,business,is_active,status:'Active'});
+ const profiles=[row('FO-TEST','FO','TN'),row('OM-TEST','Operations Manager','AP & TG'),row('BH-TEST','Branch Head','KA'),row('EXCLUDED','FO','TN','Standalone'),row('INACTIVE','FO','TN','Reliance Retail',false),row('MIS-TEST','MIS_HK','TN')];
+ const client=mockClient({profiles},[]);
+ const report=await retailHkMisOperations(client,access,{mapScope:'all',presenceOnly:true});
+ assert.equal(report.map_scope,'all'); assert.deepEqual(new Set(report.officers.map(r=>r.employee_code)),new Set(['FO-TEST','OM-TEST','BH-TEST']));
+ assert.equal(report.officers.find(r=>r.employee_code==='OM-TEST').role,'Operations Manager');
+ assert.equal(report.officers.find(r=>r.employee_code==='OM-TEST').state,'AP-1 / AP-2 / TG');
+ const state=await retailHkMisOperations(client,access,{state:'TG',presenceOnly:true});
+ assert.deepEqual(state.officers.map(r=>r.employee_code),['OM-TEST']);
+ await assert.rejects(()=>retailHkMisOperations(client,{...access,states:['TN']},{mapScope:'all',presenceOnly:true}),{statusCode:403});
+ await assert.rejects(()=>retailHkMisOperations(client,{role:'MIS_HK',states,active:true},{mapScope:'all',presenceOnly:true}),{statusCode:403});
+});

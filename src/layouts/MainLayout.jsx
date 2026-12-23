@@ -95,7 +95,7 @@ export default function MainLayout() {
     return <Navigate to={retailMisRole(user.rawRole||user.role)?retailMisHome(user.rawRole||user.role):'/dashboard'} replace />;
   }
 
-  const operationsWorkspace = ['/fo-activities', '/reliance-retail/operations'].includes(location.pathname.replace(/\/$/, ''));
+  const operationsWorkspace = ['/fo-activities', '/reliance-retail/operations', '/reliance-retail/mis/operations'].includes(location.pathname.replace(/\/$/, ''));
   const standaloneWorkspace = ['/standalone/site-master', '/standalone/tickets', '/standalone/qpms-test-tickets'].includes(location.pathname.replace(/\/$/, ''));
   const usesWideWorkspace = operationsWorkspace || ['/fo-activities', '/dashboard', '/existing-business', '/tickets', '/hospital-ticketing', '/store-master', '/operations/hospital-feedback'].some((path) => location.pathname.startsWith(path));
 

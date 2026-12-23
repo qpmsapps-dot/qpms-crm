@@ -1,4 +1,4 @@
-import { assertRetailMis, retailMisState } from '../shared/retailMisAccess.js';
+import { assertRetailMis, retailMisState, retailOperationsRoles, retailOperationsProfileStates, centralOperationsProfileAllowed, isCentralOperationsAccess } from '../shared/retailMisAccess.js';
 import { indiaToday } from '../shared/retailAttendance.js';
 
 // Return current operational fields only. Verified HK officer viewers can read today's
@@ -83,14 +83,15 @@ async function lastKnownWorkPins(client, codes, now) {
 }
 
 export async function retailHkMisOperations(client, access, input = {}) {
-  if (access?.role !== 'MIS_HK') {
+  const central=isCentralOperationsAccess(access);
+  if (!central && access?.role !== 'MIS_HK') {
     throw Object.assign(Error('HK MIS access required.'), { statusCode: 403 });
   }
   assertRetailMis(access, 'attendance-hk');
   const grantedStates = [...new Set((access.states || []).map(retailMisState).filter(Boolean))];
   const apStates=['AP-1','AP-2'];
-  const combined=input.mapScope==='ap-combined';
-  if(input.mapScope!=null && !combined || combined && (input.state!=null || input.presenceOnly!==true ||
+  const combined=input.mapScope==='ap-combined', all=central&&input.mapScope==='all';
+  if(all&&input.state!=null || input.mapScope!=null && !combined && !all || combined && (input.state!=null || input.presenceOnly!==true ||
       !apStates.every(state=>grantedStates.includes(state)))) {
     throw Object.assign(Error('AP Combined requires both AP Operations grants.'),{statusCode:403});
   }
@@ -99,7 +100,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
     throw Object.assign(Error('Outside assigned Operations state.'), {statusCode:403});
   }
   const states = combined ? apStates : requestedState ? [requestedState] : grantedStates;
-  const rosterView=combined || input.presenceOnly===true && Boolean(requestedState);
+  const rosterView=central || combined || input.presenceOnly===true && Boolean(requestedState);
   // AP HK MIS is a presence-only view, including on the legacy URL.
   const presenceOnly = input.presenceOnly===true || grantedStates.some(state=>['AP-1','AP-2'].includes(state));
   if (!states.length) throw Object.assign(Error('No authorized state.'), { statusCode: 403 });
@@ -107,7 +108,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
   // Employee business must be explicitly Reliance Retail, never generic
   // Standalone/Hospital/IFMS or an unverified client-name match.
   const columns='id,employee_code,full_name,display_name,state,business,role,is_active,status';
-  const direct = requireRows(await client.from('profiles').select(columns)
+  const direct = central ? requireRows(await client.from('profiles').select(columns).in('role',retailOperationsRoles(access)).eq('business','Reliance Retail').eq('is_active',true), 'Reliance Retail field users') : requireRows(await client.from('profiles').select(columns)
     .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).in('state',states.includes('KA')?[...states,'KN']:states), 'Reliance Retail officers');
   const regionalStates=states.filter(state=>['AP-1','AP-2'].includes(state));
   // Business-owner approval effective 2026-12-02: AP-1/AP-2 share AP FO operations.
@@ -115,22 +116,23 @@ export async function retailHkMisOperations(client, access, input = {}) {
   // AP-coded Retail FOs are visible in either authorized AP region; their
   // presence in a single region still requires that region's Store Master
   // match. Dual-grant Combined follows only these same assigned FO profiles.
-  const apProfiles=regionalStates.length?requireRows(await client.from('profiles').select(columns)
+  const apProfiles=!central&&regionalStates.length?requireRows(await client.from('profiles').select(columns)
     .eq('role','FO').eq('business','Reliance Retail').eq('is_active',true).eq('state','AP'),
     'Andhra Pradesh Retail officers'):[];
-  const officerStates=profile=>key(profile.state)==='AP'
+  const officerStates=profile=>central?retailOperationsProfileStates(profile).filter(s=>states.includes(s)):key(profile.state)==='AP'
     ?regionalStates
     :states.includes(retailMisState(profile.state))?[retailMisState(profile.state)]:[];
   const unique=new Map([...direct,...apProfiles].map(profile=>[profile.id||key(profile.employee_code),profile]));
-  const profiles=[...unique.values()].filter(profile=>profile.is_active===true&&key(profile.role)==='FO'
+  const profiles=[...unique.values()].filter(profile=>profile.is_active===true&&(central?centralOperationsProfileAllowed(access,profile,states):key(profile.role)==='FO')
     &&key(profile.business)==='RELIANCE RETAIL'&&key(profile.status)==='ACTIVE'
     &&key(profile.employee_code)&&officerStates(profile).length);
 
-  const mayViewDetails=profile=>combined || rosterView && retailMisState(profile.state)===requestedState;
+  const mayViewDetails=profile=>central || combined || rosterView && retailMisState(profile.state)===requestedState;
   const date = indiaToday();
-  const scope = {date,states,read_only:true,presence_only:presenceOnly,...(combined?{map_scope:'ap-combined'}:{})};
+  const scope = {date,states,read_only:true,presence_only:presenceOnly,...(combined?{map_scope:'ap-combined'}:all?{map_scope:'all'}:{})};
   if (!profiles.length) return {...scope,officers:[]};
   const codes = [...new Set(profiles.map(p => key(p.employee_code)))];
+  if(central&&codes.length!==profiles.length)throw Object.assign(Error('Central Operations roster contains a duplicate employee identity.'),{statusCode:409});
   const start = new Date(date + 'T00:00:00+05:30');
   const end = new Date(start.getTime() + 86400000);
   const visitQuery=client.from('fo_site_visits')
@@ -244,6 +246,7 @@ export async function retailHkMisOperations(client, access, input = {}) {
     const summary = {
       employee_code: code,
       name: profile.full_name || profile.display_name || code,
+      ...(central?{role:profile.role}:{}),
       state: officerStates(profile).sort().join(' / '),
       active_today,
       online,
