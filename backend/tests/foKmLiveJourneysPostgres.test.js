@@ -208,6 +208,20 @@ test('ordinary site arrivals persist verified closed journeys before End Day wit
    assert.equal(all.financial_posted,true,JSON.stringify(all));
    const allSaved=state(multi);for(const type of ['start_to_first_checkin','site_checkout_to_next_checkin','last_checkout_to_end_day'])assert.ok(allSaved.credits.some(c=>c.evidence.type===type),type);
    sql(multiQueue('Isolated December multi-site replay'));assert.equal((await dispatch(multi)).additionalKm,0);assert.deepEqual(state(multi).credits,allSaved.credits);
+   const mixed=crypto.randomUUID(),mixedProfile=crypto.randomUUID(),mixedCode='LOCAL_DECEMBER_MIXED';
+   sql(`insert into profiles(id,auth_user_id,employee_code,full_name,role,is_active,status) values('${mixedProfile}','${mixedProfile}','${mixedCode}','Synthetic December mixed modes','FO',true,'Active');
+    insert into fo_attendance(id,fo_user_id,employee_code,attendance_date,login_time,logout_time,status,start_latitude,start_longitude,end_latitude,end_longitude,travel_mode,payable_km_allowed,rate_per_km) values('${mixed}','${mixedCode}','${mixedCode}','2026-12-05','2026-12-05T03:00Z','2026-12-05T04:00Z','Completed',12,75,12,75.02,'train',false,0);
+    insert into fo_location_logs(id,attendance_id,employee_code,fo_user_id,latitude,longitude,accuracy,captured_at,logged_at,source,is_mocked) select gen_random_uuid(),'${mixed}','${mixedCode}','${mixedCode}',12,75+n*0.02/120,5,'2026-12-05T03:00Z'::timestamptz+n*interval '30 seconds','2026-12-05T03:00Z'::timestamptz+n*interval '30 seconds','mobile',false from generate_series(0,120) n;
+    update fo_km_reconciliation_jobs set state='unchanged',lease=null,lease_until=null where attendance_id='${mixed}'`);
+   const mixedQueue=reason=>`select fo_queue_december_full_duty_reconciliation(array['${mixed}']::uuid[],'${reason}')`;
+   assert.throws(()=>sql(mixedQueue('Train only')),/date_or_eligibility/);
+   sql(`insert into fo_travel_legs(id,attendance_id,employee_code,fo_user_id,travel_mode,payable_km_allowed,started_at,ended_at,start_lat,start_lng,end_lat,end_lng,status,rate_per_km) values
+    (gen_random_uuid(),'${mixed}','${mixedCode}','${mixedCode}','bike',true,'2026-12-05T03:00Z','2026-12-05T03:30Z',12,75,12,75.01,'completed',4),
+    (gen_random_uuid(),'${mixed}','${mixedCode}','${mixedCode}','train',false,'2026-12-05T03:30Z','2026-12-05T04:00Z',12,75.01,12,75.02,'completed',0)`);
+   sql(mixedQueue('Isolated December mixed-mode review'));const mixedR=await dispatch(mixed);
+   assert.equal(mixedR.financial_posted,true,JSON.stringify(mixedR));const mixedSaved=state(mixed);
+   assert.ok(mixedSaved.credits.length>0);assert.ok(mixedSaved.credits.every(c=>c.evidence.travel_mode==='bike'));assert.ok(mixedR.unresolved.some(l=>l.travel_mode==='train'&&l.payable_km_allowed===false));
+   sql(mixedQueue('Isolated December mixed-mode replay'));assert.equal((await dispatch(mixed)).additionalKm,0);assert.deepEqual(state(mixed).credits,mixedSaved.credits);
   });
   await check('sparse final GPS uses actual provider response through real guarded persistence and outage retries',async()=>{
    const oldKey=process.env.GOOGLE_MAPS_API_KEY;const oldGoogleEnabled=process.env.ENABLE_GOOGLE_DIRECTIONS;
