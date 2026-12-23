@@ -2430,6 +2430,45 @@ async function recoverFinalLegEndpoints(client, attendance, visits, effectiveEnd
     finalCheckout: from, endpointEvidence: { from, to }, recoveredFinalEndpoints: from.recovered || to.recovered };
 }
 
+// The new policy is limited to completed duty days and the shared, audited
+// incremental path. Existing active-job and legacy financial guards stay intact.
+export function verifiedTravelPolicyEnabled(attendance, options = {}) {
+  return Boolean(attendance?.logout_time && options.evidenceOnly === true &&
+    options.sharedRecovery === true &&
+    (options.environment || process.env).KM_VERIFIED_DUTY_TRAVEL_ENABLED === 'true');
+}
+
+function wrongCheckoutDeparture(visit, until, options) {
+  if (!options.verifiedDutyTravel || visit?.checkout_location_status !== 'wrong_location' ||
+      visit.petrol_eligible_after_checkout !== false) return null;
+  const checkout = visitCheckOutTime(visit);
+  const site = coordinateFrom(visit, ['check_in_latitude'], ['check_in_longitude']);
+  if (!checkout || !until || !site) return null;
+  const departure = detectSiteDeparture(options.validPoints || [], site, visit.check_in_time, until);
+  // Only expand a window using real corroborated GPS prior to the recorded
+  // wrong-location checkout, never synthetic travel from the school/store.
+  return departure && departure.capturedAt < checkout ? departure : null;
+}
+
+function nonzeroCoordinate(point) {
+  return Boolean(point && isValidCoordinate(point.latitude,point.longitude) &&
+    (Number(point.latitude)!==0 || Number(point.longitude)!==0));
+}
+
+function independentlyVerifiedRoadEndpoints(leg, origin, destination, attendance) {
+  if (leg.mode_segment || !nonzeroCoordinate(leg.from) || !nonzeroCoordinate(leg.to)) return false;
+  const from = leg.fromSource === 'attendance_start'
+    ? nonzeroCoordinate(attendanceStartCoordinate(attendance))
+    : origin?.petrol_eligible_after_checkout === true &&
+      ['last_site_checkout','previous_site_checkout','verified_mobile_near_checkout'].includes(leg.fromSource) &&
+      nonzeroCoordinate(coordinateFrom(origin,['check_out_latitude'],['check_out_longitude']));
+  const to = ['attendance_end_location','verified_mobile_near_manual_end','last_mobile_gps_before_auto_end'].includes(leg.toSource)
+    ? true
+    : ['next_site_checkin','first_site_checkin'].includes(leg.toSource) &&
+      nonzeroCoordinate(coordinateFrom(destination,['check_in_latitude'],['check_in_longitude']));
+  return Boolean(from && to);
+}
+
 export function buildCompletedTravelLegs(attendance, visits = [], effectiveEnd = {}, options = {}) {
   const legs = [];
   const orderedVisits = [...visits]
@@ -2476,6 +2515,14 @@ export function buildCompletedTravelLegs(attendance, visits = [], effectiveEnd =
       legs.push({type:'site_checkout_to_next_checkin',fromTime:departure?.capturedAt||null,toTime:visitCheckInTime(nextVisit),from:departure||site,to:visitCheckInCoordinate(nextVisit)||nextVisit.km_store_coordinate,fromVisitId:previousVisit.id,toVisitId:nextVisit.id,fromSource:departure?'corroborated_mobile_departure':null,toSource:'next_site_checkin',forcedSkipReason:departure?null:'departure_evidence_unresolved',reviewFlags:departure?['RECOVERED_MISSING_CHECKOUT']:['MISSING_CHECKOUT_TRAVEL_WINDOW_REVIEW']});continue;
     }
     if (!visitCheckOutTime(previousVisit)) continue;
+    const independentDeparture = wrongCheckoutDeparture(previousVisit, visitCheckInTime(nextVisit), options);
+    if (independentDeparture) {
+      legs.push({type:'site_checkout_to_next_checkin',fromTime:independentDeparture.capturedAt,toTime:visitCheckInTime(nextVisit),
+        from:independentDeparture,to:visitCheckInCoordinate(nextVisit)||nextVisit.km_store_coordinate,
+        fromVisitId:previousVisit.id,toVisitId:nextVisit.id,fromSource:'corroborated_mobile_departure',toSource:'next_site_checkin',
+        reviewFlags:['WRONG_LOCATION_CHECKOUT_ATTENDANCE_ALERT','VERIFIED_PHYSICAL_DEPARTURE']});
+      continue;
+    }
     legs.push({
       type: 'site_checkout_to_next_checkin',
       fromTime: options.sharedRecovery ? previousVisit.km_checkout_time || visitCheckOutTime(previousVisit) : visitCheckOutTime(previousVisit),
@@ -2529,6 +2576,13 @@ export function buildCompletedTravelLegs(attendance, visits = [], effectiveEnd =
         reviewFlags: ['AUTO_END_OPEN_SITE_CONFIRMED_DEPARTURE'],
       });
     }
+    return legs;
+  }
+  const independentDeparture = wrongCheckoutDeparture(lastVisit, endTime, options);
+  if (independentDeparture) {
+    legs.push({type:'last_checkout_to_end_day',fromTime:independentDeparture.capturedAt,toTime:endTime,
+      from:independentDeparture,to:endCoordinate,fromVisitId:lastVisit.id,fromSource:'corroborated_mobile_departure',
+      toSource:effectiveEnd.source,reviewFlags:['WRONG_LOCATION_CHECKOUT_ATTENDANCE_ALERT','VERIFIED_PHYSICAL_DEPARTURE']});
     return legs;
   }
   legs.push({
@@ -2696,6 +2750,16 @@ export async function calculateTravelLegKm({
       reviewFlags: ['IMPOSSIBLE_SPEED'],
       rejectionReasonCounts: { [GPS_REJECTION_REASON.IMPOSSIBLE_SPEED]: 1 },
     };
+  }
+  // A weak or rejected recorded trace is not the same as no GPS.
+  // In the new policy a whole-leg road estimate is allowed only with a
+  // genuinely empty evidence window and independently verified endpoints.
+  if (options.verifiedDutyTravel && !gpsUsable && (gpsLogCount > 0 || !options.verifiedRoadEndpoints)) {
+    return {...fallbackBase,legKm:null,legSource:'UNRESOLVED',payable:false,
+      decision:KM_DECISION.MANUAL_REVIEW,gpsLogCount,validPoints,rejectedPoints,
+      rawGpsKm,filteredGpsKm:gpsBasedKm,gpsLogBindingSource:evidence.bindingSource,
+      fallbackReason:gpsLogCount>0?'gps_present_but_insufficient_verified_movement':'road_endpoints_unverified',
+      reviewFlags:['VERIFIED_DUTY_TRAVEL_REVIEW_REQUIRED']};
   }
   let googleDirectKm = null;
   let googleDirectRoute = null;
@@ -2871,6 +2935,8 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
   const attendance=options.evidenceSnapshot?.attendance||await findAttendance(client,{attendance_id:attendanceId});
   const visits=options.evidenceSnapshot?.visits||await loadSiteVisits(client,attendance);
   const travelPolicy = travelModeAllowsPayableKm(attendance);
+  const verifiedDutyTravel = verifiedTravelPolicyEnabled(attendance, options);
+  if (verifiedDutyTravel) options = {...options, verifiedDutyTravel:true};
   let effectiveEnd = options.evidenceOnly === true && !attendance.logout_time
     ? { time: null, coordinate: null, source: 'active_attendance_closed_windows_only', bindingSource: 'none', rows: [] }
     : await resolveEffectiveAttendanceEnd(client, attendance, { includeEvidence:true,evidenceRows:options.evidenceRows });
@@ -2990,9 +3056,15 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
       payable_km_allowed: leg.payable_km_allowed ?? persistedLegSnapshot?.payable_km_allowed ?? attendance.payable_km_allowed,
       metadata: {},
     });
+    const expectedWindow = options.evidenceOnly === true ? expectedLegs.find(expected =>
+      expected.fromTime && expected.toTime && expected.fromTime <= leg.fromTime && expected.toTime >= leg.toTime) : null;
+    const originVisit = expectedWindow?.fromVisitId ? visits.find(visit => visit.id === expectedWindow.fromVisitId) : null;
+    const destinationVisit = expectedWindow?.toVisitId ? visits.find(visit => visit.id === expectedWindow.toVisitId) : null;
+    const policyOptions = verifiedDutyTravel ? {...options,verifiedRoadEndpoints:
+      independentlyVerifiedRoadEndpoints(leg,originVisit,destinationVisit,attendance)} : options;
     const calculationOptions = options.sharedRecovery && !legPolicy.payableKmAllowed
-      ? { ...options, googleDirectionsContext: { enabled: false, callsAttempted: 0, maxCalls: 0 }, maxGoogleDirectionsCalls: 0 }
-      : options;
+      ? { ...policyOptions, googleDirectionsContext: { enabled: false, callsAttempted: 0, maxCalls: 0 }, maxGoogleDirectionsCalls: 0 }
+      : policyOptions;
     const routeEvidence = trustedSiteRouteEvidenceForLeg(leg, visits, attendance);
     const result = await calculateTravelLegKm({
       client,
@@ -3016,16 +3088,25 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
       legMode,
       persistedLegSnapshot?.rate_per_km ?? leg.rate_per_km ?? attendance.rate_per_km,
     );
-    const expectedWindow = options.evidenceOnly === true ? expectedLegs.find(expected =>
-      expected.fromTime && expected.toTime && expected.fromTime <= leg.fromTime && expected.toTime >= leg.toTime) : null;
-    const originVisit = expectedWindow?.fromVisitId ? visits.find(visit => visit.id === expectedWindow.fromVisitId) : null;
     // An absent checkout cannot have a successful-checkout eligibility flag.
     // Corroborated physical departure is separate evidence, never approval of
     // an actual wrong-location checkout or an explicit review restriction.
     const recoveredDeparture = options.sharedRecovery && leg.fromSource === 'corroborated_mobile_departure' && originVisit && !visitCheckOutTime(originVisit);
-    const checkoutReview = options.evidenceOnly === true && originVisit && (recoveredDeparture
+    const checkoutConcern = options.evidenceOnly === true && originVisit && (recoveredDeparture
       ? safeVisitMetadata(originVisit).requires_checkout_review === true || Number(originVisit.checkout_distance_meters) > 1000
       : originVisit.petrol_eligible_after_checkout !== true);
+    // Explicit wrong-location checkout remains an attendance alert. Only
+    // a completed, independently accepted GPS journey may bypass its KM
+    // penalty. No road-only estimates, unknown eligibility, spoofed travel
+    // or manual-review decisions are upgraded.
+    const verifiedWrongCheckoutTravel = Boolean(verifiedDutyTravel && checkoutConcern &&
+      originVisit.checkout_location_status === 'wrong_location' &&
+      originVisit.petrol_eligible_after_checkout === false &&
+      result.payable === true && ['GPS_BASED','GPS_ROUTE_SUPPORTED'].includes(result.legSource) &&
+      ['GPS_COMPLETE','ROUTE_SUPPORTED'].includes(result.gpsCoverageClassification) &&
+      result.gpsLogCount >= MIN_WINDOW_RAW_GPS_ROWS && result.validPoints >= MIN_WINDOW_VALID_GPS_POINTS &&
+      result.validPoints / result.gpsLogCount >= MIN_WINDOW_VALID_GPS_RATIO && result.acceptedGpsKm > 0);
+    const checkoutReview=checkoutConcern && !verifiedWrongCheckoutTravel;
     const legPayable = result.payable === true && legPolicy.payableKmAllowed && !checkoutReview;
     const legPayableKm = legPayable && Number.isFinite(Number(result.legKm))
       ? Number(Number(result.legKm).toFixed(2))
@@ -3094,7 +3175,10 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
       payable_km: roundedPayableKm,
       payable_amount: roundedPayableAmount,
       fare_amount: roundedPayableAmount,
-      review_flags: [...new Set([...(leg.reviewFlags || []), ...(result.reviewFlags || []), ...(checkoutReview ? ['CHECKOUT_ELIGIBILITY_REVIEW_REQUIRED'] : [])])],
+      ...(verifiedDutyTravel ? {verified_duty_travel_policy:'verified_duty_travel_v1',checkout_penalty_separated:verifiedWrongCheckoutTravel} : {}),
+      review_flags: [...new Set([...(leg.reviewFlags || []), ...(result.reviewFlags || []),
+        ...(verifiedWrongCheckoutTravel ? ['WRONG_LOCATION_CHECKOUT_ATTENDANCE_ALERT','VERIFIED_DUTY_TRAVEL_INDEPENDENT_CHECKOUT'] : []),
+        ...(checkoutReview ? ['CHECKOUT_ELIGIBILITY_REVIEW_REQUIRED'] : [])])],
       rejected_point_reasons: result.rejectionReasonCounts || {},
       source_row_ids:result.sourceRowIds||[],
     });
