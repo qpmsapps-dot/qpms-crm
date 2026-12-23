@@ -135,6 +135,25 @@ test('ordinary site arrivals persist verified closed journeys before End Day wit
   await check('unresolved checkout eligibility excludes inter-site KM without blocking independent start journey',async()=>{
    const review=fixture('LOCAL_LIVE_REVIEW');const a=arrival(review,'20',75.0066667);const start=await dispatch(review.id);assert.equal(start.financial_posted,true,JSON.stringify(start));const before=state(review.id);checkout(a,'25',75.0083333,false);arrival(review,'40',75.0133333);const r=await dispatch(review.id);assert.equal(r.additionalKm,0);assert.equal(r.financial_posted,false);assert.deepEqual(state(review.id).credits,before.credits);assert.ok(r.unresolved.some(l=>(l.review_flags||[]).includes('CHECKOUT_ELIGIBILITY_REVIEW_REQUIRED')));
   });
+  await check('new completed-duty rule posts only verified GPS after wrong checkout and preserves original attendance violation',async()=>{
+   const journey=fixture('LOCAL_VERIFIED_DUTY');const visit=arrival(journey,'20',75.0066667);const initial=await dispatch(journey.id);assert.equal(initial.financial_posted,true,JSON.stringify(initial));
+   const before=state(journey.id);
+   checkout(visit,'40',75.0133333,false);
+   sql(`update fo_site_visits set checkout_location_status='wrong_location',checkout_distance_meters=1500 where id='${visit}'`);
+   end(journey);
+   environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED='true';
+   try {
+    const result=await dispatch(journey.id);assert.equal(result.financial_posted,true,JSON.stringify(result));assert.ok(result.additionalKm>0);
+    const after=state(journey.id);const final=after.credits.find(c=>c.evidence.type==='last_checkout_to_end_day');
+    assert.ok(final?.evidence.checkout_penalty_separated);assert.ok(final.evidence.review_flags.includes('WRONG_LOCATION_CHECKOUT_ATTENDANCE_ALERT'));
+    assert.equal(after.attendance.total_approved_km,Math.round((Number(before.attendance.total_approved_km)+result.additionalKm)*100)/100);
+    for(const c of before.credits)assert.deepEqual(after.credits.find(x=>x.id===c.id),c);
+    assert.equal(json(`select to_jsonb(petrol_eligible_after_checkout) from fo_site_visits where id='${visit}'`),false);
+    assert.equal(json(`select to_jsonb(checkout_location_status) from fo_site_visits where id='${visit}'`),'wrong_location');
+    sql(`select fo_queue_final_leg_reconciliation_v251(array['${journey.id}']::uuid[],'Isolated verified travel replay')`);
+    const replay=await dispatch(journey.id);assert.equal(replay.additionalKm,0);assert.deepEqual(state(journey.id).credits,after.credits);
+   }finally{delete environment.KM_VERIFIED_DUTY_TRAVEL_ENABLED;}
+  });
   await check('authenticated owner can switch modes after live payment without repricing or losing receipts',async()=>{
    const change=fixture('LOCAL_LIVE_CHANGE');const visit=arrival(change,'20',75.0066667);await dispatch(change.id);const before=state(change.id);
    sql('grant select,update on fo_attendance to authenticated');
