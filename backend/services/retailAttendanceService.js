@@ -12,6 +12,7 @@ import {uploadedAttendanceCutoff,authorizedAttendanceSummary,authorizedAttendanc
 export {uploadedAttendanceCutoff} from '../shared/retailAttendanceReporting.js';
 import {retailMisRole,assertRetailMis} from '../shared/retailMisAccess.js';
 import {isRetailLeadership} from '../shared/retailSouthHeadAccess.js';
+import {retailStoreCodeIndex,alternateRetailStoreCodes} from '../shared/retailStoreCodes.js';
 
 export const ATTENDANCE_COLUMNS = Object.freeze({ employee_code: 'EP No', employee_name: 'EP Name', store_code: 'Site Code', attendance_date: 'Att. Date', original_status: 'Att. Status', class: 'Class' });
 export function attendanceError(statusCode, message, code = 'retail_attendance_invalid') { return Object.assign(new Error(message), { statusCode, code }); }
@@ -109,10 +110,11 @@ function uploadAttendanceClass(row) {
 }
 
 export function validateAttendanceRows(rows, stores) {
-  const masters = new Map();
-  for (const store of stores) { const code = storeKey(store.store_code); if (masters.has(code)) throw attendanceError(409, 'Duplicate normalized Retail Store Master code.'); masters.set(code, store); }
+  const masters = retailStoreCodeIndex(stores);
+  if ([...masters.values()].some(store=>store===null)) throw attendanceError(409, 'Duplicate normalized Retail Store Master code.');
+  const employeeDaySite = row=>`${storeKey(row.employee_code)}:${masters.get(storeKey(row.store_code))?.id ?? storeKey(row.store_code)}:${row.attendance_date}`;
   const keys = new Map(); const duplicates = new Set();
-  for (const r of rows) { try { uploadAttendanceClass(r); } catch { continue; } const key = `${storeKey(r.employee_code)}:${storeKey(r.store_code)}:${r.attendance_date}`; if (keys.has(key)) duplicates.add(key); keys.set(key, true); }
+  for (const r of rows) { try { uploadAttendanceClass(r); } catch { continue; } const key = employeeDaySite(r); if (keys.has(key)) duplicates.add(key); keys.set(key, true); }
   const valid = []; const rejected = []; const excluded = [];
   for (const row of rows) {
     const errors = [];
@@ -131,7 +133,7 @@ export function validateAttendanceRows(rows, stores) {
     try { credit = attendanceCredit(row.original_status); } catch (e) { errors.push(e.message); }
     try { validDate(row.attendance_date); } catch (e) { errors.push(e.message); }
     if (typeof row.attendance_date === 'string' && row.attendance_date > indiaToday()) errors.push('Future Attendance Date');
-    if (duplicates.has(`${storeKey(row.employee_code)}:${storeKey(row.store_code)}:${row.attendance_date}`)) errors.push('Duplicate Employee / Site / Attendance Date');
+    if (duplicates.has(employeeDaySite(row))) errors.push('Duplicate Employee / Site / Attendance Date');
     if (errors.length) rejected.push({ source_row: row.source_row, employee_code: storeKey(row.employee_code), store_code: storeKey(row.store_code), attendance_date: String(row.attendance_date ?? ''), original_class: String(row.class ?? ''), original_status: String(row.original_status ?? ''), reasons: errors });
     else valid.push({ source_row: row.source_row, employee_code: storeKey(row.employee_code), employee_name: String(row.employee_name).trim(), retail_store_id: store.id, store_code: store.store_code,
       class: kind, ...(isGoodsReceiving(row.class) ? { attendance_subclass: GOODS_RECEIVING } : {}), original_status: String(row.original_status), credit, attendance_date: row.attendance_date,
@@ -160,9 +162,10 @@ async function scopedStores(client, profile, state = '', read = data, inventory 
   if (state && scope.state && reportingState(state) !== reportingState(scope.state)) throw attendanceError(403, 'State is outside your authorized Retail scope.');
   // Only the authoritative state grants supplied by the Retail middleware.
   const allowedStates=scope.states ? new Set(scope.states) : null;
-  const stores = await pages(() => client.from('reliance_retail_store_master').select('id,store_code,store_name,state,status').order('id'), read);
+  const stores = (await pages(() => client.from('reliance_retail_store_master').select('id,store_code,store_name,state,status,alternate_store_codes:metadata->alternate_store_codes').order('id'), read)).map(({metadata,...store})=>({...store,alternate_store_codes:alternateRetailStoreCodes({...store,metadata})}));
   if(inventory)inventory.stores=stores;
-  if(scope.mis&&stores.some(s=>(scope.mis.role==='CENTRAL_MIS'||scope.mis.states.includes(s.state))&&stores.filter(d=>storeKey(d.store_code)===storeKey(s.store_code)).length!==1))throw attendanceError(409,'Ambiguous canonical Store Code; reconcile Store Master before attendance operations.');
+  const globalCodes=retailStoreCodeIndex(stores);
+  if(scope.mis&&stores.some(s=>(scope.mis.role==='CENTRAL_MIS'||scope.mis.states.includes(s.state))&&[storeKey(s.store_code),...alternateRetailStoreCodes(s)].some(code=>globalCodes.get(code)===null)))throw attendanceError(409,'Ambiguous canonical Store Code; reconcile Store Master before attendance operations.');
   if(scope.mis)return stores.filter(s=>(scope.mis.role==='CENTRAL_MIS'||scope.mis.states.includes(s.state))&&(!state||s.state===state));
   return stores.filter(s => (!scope.state || stateLabel(s.state) === scope.state) && (!allowedStates || allowedStates.has(s.state)) && (!state || reportingState(s.state) === reportingState(state)));
 }
@@ -177,7 +180,8 @@ export async function previewRetailAttendance(client, profile, bytes, filename, 
   const stores = await step('store_master',()=>scopedStores(client, profile,'',query=>previewDatabase(query,'store_master',context.signal)));
   if(retailMisRole(profile?.role)){
     const kinds=profile._retailMisModule==='imports'?['HK','MEPC']:[profile._retailMisModule==='attendance-hk'?'HK':'MEPC'];
-    if(parsed.rows.some(r=>{try{return !kinds.includes(uploadAttendanceClass(r))||!stores.some(s=>storeKey(s.store_code)===storeKey(r.store_code));}catch{return true;}}))throw attendanceError(403,'Whole upload rejected: every row must belong to the assigned attendance class and canonical state scope.');
+    const scopedCodes=retailStoreCodeIndex(stores);
+    if(parsed.rows.some(r=>{try{return !kinds.includes(uploadAttendanceClass(r))||!scopedCodes.get(storeKey(r.store_code));}catch{return true;}}))throw attendanceError(403,'Whole upload rejected: every row must belong to the assigned attendance class and canonical state scope.');
   }
   const result = await step('validation',()=>validateAttendanceRows(parsed.rows, stores));
   Object.assign(countsLog,{source_rows:parsed.rows.length,valid_rows:result.valid.length,rejected_rows:result.rejected.length,excluded_rows:result.excluded.length});

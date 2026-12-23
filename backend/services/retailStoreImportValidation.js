@@ -1,3 +1,4 @@
+import {retailStoreCodeIndex} from '../shared/retailStoreCodes.js';
 import { createHash } from 'node:crypto';
 import XLSX from 'xlsx';
 import { validateExcelContainer, attendanceError } from './retailAttendanceService.js';
@@ -62,17 +63,14 @@ export function parseStoreReview(bytes, filename) {
 // Identity and AOP use separate scoped approvals and separate readiness results.
 export function validateStoreReview(parsed, stores, { decisions = [], aop = [], today = indiaToday(), evidence = STORE_IDENTITY_REVIEW_EVIDENCE } = {}) {
   validDate(today);
-  const canonical = new Map();
-  for (const s of stores) {
-    const key = storeKey(s.store_code);
-    if (canonical.has(key)) throw attendanceError(409, 'Duplicate normalized canonical Store Codes. Import is blocked.');
-    canonical.set(key, s);
-  }
+  const canonical = retailStoreCodeIndex(stores);
+  if ([...canonical.values()].some(s=>s===null)) throw attendanceError(409, 'Duplicate normalized canonical Store Codes. Import is blocked.');
   const counts = new Map();
   for (const r of parsed.rows) counts.set(r.store_code, (counts.get(r.store_code) || 0) + 1);
   const results = parsed.rows.map(row => {
     const issues = [];
     const existing = canonical.get(row.store_code);
+    if(existing && storeKey(existing.store_code)!==row.store_code) issues.push('ALTERNATE_CODE_USE_CANONICAL');
     if (!row.store_code) issues.push('MISSING_STORE_CODE');
     if (/[\s/,;|]/.test(row.store_code)) issues.push('COMPOSITE_OR_AMBIGUOUS_STORE_CODE');
     if (!row.store_name) issues.push('MISSING_STORE_NAME');
@@ -116,7 +114,7 @@ export function validateStoreReview(parsed, stores, { decisions = [], aop = [], 
         if (aop.some(a => a.retail_store_id === existing.id && !a.superseded_at && overlaps(d, a))) { issues.push('OVERLAPPING_AOP'); aopReady = false; }
       } catch { issues.push('INVALID_APPROVED_AOP_PERIOD'); }
     }
-    return { ...row, canonical_id: existing?.id || null, canonical_state: existing?.state || null,
+    return { ...row, canonical_id: existing?.id || null, canonical_state: existing?.state || null, canonical_store_code:existing?.store_code||null,
       identity_action: existing ? 'PRESERVE_EXISTING' : identityReady ? 'APPROVED_CANDIDATE' : 'PENDING',
       aop_action: aopReady ? 'APPROVED_CANDIDATE' : 'PENDING', issues: [...new Set(issues)],
       identity_decision_id: identityReady ? identity[0].id : null, aop_decision_id: aopReady ? d.id : null };
@@ -125,7 +123,7 @@ export function validateStoreReview(parsed, stores, { decisions = [], aop = [], 
     const rows = results.filter(r => r.state === state);
     return { state, reporting_state: reportingState(state), existing: stores.filter(s => geography(s.state) === state).length,
       uploaded_rows: rows.length, unique_upload_codes: new Set(rows.map(r => r.store_code).filter(Boolean)).size,
-      existing_matches: new Set(rows.filter(r => r.canonical_id).map(r => r.store_code)).size,
+      existing_matches: new Set(rows.filter(r => r.canonical_id).map(r => r.canonical_id)).size,
       proposed_new_codes: [...new Set(rows.filter(r => !r.canonical_id).map(r => r.store_code).filter(Boolean))].sort(),
       approved_identity_rows: rows.filter(r => r.identity_action === 'APPROVED_CANDIDATE').length,
       approved_aop_rows: rows.filter(r => r.aop_action === 'APPROVED_CANDIDATE').length };
