@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recalculateAttendanceTravelLegs,calculateTravelLegKm,verifiedTravelPolicyEnabled} from '../foKmRecalculationService.js';
+import {recalculateAttendanceTravelLegs,calculateTravelLegKm,verifiedTravelPolicyEnabled,alignVerifiedCheckoutDeparture} from '../foKmRecalculationService.js';
 import {buildIncrementalKmPlan} from '../services/foKmIncrementalReconciliationService.js';
 
 const time=n=>new Date(Date.parse('2026-12-21T03:00:00Z')+n*60000).toISOString();
@@ -68,4 +68,61 @@ test('policy fails closed outside the authorized date and single-attendance cana
  assert.equal(verifiedTravelPolicyEnabled({...a,id:env.KM_VERIFIED_DUTY_TRAVEL_SCOPE,attendance_date:'2026-11-30'},opts),false);
  assert.equal(verifiedTravelPolicyEnabled(a,{...opts,environment:{...env,KM_VERIFIED_DUTY_TRAVEL_SCOPE:'ALL'}}),true);
  assert.equal(verifiedTravelPolicyEnabled(a,{...opts,environment:{...env,KM_VERIFIED_DUTY_TRAVEL_SCOPE:''}}),false);
+});
+
+test('verified checkout GPS recorded just before the same saved departure recalculates within exact lifecycle boundaries', async () => {
+ const departure=rows[32];
+ const checkout='2026-12-21T03:32:01.043827+00:00';
+ const end='2026-12-21T04:00:00.000827+00:00';
+ const day={...a,logout_time:end};
+ const v={...visit,check_out_time:checkout,check_out_latitude:departure.latitude,check_out_longitude:departure.longitude};
+ const saved={id:'saved-return',attendance_id:'a',started_at:checkout,ended_at:end,status:'completed',
+   travel_mode:'bike',payable_km_allowed:true,rate_per_km:4,payable_km:0,calculated_km:0,
+   start_lat:departure.latitude,start_lng:departure.longitude,end_lat:12,end_lng:75};
+ const opts=options(day,[v],rows);
+ opts.evidenceSnapshot.snapshots=[saved];
+ const result=await recalculateAttendanceTravelLegs(db,'a',opts);
+ const leg=final(result);
+ assert.equal(leg.from_time,checkout,JSON.stringify(leg));
+ assert.equal(leg.to_time,end);
+ assert.equal(leg.persisted_travel_leg_id,saved.id);
+ assert.equal(leg.checkout_penalty_separated,true);
+ assert.ok(leg.review_flags.includes('VERIFIED_GPS_DEPARTURE_ALIGNED_TO_RECORDED_WINDOW'));
+ const evidence={attendance:day,snapshots:[saved],visits:[v],recoveries:[],corrections:[],originalRows:rows};
+ const plan=buildIncrementalKmPlan(evidence,result,[]);
+ const returned=plan.legs.find(l=>l.type==='last_checkout_to_end_day');
+ assert.equal(returned.evidence_status,'supported',JSON.stringify(returned));
+ assert.ok(returned.new_eligible_km>0);
+ const credits=plan.legs.filter(l=>l.new_eligible_km>0).map(l=>({leg_key:l.leg_key,started_at:l.from_time,ended_at:l.to_time,added_km:l.new_eligible_km,applied_to_attendance:true,evidence:l}));
+ assert.equal(buildIncrementalKmPlan({...evidence,attendance:{...day,total_approved_km:plan.additionalKm,petrol_amount:plan.additionalAmount}},result,credits).additionalKm,0);
+});
+
+test('alignment fails closed for differing anchors, time windows, ownership, mixed travel and unverified GPS',()=>{
+ const d=new Date(time(32)), end=new Date(time(60));
+ const checkout=new Date(+d+1043).toISOString();
+ const v={...visit,check_out_time:checkout};
+ const from={latitude:12,longitude:75.01},to={latitude:12,longitude:75};
+ const leg={type:'last_checkout_to_end_day',fromTime:d,toTime:end,from,to,fromVisitId:v.id,
+  fromSource:'corroborated_mobile_departure',reviewFlags:['VERIFIED_PHYSICAL_DEPARTURE']};
+ const s={id:'saved',attendance_id:'a',started_at:checkout,ended_at:end.toISOString(),status:'completed',
+  travel_mode:'bike',payable_km_allowed:true,start_lat:12,start_lng:75.01,end_lat:12,end_lng:75};
+ const opts={verifiedDutyTravel:true,sharedRecovery:true};
+ assert.equal(+alignVerifiedCheckoutDeparture(leg,a,[v],[s],opts).fromTime,+new Date(checkout));
+ for(const [journey,day,visits,snapshots,options] of [
+  [leg,a,[v],[{...s,attendance_id:'another'}],opts],
+  [leg,a,[v],[{...s,travel_mode:'train'}],opts],
+  [leg,a,[v],[{...s,payable_km_allowed:false}],opts],
+  [leg,a,[v],[{...s,start_lng:75.02}],opts],
+  [leg,a,[v],[{...s,end_lng:75.02}],opts],
+  [leg,a,[v],[{...s,ended_at:time(59)}],opts],
+  [leg,a,[v],[s,{...s,id:'overlap'}],opts],
+  [leg,a,[v],[s,{...s,id:'active',ended_at:null}],opts],
+  [leg,{...a,metadata:{previous_travel_mode:'train'}},[v],[s],opts],
+  [leg,{...a,logout_time:null},[v],[s],opts],
+  [leg,a,[v],[s],{...opts,verifiedDutyTravel:false}],
+  [{...leg,fromTime:new Date(+d-30000)},a,[v],[s],opts],
+  [{...leg,fromSource:'recorded_site_checkin'},a,[v],[s],opts],
+  [{...leg,reviewFlags:[]},a,[v],[s],opts],
+  [leg,a,[{...v,checkout_location_status:'valid'}],[s],opts]
+ ]) assert.equal(alignVerifiedCheckoutDeparture(journey,day,visits,snapshots,options),journey);
 });

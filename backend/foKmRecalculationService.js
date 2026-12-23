@@ -2456,6 +2456,51 @@ function wrongCheckoutDeparture(visit, until, options) {
   return departure && departure.capturedAt < checkout ? departure : null;
 }
 
+// A mobile fix may be recorded a few seconds before the checkout request
+// commits its matching lifecycle leg. Recalculate inside that exact saved
+// window instead of relaxing the financial RPC's microsecond boundary check.
+// Preserve longer/ambiguous departures and mode changes for review.
+export function alignVerifiedCheckoutDeparture(leg, attendance, visits, snapshots, options) {
+  if (!options.verifiedDutyTravel || !options.sharedRecovery ||
+      !attendance.logout_time || !['site_checkout_to_next_checkin','last_checkout_to_end_day'].includes(leg.type) ||
+      leg.fromSource !== 'corroborated_mobile_departure' ||
+      !leg.reviewFlags?.includes('VERIFIED_PHYSICAL_DEPARTURE') ||
+      safeAttendanceMetadata(attendance).previous_travel_mode ||
+      safeAttendanceMetadata(attendance).travel_mode_changed_at) return leg;
+  const visit = visits.find(v => v.id === leg.fromVisitId);
+  if (!visit || visit.attendance_id !== attendance.id || visit.checkout_location_status !== 'wrong_location' ||
+      visit.petrol_eligible_after_checkout !== false) return leg;
+  const departure = travelLegTimestamp(leg.fromTime);
+  const checkout = travelLegTimestamp(visitCheckOutTime(visit));
+  const end = travelLegTimestamp(leg.toTime);
+  if (departure == null || checkout == null || end == null ||
+      checkout <= departure || checkout - departure > 6000 || end <= checkout) return leg;
+  // There must be exactly one recorded interval overlapping this journey.
+  // Do not align across other mode/attendance boundaries or active intervals.
+  const overlapping = snapshots.filter(s => {
+    const start = travelLegTimestamp(s.started_at), finish = travelLegTimestamp(s.ended_at);
+    return start != null && start < end && (finish == null || finish > departure);
+  });
+  if (overlapping.length !== 1) return leg;
+  const saved = overlapping[0];
+  const from = coordinateFrom(saved, ['start_lat'], ['start_lng']);
+  const to = coordinateFrom(saved, ['end_lat'], ['end_lng']);
+  if (!saved.id || saved.status !== 'completed' || saved.superseded_at ||
+      saved.attendance_id !== attendance.id ||
+      normalizeTravelMode(saved.travel_mode) !== normalizeTravelMode(attendance.travel_mode) ||
+      saved.payable_km_allowed !== true || !travelModeAllowsPayableKm(saved).payableKmAllowed ||
+      travelLegTimestamp(saved.started_at) !== checkout || travelLegTimestamp(saved.ended_at) !== end ||
+      !nonzeroCoordinate(from) || !nonzeroCoordinate(to) || !nonzeroCoordinate(leg.from) || !nonzeroCoordinate(leg.to) ||
+      haversineKm(from, leg.from) > 0.02 || haversineKm(to, leg.to) > 0.02) return leg;
+  return {...leg, fromTime: parseValidDate(saved.started_at), from,
+    persistedSnapshot: saved, persisted_travel_leg_id: saved.id,
+    endpointEvidence: {...(leg.endpointEvidence || {}), checkout_departure_alignment: {
+      gps_departure_at: isoOrNull(leg.fromTime), recorded_start: saved.started_at,
+      timestamp_difference_ms: checkout - departure, gps_anchor_distance_m: Math.round(haversineKm(from, leg.from)*1000)
+    }},
+    reviewFlags: [...leg.reviewFlags, 'VERIFIED_GPS_DEPARTURE_ALIGNED_TO_RECORDED_WINDOW']};
+}
+
 function nonzeroCoordinate(point) {
   return Boolean(point && isValidCoordinate(point.latitude,point.longitude) &&
     (Number(point.latitude)!==0 || Number(point.longitude)!==0));
@@ -2973,7 +3018,7 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
     throw error;
   }
   const expectedLegs=buildCompletedTravelLegs(attendance,visits,effectiveEnd,{...options,validPoints:trustworthyFixes(options.evidenceRows||effectiveEnd.rows||[],attendance)})
-    .filter(leg=>attendance.logout_time || !['last_checkout_to_end_day','full_day_no_site'].includes(leg.type));
+    .filter(leg=>attendance.logout_time || !['last_checkout_to_end_day','full_day_no_site'].includes(leg.type)).map(leg=>alignVerifiedCheckoutDeparture(leg,attendance,visits,canonicalSnapshots.completed.concat(canonicalSnapshots.active,canonicalSnapshots.invalid),options));
   const persistedCandidateLegs = completedPersistedTravelLegs(canonicalSnapshots.completed, expectedLegs);
   let candidateLegs = persistedCandidateLegs.length > 0
     ? persistedCandidateLegs
