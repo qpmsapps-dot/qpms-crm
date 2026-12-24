@@ -33,8 +33,12 @@ export default function ExecutiveActivity({ report, scope, canOpen }) {
     try {
       const detail = (await authenticatedApiRequest({ url: `/api/training/sessions/${encodeURIComponent(row.id)}` })).data;
       const items = (detail.evidence || []).filter(e => ['topic_photo', 'group_photo'].includes(e.evidence_type) && ['image/jpeg', 'image/png', 'image/webp'].includes(e.mime_type)).slice(0, 3);
-      const result = await Promise.all(items.map(async e => {
-        const view = (await authenticatedApiRequest({ url: `/api/training/sessions/${encodeURIComponent(row.id)}/evidence/${encodeURIComponent(e.id)}/view-url` })).data.view;
+      const views = items.length>1 ? (await authenticatedApiRequest({
+        url: `/api/training/sessions/${encodeURIComponent(row.id)}/evidence/batch-view`, params:{ids:items.map(e=>e.id).join(',')}
+      })).data?.views : null;
+      if(items.length>1&&(!Array.isArray(views)||views.length!==items.length||views.some((v,i)=>v.id!==items[i].id||v.status!==200)))throw Error('Authorized photo link unavailable.');
+      const result = await Promise.all(items.map(async (e,index) => {
+        const view = items.length>1 ? views[index] : (await authenticatedApiRequest({ url: `/api/training/sessions/${encodeURIComponent(row.id)}/evidence/${encodeURIComponent(e.id)}/view-url` })).data.view;
         if (!view?.url?.startsWith('https://')) throw Error('Authorized photo link unavailable.');
         return { id: e.id, name: e.file_name || 'Recorded Training photo', url: view.url };
       }));

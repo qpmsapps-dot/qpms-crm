@@ -52,3 +52,14 @@ test('scoped exports use only the existing HK MIS signer and never store signed 
  assert.throws(()=>scopedTrainingDetail(scoped,'other'));
  await assert.rejects(authorizeHkTrainingEvidence(async()=>({data:{result:{url:'http://wrong.invalid'}}}),'session-id','image-id'));
 });
+
+import {fetchHkTrainingDetails} from '../src/utils/retailHkMisTraining.js';
+test('scoped multi-session detail fetch verifies every identity and never accepts a reordered result',async()=>{
+ const scoped=await loadHkMisTraining(async()=>({data:{result:fixture()}}),range);
+ const id=scoped.rows[0].id;
+ const d={...scopedTrainingDetail(scoped,id),attendees:[],evidence:[]};
+ let reads=0;
+ const result=await fetchHkTrainingDetails(async args=>{reads++;assert.equal(args.url,'/api/reliance-retail/mis/hk-training/sessions/batch');assert.equal(args.params.ids,id);return {data:{result:[d]}};},scoped,[id]);
+ assert.deepEqual(result,[d]);assert.equal(reads,1);
+ await assert.rejects(fetchHkTrainingDetails(async()=>({data:{result:[{...d,session:{...d.session,id:'other'}}]}}),scoped,[id]),/matches/);
+});

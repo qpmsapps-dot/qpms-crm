@@ -13,7 +13,7 @@ const evidence=[
   {id:'verified-before',submission_id:row.id,upload_type:'before',mime_type:'image/jpeg',original_filename:'before.jpg'},
   {id:'verified-after',submission_id:row.id,upload_type:'after',mime_type:'image/png',original_filename:'after.png'},
 ];
-function context({stores=[store],denyEvidence=false}={}){
+function context({stores=[store],denyEvidence=false,nativeBatch=false}={}){
   const calls=[];
   let ids=[];
   const builder={
@@ -28,6 +28,11 @@ function context({stores=[store],denyEvidence=false}={}){
     async rpc(name,args){
       calls.push([name,args]);
       if(name==='rpc_retail_mis_report')return {data:{complete:true,stores,rows:[row,other,{id:'plan',source_kind:'existing_schedule',retail_store_id:store.id,scheduled_date:date,status:'Planned'}],evidence:[]}};
+      if(name==='rpc_retail_mis_cleaning_evidence_batch_v1'){
+        if(!nativeBatch)return {error:{code:'PGRST202'}};
+        if(denyEvidence)return {error:{code:'42501',message:'scope was revoked'}};
+        return {data:args.p_evidence_ids.map(id=>({id,bucket:'client-deep-cleaning-uploads',path:'deep-cleaning/reliance-retail/0012/authorized-cleaning/'+id}))};
+      }
       if(name==='rpc_retail_mis_existing_evidence'){
         if(denyEvidence)return {error:{code:'42501',message:'scope was revoked'}};
         return {data:{bucket:'client-deep-cleaning-uploads',path:'deep-cleaning/reliance-retail/0012/authorized-cleaning/'+args.p_evidence}};
@@ -35,7 +40,7 @@ function context({stores=[store],denyEvidence=false}={}){
       throw new Error('Unexpected RPC '+name);
     },
     storage:{from(bucket){
-      return {async createSignedUrl(path){calls.push(['sign',bucket,path]);return {data:{signedUrl:'https://signed.invalid/test'}};}};
+      return {async createSignedUrls(paths){calls.push(['sign',bucket,paths]);return {data:paths.map(path=>({path,signedUrl:'https://signed.invalid/test'}))};}};
     }},
   };
   return {client,calls};
@@ -66,8 +71,21 @@ test('only record-bound files are signed; revoked SQL permission fails closed',a
   const {client,calls}=context();
   const files=await retailHkCleaningEvidence(client,profile,access,row.id,input);
   assert.deepEqual(files.map(f=>f.type),['before','after']);
-  assert.equal(calls.filter(([type])=>type==='sign').length,2);
+  assert.equal(calls.filter(([type])=>type==='sign').length,1);
   const revoked=context({denyEvidence:true});
   await assert.rejects(retailHkCleaningEvidence(revoked.client,profile,access,row.id,input),{statusCode:403});
   assert.equal(revoked.calls.filter(([type])=>type==='sign').length,0);
+});
+
+test('installed native cleaning evidence capability authorizes all selected files in one call and signs once',async()=>{
+ const {client,calls}=context({nativeBatch:true});
+ const files=await retailHkCleaningEvidence(client,profile,access,row.id,input);
+ assert.deepEqual(files.map(f=>f.type),['before','after']);
+ assert.equal(calls.filter(([n])=>n==='rpc_retail_mis_cleaning_evidence_batch_v1').length,1);
+ assert.equal(calls.filter(([n])=>n==='rpc_retail_mis_existing_evidence').length,0);
+ assert.equal(calls.filter(([n])=>n==='sign').length,1);
+ const denied=context({nativeBatch:true,denyEvidence:true});
+ await assert.rejects(retailHkCleaningEvidence(denied.client,profile,access,row.id,input),{statusCode:403});
+ assert.equal(denied.calls.filter(([n])=>n==='sign').length,0);
+ assert.equal(denied.calls.filter(([n])=>n==='rpc_retail_mis_existing_evidence').length,0);
 });

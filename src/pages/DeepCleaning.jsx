@@ -1,3 +1,4 @@
+import {batchSignedUrls} from '../../backend/services/batchSignedUrls.js';
 import {RETAIL_GEOGRAPHIES} from '../../backend/shared/retailReadinessReport.js';
 import {stateLabel} from '../../backend/shared/retailAttendance.js';
 import { createElement, useCallback, useEffect, useMemo, useState } from 'react';
@@ -109,17 +110,14 @@ function uploadPath(upload = {}) {
   return text(upload.file_url).replace(new RegExp(`^${bucket}/`), '').replace(/^\/+/, '');
 }
 
-async function signedUploadUrl(upload) {
-  if (upload?.signed_url) return upload.signed_url;
-  if (!upload?.file_url) return '';
-  if (/^https?:\/\//i.test(upload.file_url)) return upload.file_url;
-  if (!supabase?.storage) return '';
-  const bucket = upload.storage_bucket || 'fo-activity-uploads';
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(uploadPath(upload), 60 * 60);
-  if (error) throw error;
-  return data?.signedUrl || '';
+// No service credentials: the same browser Supabase client still enforces its
+// existing Storage RLS on exactly the object paths already in the visible rows.
+async function signedUploadUrls(uploads) {
+  const result = uploads.map(upload => upload?.signed_url || (/^https?:\/\//i.test(upload?.file_url||'') ? upload.file_url : ''));
+  const pending = uploads.map((upload,index)=>({upload,index})).filter(({upload,index})=>!result[index]&&upload?.file_url&&supabase?.storage);
+  const signed = await batchSignedUrls(supabase,pending.map(({upload})=>({bucket:upload.storage_bucket||'fo-activity-uploads',path:uploadPath(upload)})),3600,{tolerateThrown:true});
+  for(const [i,{index}] of pending.entries())result[index]=signed[i].signedUrl||'';
+  return result;
 }
 
 function uniqueOptions(values) {
@@ -477,15 +475,11 @@ export default function DeepCleaning({ initialBusiness = 'All', lockBusiness = f
     async function signVisibleImages() {
       const next = {};
       const missing = allVisibleUploads.filter((upload) => !signedUrls[text(upload.id || upload.file_url)]);
-      await Promise.all(missing.map(async (upload) => {
-        const key = text(upload.id || upload.file_url);
-        try {
-          next[key] = await signedUploadUrl(upload);
-        } catch (signError) {
-          console.warn('[myQPMS Deep Cleaning] thumbnail signing failed', signError);
-          next[key] = '';
-        }
-      }));
+      const results = await signedUploadUrls(missing);
+      for(const [index,upload] of missing.entries()){
+        const key=text(upload.id||upload.file_url);
+        if(signedUrls[key]!==results[index])next[key]=results[index];
+      }
       if (!cancelled && Object.keys(next).length) {
         setSignedUrls((current) => ({ ...current, ...next }));
       }

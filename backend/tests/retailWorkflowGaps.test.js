@@ -41,7 +41,7 @@ test('linked before/after evidence refuses unauthorized scope, public buckets an
  await assert.rejects(()=>signLinkedFoCleaningEvidence({...client,storage:{...client.storage,getBucket:async()=>({data:{public:true}})}},profile,'schedule'),e=>e.statusCode===503);
  await assert.rejects(()=>signLinkedFoCleaningEvidence(client,profile,'schedule'),e=>e.statusCode===409);assert.equal(signed,0);
  source.uploads=[{id:'before',upload_role:'deep_cleaning_before',storage_bucket:'fo-activity-uploads',file_url:'fo-activity-uploads/FO1/2026-10-31/deep_cleaning/source/before.jpg',file_name:'before.jpg',file_type:'image/jpeg',file_size:1}];
- const valid={...client,storage:{getBucket:client.storage.getBucket,from(){return {list:async()=>({data:[{name:'before.jpg',metadata:{size:1}}]}),createSignedUrl:async(path,ttl)=>{assert.equal(ttl,600);assert.match(path,/\/source\/before.jpg$/);return {data:{signedUrl:'https://example.test/private-fixture'}};}};}}};
+ const valid={...client,storage:{getBucket:client.storage.getBucket,from(){return {list:async()=>({data:[{name:'before.jpg',metadata:{size:1}}]}),createSignedUrls:async(paths,ttl)=>{assert.equal(ttl,600);assert.equal(paths.length,1);assert.match(paths[0],/\/source\/before.jpg$/);return {data:paths.map(path=>({path,signedUrl:'https://example.test/private-fixture'}))};}};}}};
  assert.equal((await signLinkedFoCleaningEvidence(valid,profile,'schedule'))[0].type,'before');
 });
 

@@ -125,3 +125,13 @@ test('a single submission can still export when the monthly list exceeds its bat
  const selected=await loadCleaningExport({request:f.request,...range,row:rows[500]});
  assert.deepEqual(selected.rows.map(record=>record.id),['large-selection-500']);
 });
+
+test('multi-record export batches authorization and preserves per-record warnings without signed links',async()=>{
+ const records=Array.from({length:25},(_,i)=>row('batch-'+i));
+ let calls=0;
+ const result=await collectCleaningExport({rows:records,params:range,request:async config=>{
+  calls++;assert.ok(config.url.endsWith('/evidence-batch'));
+  return {data:{records:config.params.ids.split(',').map((id,i)=>i===1?{id,status:403}:{id,status:200,uploads})}};
+ }});
+ assert.equal(calls,1);assert.equal(result.records.length,25);assert.match(result.records[1].evidenceStatus,/denied/);assert.equal(result.records[0].evidence.length,uploads.length);assert.equal(JSON.stringify(result).includes('NEVER_RETAIN'),false);
+});

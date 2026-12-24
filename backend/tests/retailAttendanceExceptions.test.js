@@ -171,13 +171,12 @@ test('administrative correction recovers only the matching immutable superseded 
   }] });
   const reference = { original_attendance_id: originalId, original_batch_id: originalBatch, original_source_row: 2 };
   const other = { ...reference, original_attendance_id: otherId };
-  let history = [historical], refs = [reference, other], reads = [];
+  let history = [historical], refs = [reference, other], reads = [], historyReads=0;
   const client = { from(table) {
     const filters = {};
     return { select() { return this; }, eq(k,v) { filters[k]=v; return this; },
       async in(k,ids) { assert.equal(table,'retail_employee_daily_attendance'); assert.equal(k,'id');
-        assert.equal(filters.superseded_by_batch,correction); assert.equal(filters.employee_code,active.employee_code);
-        assert.equal(filters.retail_store_id,active.retail_store_id); assert.equal(filters.attendance_date,active.attendance_date);
+        assert.equal(filters.superseded_by_batch,correction);historyReads++;
         assert.ok(ids.includes(originalId)); return { data: history }; },
       async maybeSingle() { assert.equal(table,'retail_attendance_uploads'); reads.push(filters.id);
         return { data: { id: filters.id, kind:'attendance', status:'committed', raw_source: filters.id===correction
@@ -194,7 +193,24 @@ test('administrative correction recovers only the matching immutable superseded 
   }
   history=[historical,{...historical,id:otherId}]; reads=[];
   assert.equal((await hydrateAttendanceExceptionTimes(client,[active]))[0].time_source,null);
-  history=[historical]; refs=[reference]; reads=[];
-  const results=await hydrateAttendanceExceptionTimes(client,[active,active]);
-  assert.equal(results.length,2); assert.deepEqual(reads,[correction,originalBatch]);
+  history=[historical]; refs=[reference]; reads=[]; historyReads=0;
+  const results=await hydrateAttendanceExceptionTimes(client,Array.from({length:50},()=>({...active})));
+  assert.equal(results.length,50); assert.deepEqual(reads,[correction,originalBatch]);
+  assert.ok(results.every(r=>classifyAttendanceException(r.time_source).missing_checkout));
+  assert.equal(historyReads,1,"50 per-row historical reads become one IN read");
+});
+
+
+test('50 distinct correction references use one historical batch and preserve exact identity',async()=>{
+ const correction='10000000-0000-4000-8000-000000000001',originalBatch='10000000-0000-4000-8000-000000000002';
+ const active=Array.from({length:50},(_,i)=>({...row,employee_code:'SYN'+i,batch_id:correction,source_row:i+2,time_source:null}));
+ const original=active.map((a,i)=>({...a,id:'20000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),batch_id:originalBatch,superseded_at:'2026-12-02',superseded_by_batch:correction}));
+ const refs=original.map(a=>({original_attendance_id:a.id,original_batch_id:originalBatch,original_source_row:a.source_row}));
+ const archive=await encodeAttendanceSource({headers:['In Time','Out Time','Man Hours'],rows:original.map(a=>({...a,store_code:a.store_code_snapshot,class:'House Keeping',raw_cells:['09:00:00','','0:00:00']}))});
+ let historicalReads=0,archiveReads=0;
+ const client={from(table){const filters={};return {select(){return this;},eq(k,v){filters[k]=v;return this;},async in(k,ids){historicalReads++;assert.equal(table,'retail_employee_daily_attendance');assert.equal(filters.superseded_by_batch,correction);assert.equal(k,'id');return {data:original.filter(r=>ids.includes(r.id))};},async maybeSingle(){archiveReads++;return {data:{id:filters.id,kind:'attendance',status:'committed',raw_source:filters.id===correction?{source_type:'administrative_policy_correction',original_record_references:refs}:archive}};}};}};
+ const recovered=await hydrateAttendanceExceptionTimes(client,active);
+ assert.equal(historicalReads,1);assert.equal(archiveReads,2);
+ assert.equal(recovered.length,50);assert.ok(recovered.every(a=>classifyAttendanceException(a.time_source).missing_checkout));
+ assert.ok(active.every(a=>a.time_source===null));
 });

@@ -72,8 +72,21 @@ export function filterHkTrainingRows(rows,filter={},query) {
 export async function fetchHkTrainingDetail(request,scoped,id) {
  const expected=scopedTrainingDetail(scoped,id);
  const {data}=await request({url:`${ROOT}/${scoped.mepc?'mepc':'hk'}-training/sessions/${encode(id)}`});
- const detail=data?.result;
+ return verifyHkTrainingDetail(scoped,id,expected,data?.result);
+}
+function verifyHkTrainingDetail(scoped,id,expected,detail){
  if(detail?.session?.id!==id||detail.category?.code!==(scoped.mepc?'technical_mep':'hk')||detail.session.training_date!==expected.session.training_date||detail.store?.id!==expected.store.id||detail.store.state!==expected.store.state||!['submitted','completed'].includes(detail.session.status)||!Array.isArray(detail.topics)||!Array.isArray(detail.attendees)||!Array.isArray(detail.evidence))
   throw Error('The HK Training detail no longer matches this report. Refresh and retry.');
  return detail;
+}
+
+
+export async function fetchHkTrainingDetails(request,scoped,ids){
+ if(!Array.isArray(ids)||ids.length>25||new Set(ids).size!==ids.length)throw Error('Invalid Training session batch.');
+ if(!ids.length)return [];
+ const expected=ids.map(id=>scopedTrainingDetail(scoped,id));
+ const {data}=await request({url:`${ROOT}/${scoped.mepc?'mepc':'hk'}-training/sessions/batch`,params:{ids:ids.join(',')}});
+ const details=data?.result;
+ if(!Array.isArray(details)||details.length!==ids.length)throw Error('The Training batch is incomplete. Refresh and retry.');
+ return details.map((detail,index)=>verifyHkTrainingDetail(scoped,ids[index],expected[index],detail));
 }

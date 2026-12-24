@@ -98,7 +98,25 @@ export async function scopedFaultTrackerReport(client,profile,input,authorizatio
  if(mepcBatch(latestBatch)){
   const batches=await pages(()=>client.from('fault_tracker_import_batches').select('id,source_name,uploaded_by_role,metadata,imported_at').eq('source_name','Reliance Retail IFMS').order('imported_at',{ascending:false}).order('id',{ascending:false}));
   const plan=composeFaultSnapshotPlan(batches),ids=[...new Set([plan.base,...plan.byState.values()].filter(Boolean))],sources=new Map([[batchId,initialSource]]);
-  for(const id of ids)if(!sources.has(id))sources.set(id,await pages(()=>client.from('fault_tracker_tickets').select('*').eq('import_batch_id',id).order('created_at_source',{ascending:false,nullsFirst:false}).order('id')));
+  const missing=ids.filter(id=>!sources.has(id));
+  if(missing.length){
+   // A bounded, paginated IN query, not one query per state snapshot.
+   // Preserve each batch's original descending ticket order and safety limit.
+   for(const id of missing)sources.set(id,[]);
+   const query=()=>client.from('fault_tracker_tickets').select('*').in('import_batch_id',missing)
+    .order('import_batch_id').order('created_at_source',{ascending:false,nullsFirst:false}).order('id');
+   for(let from=0;;from+=1000){
+    const page=await rows(query().range(from,from+999));
+    for(const row of page){
+     const group=sources.get(row.import_batch_id);
+     if(!missing.includes(row.import_batch_id)||!group)throw fail(503,'Unexpected Fault Tracker snapshot source.');
+     group.push(row);
+     if(group.length>=100000)throw fail(503,'Fault Tracker source exceeds the safe reporting bound; no partial totals are returned.');
+    }
+    if(page.length<1000)break;
+    if(from+1000>=missing.length*100000)throw fail(503,'Fault Tracker source exceeds the safe reporting bound; no partial totals are returned.');
+   }
+  }
   source=composeFaultSnapshotRows(plan,master,sources);combined=true;
  }
  // Explicit reporting-only history. State/store grants still intersect, and the

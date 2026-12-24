@@ -15,7 +15,7 @@ test('inactive Store Master history is explicit, state-scoped and read only',asy
  assert.equal(report.tickets.find(r=>r.id==='t4').can_update,false);
  assert.equal(scopeFaultTickets(source,master,authorization).tickets.some(r=>r.id==='t4'),false);
 });
-function fixture(stores=master,tickets=source,batches=null){const tables={reliance_retail_store_master:stores,fault_tracker_tickets:tickets,fault_tracker_import_batches:batches||[{id:'batch',original_file_name:'Source.xlsx',imported_at:'2026-10-31',ticket_count:tickets.length,metadata:{excluded_private_detail:'must not leak'}}],access_modules:[]};return {rpc:async(name,args)=>({data:tickets.filter(t=>args.p_tickets.includes(t.id)).map(t=>({id:t.id,stage:t.stage,remarks:t.remarks,updated_at:t.updated_at,verified_updates:[]}))}),from(table){let values=[...(tables[table]||[])],start=0,end=Infinity;const q={select(){return q;},eq(k,v){values=values.filter(r=>r[k]===v);return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){start=a;end=b;return q;},maybeSingle(){return Promise.resolve({data:values[0]||null});},then(resolve,reject){return Promise.resolve({data:values.slice(start,end+1)}).then(resolve,reject);}};return q;}};}
+function fixture(stores=master,tickets=source,batches=null,reads=[]){const tables={reliance_retail_store_master:stores,fault_tracker_tickets:tickets,fault_tracker_import_batches:batches||[{id:'batch',original_file_name:'Source.xlsx',imported_at:'2026-10-31',ticket_count:tickets.length,metadata:{excluded_private_detail:'must not leak'}}],access_modules:[]};return {rpc:async(name,args)=>({data:tickets.filter(t=>args.p_tickets.includes(t.id)).map(t=>({id:t.id,stage:t.stage,remarks:t.remarks,updated_at:t.updated_at,verified_updates:[]}))}),from(table){let values=[...(tables[table]||[])],start=0,end=Infinity;const q={select(){return q;},eq(k,v){values=values.filter(r=>r[k]===v);return q;},in(k,vs){values=values.filter(r=>vs.includes(r[k]));return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){start=a;end=b;return q;},maybeSingle(){return Promise.resolve({data:values[0]||null});},then(resolve,reject){reads.push(table);return Promise.resolve({data:values.slice(start,end+1)}).then(resolve,reject);}};return q;}};}
 test('strict normalized Store Code eligibility ignores names and imported states and preserves every source row',()=>{
  const before=JSON.stringify(source),result=scopeFaultTickets(source,master,authorization);
  assert.equal(normalizedFaultStoreCode(' sl81 '),'SL81');assert.notEqual(normalizedFaultStoreCode('0012'),normalizedFaultStoreCode('12'));
@@ -130,4 +130,19 @@ test('disappeared-ticket comparison groups by canonical scoped state, deduplicat
  assert.deepEqual(result.by_state,[{state:'KN',count:1},{state:'TN',count:1}]);
  assert.deepEqual(result.by_category,[{category:'HVAC',count:1},{category:'Mechanical',count:1}]);
  assert.equal(previous.length,5);
+});
+
+
+test('latest state snapshots fetch remaining batches once, retaining canonical scope and ticket order',async()=>{
+ const mk=(id,states,at)=>({id,source_name:'Reliance Retail IFMS',uploaded_by_role:'MIS_MEPC',metadata:{mepc_scoped_states:states},imported_at:at});
+ const batches=[mk('latest',['TN'],'2026-12-23'),mk('ka',['KA'],'2026-12-22'),mk('py',['PY'],'2026-12-21'),{id:'base',source_name:'Reliance Retail IFMS',imported_at:'2026-12-20'}];
+ const ticket=(id,store,batch)=>({...source[0],id,ticket_no:id,store_code:store,import_batch_id:batch});
+ const tickets=[ticket('old-tn','SL81','base'),ticket('old-ka','K001','base'),ticket('new-tn','SL81','latest'),ticket('out-of-scope','K001','latest'),ticket('new-ka','K001','ka'),ticket('new-py','P001','py')];
+ const reads=[];
+ const report=await scopedFaultTrackerReport(fixture(master,tickets,batches,reads),admin,{},authorization);
+ assert.deepEqual(report.tickets.map(t=>t.id),['new-tn','new-ka','new-py']);
+ assert.equal(reads.filter(t=>t==='fault_tracker_tickets').length,2); // latest + one IN for 3 distinct snapshots; formerly 4
+ assert.equal(report.import_batch.original_file_name,'Latest state-scoped snapshots');
+ const tn=await scopedFaultTrackerReport(fixture(master,tickets,batches),{...admin,role:'MIS'},{},{readAll:false,isAdmin:false,stateCode});
+ assert.deepEqual(tn.tickets.map(t=>t.id),['new-tn']);
 });

@@ -34,6 +34,7 @@ export async function collectCleaningExport({rows,linkedRows=[],schedules=null,p
   if(unique.length>EXPORT_LIMITS.sessions)throw Error('More than 500 submissions selected. Narrow the month or filters.');
   const data={records:[],linkedRecords:[],plans:schedules?.map(p=>({id:p.id,state:p.store?.state,storeCode:p.store?.store_code,storeName:p.store?.store_name,scheduledDate:p.scheduled_date,status:p.display_status,submissionIds:p.submission_ids||[],actualDate:p.completion?.actual_date,submittedAt:p.completion?.submitted_at,fo:p.completion?.fo_name,employeeCode:p.completion?.employee_code}))??null,warnings:[]};let evidenceCount=0,photoCount=0,photoBytes=0;
   if(exceptions)data.warnings.push(`${exceptions} source records excluded by the server because canonical store identity could not be resolved.`);
+  let batch=[],batchError=null;
   for(const [index,row] of unique.entries()) {
     onProgress(`Loading authorized evidence ${index+1} of ${unique.length}`);
     const reference=`${hkMis?HK_MIS_CLEANING_REPORT:REPORT}/${encodeURIComponent(row.id)}/evidence`;
@@ -41,9 +42,20 @@ export async function collectCleaningExport({rows,linkedRows=[],schedules=null,p
       scheduledDate:row.scheduled_date,fo:recordedFoName(row),employeeCode:recordedFoCode(row),status:row.status,submittedAt:row.submitted_at,source:row.source_kind,evidence:[],evidenceStatus:'Not requested'};
     let uploads;
     try {
-      const response=await request({url:reference,params});
-      if(!Array.isArray(response.data?.uploads))throw Error('Incomplete evidence response');
-      uploads=response.data.uploads;record.evidenceStatus='Authorized evidence list received';
+      if(unique.length>1&&index%25===0){
+        batchError=null;
+        const ids=unique.slice(index,index+25).map(r=>r.id);
+        try{
+          const response=await request({url:`${hkMis?HK_MIS_CLEANING_REPORT:REPORT}/evidence-batch`,params:{...params,ids:ids.join(',')}});
+          batch=response.data?.records;
+          if(!Array.isArray(batch)||batch.length!==ids.length||batch.some((r,i)=>r.id!==ids[i]))throw Error('Incomplete evidence batch response');
+        }catch(error){batchError=error;}
+      }
+      if(batchError)throw batchError;
+      const result=unique.length>1?batch[index%25]:(await request({url:reference,params})).data;
+      if(unique.length>1&&result.status!==200)throw Object.assign(Error('Evidence unavailable'),{response:{status:result.status}});
+      if(!Array.isArray(result?.uploads))throw Error('Incomplete evidence response');
+      uploads=result.uploads;record.evidenceStatus='Authorized evidence list received';
     }catch(e){record.evidenceStatus=[401,403].includes(e.response?.status)?'Evidence authorization denied or pending':'Evidence unavailable; retry through dashboard';data.warnings.push(`${row.id}: ${record.evidenceStatus}.`);}
     if(uploads) {
       uploads=[...new Map(uploads.map(u=>[u.id,u])).values()];evidenceCount+=uploads.length;

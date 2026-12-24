@@ -141,3 +141,21 @@ test('Training evidence improvements preserve the original review export',async(
   assert.ok(handler(original));
   assert.equal(handler(source),handler(original),'The original Excel review export remains unchanged.');
 });
+
+test('collectTrainingExport gets verified details in blocks of 25 and preserves row shape',async()=>{
+ const ids=Array.from({length:26},(_,i)=>'session-'+i),calls=[];
+ const rows=ids.map(id=>row(id));
+ const getDetails=async batch=>{calls.push(batch);return batch.map(id=>({...detail(),session:{...detail().session,id},evidence:[]}));};
+ const result=await collectTrainingExport({rows,request:async()=>{throw Error('unexpected per-row request');},getDetails});
+ assert.equal(result.sessions.length,26);assert.deepEqual(calls.map(b=>b.length),[25,1]);
+ assert.deepEqual(result.sessions.map(s=>s.id),ids);
+});
+
+test('batched evidence authorization preserves per-file failures and never stores signed URLs',async()=>{
+ const d=detail();d.evidence=Array.from({length:26},(_,i)=>({...d.evidence[0],id:'photo-'+i}));
+ const calls=[];
+ const data=await collectTrainingExport({rows:[row()],request:async()=>{throw Error('unexpected request');},getDetails:async()=>[d],authorizeEvidenceBatch:async(id,ids)=>{calls.push(ids);return ids.map(id=>({id,status:id==='photo-0'?403:200,url:id==='photo-0'?null:'https://example.test/signed'}));}});
+ assert.deepEqual(calls.map(b=>b.length),[25,1]);assert.equal(data.sessions[0].evidence[0].access,'Authorization denied or pending');
+ assert.ok(data.sessions[0].evidence.slice(1).every(e=>e.access.startsWith('Authorized')));
+ assert.doesNotMatch(JSON.stringify(data),/example.test/);
+});
