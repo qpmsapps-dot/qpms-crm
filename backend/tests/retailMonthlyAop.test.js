@@ -76,3 +76,17 @@ test('database read stays scoped to authorized stores and requested class and re
  assert.deepEqual(await retailMonthlyAopSource({},stores,'2026-11-30',[november]),[november]);
  await assert.rejects(retailMonthlyAopSource({from(...args){const q=client.from(...args);q.range=async()=>({error:{code:'42501'}});return q}},stores,'2026-12-01',[]),{statusCode:503});
 });
+
+test('monthly AOP batches retain original order, bounded concurrency and all pages',async()=>{
+ const items=Array.from({length:721},(_,i)=>({id:'store-'+i}));
+ let active=0,peak=0,reads=0;
+ const client={from(){let ids;const q={select(){return q},in(_k,v){ids=v;return q},is(){return q},lte(){return q},order(){return q},
+ async range(a,b){reads++;active++;peak=Math.max(peak,active);
+  await new Promise(r=>setTimeout(r,10+(ids[0]==='store-0'?10:0)));
+  const rows=ids.flatMap(id=>Array.from({length:5},(_,i)=>({id:id+'-'+i,retail_store_id:id,effective_from:'2026-12-01',hk_count:i,mepc_count:2})));
+  active--;return {data:rows.slice(a,b+1)};
+ }};return q;}};
+ const rows=await retailMonthlyAopSource(client,items,'2026-12-24',[]);
+ assert.deepEqual(rows.map(r=>r.id),items.flatMap(s=>Array.from({length:5},(_,i)=>s.id+'-'+i)));
+ assert.equal(peak,3);assert.equal(reads,13);
+});

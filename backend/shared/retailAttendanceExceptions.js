@@ -63,13 +63,14 @@ export function classifyAttendanceException(source) {
   return result;
 }
 
-export function summarizeAttendanceExceptions(rows, { from, to, classes = ['HK', 'MEPC'] }) {
+export function summarizeAttendanceExceptions(rows, { from, to, classes = ['HK', 'MEPC'], includeDetails = true }) {
   const dates = [];
   for (let date = from; date <= to;) {
     dates.push(date);
     date = new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
   }
   const seen = new Set(), details = [], groups = {};
+  let flaggedRecords = 0;
   for (const kind of classes) groups[kind] = { missing_checkout: 0, below_9_hours: 0, missing_unavailable: 0, below_unavailable: 0, dates: new Set(), records: 0 };
   for (const row of rows) {
     if (row.superseded_at || row.attendance_date < from || row.attendance_date > to || !groups[row.class]) continue;
@@ -82,7 +83,8 @@ export function summarizeAttendanceExceptions(rows, { from, to, classes = ['HK',
     for (const metric of ['missing_checkout', 'below_9_hours']) if (result[metric]) group[metric]++;
     if (!result.missing_available) group.missing_unavailable++;
     if (!result.below_available) group.below_unavailable++;
-    if (result.missing_checkout || result.below_9_hours || result.issues.length) details.push({ ...row, ...result });
+    if (result.issues.length) flaggedRecords++;
+    if (includeDetails && (result.missing_checkout || result.below_9_hours || result.issues.length)) details.push({ ...row, ...result });
   }
   const categories = Object.fromEntries(Object.entries(groups).map(([kind, group]) => {
     const missing_dates = dates.filter(date => !group.dates.has(date));
@@ -93,5 +95,5 @@ export function summarizeAttendanceExceptions(rows, { from, to, classes = ['HK',
   }));
   const total = key => Object.values(categories).some(g => g[key] === null) ? null : Object.values(categories).reduce((n, g) => n + g[key], 0);
   return { from, to, categories, missing_checkout: total('missing_checkout'), below_9_hours: total('below_9_hours'),
-    flagged_records: details.filter(r => r.issues.length).length, details };
+    flagged_records: flaggedRecords, details };
 }

@@ -247,7 +247,8 @@ export async function retailAttendanceReport(client, profile, input = {}) {
   const trendSource=input.view==='daily'?await data(client.rpc('rpc_retail_attendance_report_source',{...args,p_from:requestedCutoff.slice(0,7)+'-01'})):source;
   const latestUploaded=uploadedAttendanceCutoff(trendSource.attendance,requestedCutoff);
   const cutoff=input.view==='daily'?requestedCutoff:latestUploaded||requestedCutoff;
-  const visibleStores=selected.filter(s=>s.status==='Active'||source.attendance.some(r=>r.retail_store_id===s.id)||source.aop.some(r=>r.retail_store_id===s.id));
+  const activeSourceIds=new Set([...source.attendance.map(r=>r.retail_store_id),...source.aop.map(r=>r.retail_store_id)]);
+  const visibleStores=selected.filter(s=>s.status==='Active'||activeSourceIds.has(s.id));
   const authorizedStates=scope.states||scope.mis?.states||(scope.state?[scope.state]:allStores.map(s=>s.state));
   const aop=await retailMonthlyAopSource(client,visibleStores,requestedCutoff,source.aop);
   const options={stores:visibleStores,allowStateBaseline:!storeId,coverageStores:selected,catalogStores:inventory.stores,authorizedStates,attendance:source.attendance,aop,cutoff,view:input.view||'mtd'};
@@ -294,8 +295,10 @@ export async function retailAttendanceExceptions(client, profile, input = {}) {
   // Defense in depth: never return a foreign row even if an RPC contract drifts.
   if (rows.some(r => !byId.has(r.retail_store_id) || !classes.includes(r.class) || r.attendance_date < from || r.attendance_date > cutoff || r.superseded_at)) throw attendanceError(502, 'Exception source scope mismatch.');
   const withTimes = await hydrateAttendanceExceptionTimes(client, rows);
+  const includeDetails = input.summary_only !== '1';
   return { ...summarizeAttendanceExceptions(withTimes.map(r => ({ ...r, state: reportingState(byId.get(r.retail_store_id).state),
-    source_state: byId.get(r.retail_store_id).state, store_name: byId.get(r.retail_store_id).store_name })), { from, to: cutoff, classes }),
+    source_state: byId.get(r.retail_store_id).state, store_name: byId.get(r.retail_store_id).store_name })), { from, to: cutoff, classes, includeDetails }),
+    ...(!includeDetails ? { details_loaded: false } : {}),
     view: input.view || 'mtd', state, note: 'Counts use uploaded current employee/site/date records, not attendance credits. N/A means missing dates, legacy time fields or invalid times. Known exceptions remain reviewable. Punch/Man Hours disagreements are flagged; recorded valid Man Hours determines Below 9 Hours.' };
 }
 

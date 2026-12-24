@@ -214,3 +214,17 @@ test('50 distinct correction references use one historical batch and preserve ex
  assert.equal(recovered.length,50);assert.ok(recovered.every(a=>classifyAttendanceException(a.time_source).missing_checkout));
  assert.ok(active.every(a=>a.time_source===null));
 });
+
+test('summary-only exception report retains identical counts and authorized scope without employee details', async () => {
+  const fixture=clientFixture();
+  const missing={...row,time_source:times('09:00:00','','0:00:00')};
+  const inconsistent={...row,employee_code:'0002',time_source:times('09:00:00','19:00:00','8:00:00')};
+  fixture.rpc=async()=>({data:[missing,inconsistent,{...missing,superseded_at:'unused'}].slice(0,2)});
+  const params={cutoff:row.attendance_date,view:'daily',state:'TN'};
+  const full=await retailAttendanceExceptions(fixture,admin,params);
+  const summary=await retailAttendanceExceptions(fixture,admin,{...params,summary_only:'1'});
+  assert.equal(full.details.length,2);
+  assert.equal(full.flagged_records,1);
+  assert.deepEqual(summary,{...full,details:[],details_loaded:false});
+  await assert.rejects(retailAttendanceExceptions(fixture,admin,{...params,state:'AP-1',summary_only:'1'}),e=>e.statusCode===502);
+});
