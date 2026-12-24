@@ -35,6 +35,15 @@ function SummaryTable({ rows, total, onState, report }) {
     </tr>)}</tbody></table></div>;
 }
 
+// Mount the expensive full reconciliation snapshot only when the Admin opens it.
+function AdminReconciliation() {
+  const [open, setOpen] = useState(false);
+  return <details className="rr-attendance-technical" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Admin · AOP and source reconciliation</summary>
+    {open && <RetailResponsibilityPanel/>}
+  </details>;
+}
+
 function UploadDialog({ onClose, onImported, fallbackFocusRef }) {
   const [file, setFile] = useState(null); const [preview, setPreview] = useState(null); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(''); const [replace, setReplace] = useState(false); const [reason, setReason] = useState('');
@@ -100,16 +109,27 @@ export default function RetailAttendance({mepcMis=false,centralMis=false}) {
   const location = useLocation();
   const [entryScope] = useState(() => readRetailNavigation(location.state, 'attendance', today));
   const [cutoff, setCutoff] = useState(entryScope?.to || ''); const [view, setView] = useState('mtd'); const [state, setState] = useState((hkMis && entryScope?.hkGeographicState) || entryScope?.state || '');
-  const [report, setReport] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [refresh, setRefresh] = useState(0);
+  const [loadedReport, setReport] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [refresh, setRefresh] = useState(0);
+  const requestKey = JSON.stringify([cutoff, view, state, refresh, hkMis, mepcMis, centralMis, user?.profileId || user?.id]);
+  // Unmount dependent results immediately on scope/refresh change, before the
+  // next effect runs. Otherwise the old exception panel can issue a second request.
+  const report = loadedReport?.key === requestKey ? loadedReport.data : null;
   const [upload, setUpload] = useState(false); const [drill, setDrill] = useState(null); const [employeeStore, setEmployeeStore] = useState(null); const [employees, setEmployees] = useState([]); const [employeeDate, setEmployeeDate] = useState(today); const [employeePage, setEmployeePage] = useState(0); const [employeeBusy, setEmployeeBusy] = useState(false); const [employeeError, setEmployeeError] = useState('');
   useEffect(() => {
     // Reset server-request state on filter changes; cleanup prevents stale responses.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     let live = true; setBusy(true); setError(''); setReport(null); setDrill(null); setEmployeeStore(null);
     const summary=centralMis?retailAttendanceApi.centralSummary:mepcMis?retailAttendanceApi.mepcStandardSummary:hkMis?retailAttendanceApi.hkStandardSummary:retailAttendanceApi.summary;
-    summary({ cutoff: cutoff || undefined, view, state }).then(r => { if (live) { setReport(r.report); if (!cutoff) setCutoff(r.report.requested_cutoff || r.report.cutoff); } }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
-    return () => { live = false; };
-  }, [cutoff, view, state, refresh,hkMis,mepcMis,centralMis]);
+    const controller = new AbortController();
+    // Defer dispatch one tick so a superseded effect (including dev StrictMode)
+    // cannot start a duplicate request. Blank cutoff uses the server default.
+    const timer = setTimeout(() => {
+      summary({ cutoff: cutoff || undefined, view, state }, { signal: controller.signal }).then(r => {
+        if (live) setReport({key: requestKey, data: r.report});
+      }).catch(e => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
+    }, 0);
+    return () => { live = false; clearTimeout(timer); controller.abort(); };
+  }, [requestKey, cutoff, view, state, refresh,hkMis,mepcMis,centralMis]);
   useEffect(() => {
     if (!employeeStore||hkMis) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -127,7 +147,8 @@ export default function RetailAttendance({mepcMis=false,centralMis=false}) {
   const aop = attendanceAopCoverage(report);
   const temporaryStateAop = report?.state_aop_source === 'nov_2026_central_mis_temporary';
   const states = report?.available_states?.length ? report.available_states : isPlatformAdmin(user)?STATE_OPTIONS:[];
-  const effectiveCutoff = report?.cutoff || cutoff;
+  const displayedCutoff = cutoff || report?.requested_cutoff || report?.cutoff || today;
+  const effectiveCutoff = report?.cutoff || displayedCutoff;
   const period = view === 'daily' ? effectiveCutoff : `${effectiveCutoff.slice(0,7)}-01 to ${effectiveCutoff}`;
   return <div className="retail-report retail-attendance-workspace rr-attendance-page text-slate-800">{entryScope?.store&&<p role="status">Dashboard period and state applied. This Attendance endpoint does not support a store filter; use the store summary for drill-down.</p>}
     <header className="rr-attendance-page-header">
@@ -135,7 +156,7 @@ export default function RetailAttendance({mepcMis=false,centralMis=false}) {
         <p>{mepcMis?'MEPC':hkMis?'HK':'HK & MEPC'} · Digital attendance and AOP performance</p></div>
       <div className="rr-attendance-page-controls">
         <label className="rr-attendance-control"><CalendarDays size={15}/><input aria-label="Month and year"
-         type="month" max={today.slice(0,7)} value={cutoff.slice(0,7)} onChange={e=>selectMonth(e.target.value)}/></label>
+         type="month" max={today.slice(0,7)} value={displayedCutoff.slice(0,7)} onChange={e=>selectMonth(e.target.value)}/></label>
         {report?.can_upload&&<button ref={setUploadButtonRef} type="button" className="rr-attendance-control rr-attendance-upload"
          onClick={()=>setUpload(true)}><Upload size={15}/>Upload Day Attendance</button>}
       </div>
@@ -147,7 +168,7 @@ export default function RetailAttendance({mepcMis=false,centralMis=false}) {
           onClick={()=>setView(value)}>{label}</button>)}
       </div>
       <label className="rr-attendance-control"><span className="rr-attendance-filter-title">Cutoff</span>
-        <input aria-label="Attendance cutoff date" type="date" value={cutoff} max={today}
+        <input aria-label="Attendance cutoff date" type="date" value={displayedCutoff} max={today}
          onChange={e=>{if(e.target.value)setCutoff(e.target.value);}}/></label>
       {states.length>1?
        <label className="rr-attendance-control"><span className="rr-attendance-filter-title">State</span>
@@ -164,7 +185,7 @@ export default function RetailAttendance({mepcMis=false,centralMis=false}) {
     {error&&<div role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-800">
       {error}<button className={`${button} ml-3`} onClick={()=>setRefresh(n=>n+1)}>Retry</button></div>}
     {report&&<>
-      <p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || cutoff}<br/>Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p>
+      <p className="text-xs text-slate-500">Selected reporting date: {report.requested_cutoff || displayedCutoff}<br/>Attendance updated through: {report.attendance_cutoff || 'No uploads for the selected month'}</p>
       {report.state_aop_source==='nov_2026_central_mis_carry_forward'&&<p className="text-xs text-slate-500">{report.aop_scope_note}</p>}
       <RetailAttendanceTrend report={report}/>
       <RetailAttendanceKpis report={report}/>
@@ -184,10 +205,8 @@ export default function RetailAttendance({mepcMis=false,centralMis=false}) {
         <p>Unique attended employees: {number(report.employee_counts?.unique_employees)} · Attended employee-days: {number(report.employee_counts?.employee_days)}.
          {!mepcMis&&<>HK replacement mapping: {report.replacement_mapping_status||'Unavailable'}.</> }</p>
       </details>
-      {isPlatformAdmin(user)&&<details className="rr-attendance-technical">
-       <summary>Admin · AOP and source reconciliation</summary><RetailResponsibilityPanel/>
-      </details>}
-      {drill && <section className="rounded-xl border p-4"><div className="flex justify-between"><h3 className="font-semibold">{drill} — Stores</h3><button className={button} onClick={()=>{setDrill(null);setEmployeeStore(null);}}>Close</button></div><div className="my-3 flex flex-wrap gap-2">{report.stores.filter(s=>s.state===drill).map(store=><button disabled={hkMis} className={button} key={store.id} onClick={()=>{setEmployeeStore(store);setEmployeeDate(cutoff);setEmployeePage(0);}}>{store.store_code} · {store.store_name}</button>)}</div><SummaryTable report={report} rows={report.stores.filter(s=>s.state===drill).map(s=>({...s,state:s.store_code}))} total={{...report.states.find(s=>s.state===drill),state:`${drill} Total`}}/>
+      {isPlatformAdmin(user)&&<AdminReconciliation/>}
+      {drill && <section className="rounded-xl border p-4"><div className="flex justify-between"><h3 className="font-semibold">{drill} — Stores</h3><button className={button} onClick={()=>{setDrill(null);setEmployeeStore(null);}}>Close</button></div><div className="my-3 flex flex-wrap gap-2">{report.stores.filter(s=>s.state===drill).map(store=><button disabled={hkMis} className={button} key={store.id} onClick={()=>{setEmployeeStore(store);setEmployeeDate(displayedCutoff);setEmployeePage(0);}}>{store.store_code} · {store.store_name}</button>)}</div><SummaryTable report={report} rows={report.stores.filter(s=>s.state===drill).map(s=>({...s,state:s.store_code}))} total={{...report.states.find(s=>s.state===drill),state:`${drill} Total`}}/>
         {!hkMis&&employeeStore && <div className="mt-4 space-y-3 border-t pt-4"><h4 className="font-semibold">{employeeStore.store_code} — {employeeStore.store_name}: employee attendance</h4><input aria-label="Employee attendance date" type="date" value={employeeDate} max={today} onChange={e=>{setEmployeeDate(e.target.value);setEmployeePage(0);}} className="rounded border p-2 text-xs"/>
           {employeeBusy ? <p role="status">Loading employee attendance…</p> : employeeError ? <p role="alert">{employeeError}</p> : <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{['Employee Code','Employee Name','Store Code','Class','Attendance Date','Original Status','Credit'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{employees.slice(0,100).map(row=><tr key={row.employee_code} className="border-t">{[row.employee_code,row.employee_name,row.store_code_snapshot,attendanceClassLabel(row),row.attendance_date,row.original_status,row.credit].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table>{!employees.length && <p>No uploaded records for this store/date. This does not establish absence.</p>}</div>}
           <button className={button} disabled={!employeePage || employeeBusy} onClick={()=>setEmployeePage(n=>n-1)}>Previous</button><button className={`${button} ml-2`} disabled={employees.length<=100 || employeeBusy} onClick={()=>setEmployeePage(n=>n+1)}>Next</button>
