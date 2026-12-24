@@ -27,7 +27,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
   router.use(requireAuth);
   router.use((request, response, next) => {
     if (isRetailHkTrainingReader(request.profile) && (!['GET', 'HEAD'].includes(request.method)
-        || !/^\/sessions(?:\/[^/]+(?:\/evidence\/[^/]+\/view-url)?)?\/?$/.test(request.path))) {
+        || !/^\/sessions(?:\/[^/]+(?:\/evidence\/(?:[^/]+\/view-url|batch-view))?)?\/?$/.test(request.path))) {
       return response.status(403).json({ ok: false, code: 'training_read_only', message: 'HK MIS Training access is read-only.' });
     }
     return next();
@@ -74,6 +74,10 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
     sessions: await service.listTrainingSessions(client, request.profile, request.query || {}),
   })));
 
+  router.get('/sessions/batch', route('get_sessions_batch', async (request, client) => ({
+    sessions: await service.getTrainingSessionsForExport(client, request.profile, typeof request.query.ids === 'string' ? request.query.ids.split(',') : []),
+  })));
+
   router.get('/sessions/:id', route('get_session', async (request, client) => ({
     ...(await service.getTrainingSession(client, request.profile, request.params.id)),
   })));
@@ -108,6 +112,10 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
 
   router.delete('/sessions/:id/evidence/:evidenceId', route('evidence_delete', async (request, client) => ({
     evidence: await evidenceService.deleteTrainingEvidence(client, request.profile, request.params.id, request.params.evidenceId),
+  })));
+
+  router.get('/sessions/:id/evidence/batch-view', route('evidence_batch_view_urls', async (request, client) => ({
+    views: await evidenceService.createTrainingEvidenceViewUrls(client, request.profile, request.params.id, typeof request.query.ids === 'string' ? request.query.ids.split(',') : []),
   })));
 
   router.get('/sessions/:id/evidence/:evidenceId/view-url', route('evidence_view_url', async (request, client) => ({

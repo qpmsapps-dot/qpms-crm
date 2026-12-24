@@ -1,8 +1,9 @@
+import {batchSignedUrls} from './batchSignedUrls.js';
 import { assertRetailMis, retailMisState } from '../shared/retailMisAccess.js';
 import { cleaningReport } from '../shared/retailModuleReports.js';
-import { moduleReportRange } from './retailModuleReportService.js';
+import { moduleReportRange,cleaningBatchIds } from './retailModuleReportService.js';
 import { misRpc } from './retailMisService.js';
-import { boundedCleaningReads, signVerifiedFoCleaningSource } from './retailCleaningFoLinkService.js';
+import { boundedCleaningReads, linkedFoCleaningSources, signVerifiedFoCleaningSource } from './retailCleaningFoLinkService.js';
 
 const fail = (statusCode,message) => Object.assign(Error(message),{statusCode});
 const cleanCode = value => String(value||'').trim().toUpperCase();
@@ -32,7 +33,7 @@ async function reportSource(client,profile,access,input) {
   return {range,stores,inScope,schedules,submissions};
 }
 
-async function clientEvidenceMetadata(client,ids) {
+async function clientEvidenceMetadata(client,ids,{enforceSingleLimit=true}={}) {
   if(ids.length>2500)throw fail(413,'Narrow the Deep Cleaning reporting range.');
   const rows=[];
   for(let start=0;start<ids.length;start+=30){
@@ -42,7 +43,7 @@ async function clientEvidenceMetadata(client,ids) {
         .in('submission_id',ids.slice(start,start+30)).eq('upload_status','uploaded').order('id').range(page,page+evidencePageSize-1);
       if(error||!Array.isArray(data))throw fail(503,'Authorized cleaning evidence could not be read.');
       rows.push(...data);
-      if(rows.length>8000||ids.length===1&&rows.length>100)throw fail(413,'Narrow the Deep Cleaning reporting range.');
+      if(rows.length>8000||enforceSingleLimit&&ids.length===1&&rows.length>100)throw fail(413,'Narrow the Deep Cleaning reporting range.');
       if(data.length<evidencePageSize)break;
     }
   }
@@ -83,7 +84,7 @@ export async function retailHkCleaningReport(client,profile,access,input={}){
   const images=meta.map(row=>({submission_id:row.submission_id,photo_type:row.upload_type,uploaded:true}));
   const legacy=source.schedules.filter(s=>s.metadata?.retail_fo_completion?.source_id);
   if(legacy.length>1000)throw fail(413,'Narrow the Deep Cleaning reporting range.');
-  for(const row of await boundedCleaningReads(legacy,s=>verifiedLegacy(client,profile,s))){
+  for(const row of await linkedFoCleaningSources(client,profile,legacy,{mis:true,fallback:s=>verifiedLegacy(client,profile,s)})){
     if(!row)continue;
     const {uploads,...submission}=row;
     source.submissions.push(submission);
@@ -94,23 +95,56 @@ export async function retailHkCleaningReport(client,profile,access,input={}){
 
 export async function retailHkCleaningEvidence(client,profile,access,id,input={}){
   const source=await reportSource(client,profile,access,input);
+  return cleaningEvidenceForSource(client,profile,id,source);
+}
+async function cleaningEvidenceForSource(client,profile,id,source,prefetched=null){
   if(String(id).startsWith('fo:')){
     const schedule=source.schedules.find(s=>'fo:'+s.metadata?.retail_fo_completion?.source_id===id);
     if(!schedule)throw fail(403,'Submission is outside the authorized Deep Cleaning report scope.');
     return signVerifiedFoCleaningSource(client,await verifiedLegacy(client,profile,schedule),120);
   }
-  await addManualLinked(client,source);
+  if(prefetched===null)await addManualLinked(client,source);
   const submission=source.submissions.find(r=>r.id===id);
   if(!submission)throw fail(403,'Submission is outside the authorized Deep Cleaning report scope.');
-  const files=await clientEvidenceMetadata(client,[id]);
+  const files=prefetched??await clientEvidenceMetadata(client,[id]);
   if(files.length>100)throw fail(413,'This submission exceeds the evidence viewing limit.');
-  return boundedCleaningReads(files.filter(f=>f.submission_id===id&&acceptableMimes.has(f.mime_type)),async file=>{
-    // The SQL independently rechecks canonical store, assignment, record and evidence ID,
-    // verified storage bucket, object existence and dedicated path before signing.
-    const key=await misRpc(client,'rpc_retail_mis_existing_evidence',{p_actor:profile.id,p_module:'cleaning',p_record:id,p_evidence:file.id});
-    if(key?.bucket!==cleanBucket||typeof key.path!=='string'||!key.path.startsWith('deep-cleaning/reliance-retail/'))throw fail(403,'Private evidence reference is invalid.');
-    const result=await client.storage.from(cleanBucket).createSignedUrl(key.path,120);
-    if(result.error||!result.data?.signedUrl?.startsWith('https://'))throw fail(503,'Authorized evidence is unavailable.');
-    return {id:file.id,type:file.upload_type,name:file.original_filename,mime_type:file.mime_type,uploaded_at:file.uploaded_at,url:result.data.signedUrl};
+  const selected=files.filter(f=>f.submission_id===id&&acceptableMimes.has(f.mime_type));
+  if(!selected.length)return [];
+  // Existing per-file RPC remains the compatibility fallback when the
+  // equivalent service-only set-based reader has not been installed.
+  const native=await client.rpc('rpc_retail_mis_cleaning_evidence_batch_v1',{p_actor:profile.id,p_record:id,p_evidence_ids:selected.map(f=>f.id)});
+  let keys;
+  if(!native.error){
+    if(!Array.isArray(native.data)||native.data.length!==selected.length||native.data.some((key,index)=>key.id!==selected[index].id))throw fail(503,'Authorized evidence is incomplete.');
+    keys=native.data;
+  }else if(['PGRST202','42883'].includes(native.error.code)){
+    keys=await boundedCleaningReads(selected,file=>misRpc(client,'rpc_retail_mis_existing_evidence',{p_actor:profile.id,p_module:'cleaning',p_record:id,p_evidence:file.id}));
+  }else throw fail(native.error.code==='42501'?403:503,'Authorized evidence is unavailable.');
+  for(const key of keys)if(key?.bucket!==cleanBucket||typeof key.path!=='string'||!key.path.startsWith('deep-cleaning/reliance-retail/'))throw fail(403,'Private evidence reference is invalid.');
+  const signed=await batchSignedUrls(client,keys.map(key=>({bucket:key.bucket,path:key.path})),120);
+  return selected.map((file,index)=>{
+    if(signed[index].error||!signed[index].signedUrl?.startsWith('https://'))throw fail(503,'Authorized evidence is unavailable.');
+    return {id:file.id,type:file.upload_type,name:file.original_filename,mime_type:file.mime_type,uploaded_at:file.uploaded_at,url:signed[index].signedUrl};
   });
+}
+
+export async function retailHkCleaningEvidenceBatch(client,profile,access,ids,input={}){
+  cleaningBatchIds(ids);
+  const source=await reportSource(client,profile,access,input);
+  await addManualLinked(client,source);
+  const ordinary=ids.filter(id=>!id.startsWith('fo:')&&source.submissions.some(row=>row.id===id));
+  const grouped=new Map(ordinary.map(id=>[id,[]]));
+  for(const row of await clientEvidenceMetadata(client,ordinary,{enforceSingleLimit:false})){
+    const files=grouped.get(row.submission_id);
+    if(!files)throw fail(503,'Unexpected evidence identity.');
+    files.push(row);
+  }
+  const results=[];
+  for(const id of ids){
+    // A missing record cannot trigger an unrestricted lookup.
+    if(!id.startsWith('fo:')&&!grouped.has(id)){results.push({id,status:403});continue;}
+    try{results.push({id,status:200,uploads:await cleaningEvidenceForSource(client,profile,id,source,grouped.get(id)??null)});}
+    catch(e){results.push({id,status:e.statusCode||503});}
+  }
+  return results;
 }

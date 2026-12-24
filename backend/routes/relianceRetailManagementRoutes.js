@@ -6,7 +6,7 @@ import {isRetailLeadership,isRetailBranchHead} from '../shared/retailSouthHeadAc
 import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import {createRetailOperationsRouter} from './retailOperationsRoutes.js';
-import {retailCleaningReport,retailCleaningEvidence,retailCompletedTraining,retailModuleDashboard} from '../services/retailModuleReportService.js';
+import {retailCleaningReport,retailCleaningEvidence,retailCleaningEvidenceBatch,retailCompletedTraining,retailModuleDashboard} from '../services/retailModuleReportService.js';
 import {retailIfmsHistoryRows} from '../services/retailIfmsHistoryService.js';
 import {linkFoCleaning} from '../services/retailCleaningFoLinkService.js';
 import {createInitialRetailWriteGate,isInitialRetailAdmin} from '../services/retailInitialAdminAccess.js';
@@ -72,6 +72,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   router.get('/module-reports/ifms-history',async(req,res)=>{try{res.json({ok:true,report:await retailIfmsHistoryRows(getClient(),req.profile,req.query)});}catch(e){sendError(res,e);}});
   router.get('/module-reports/training',async(req,res)=>{try{res.json({ok:true,report:await retailCompletedTraining(getClient(),req.profile,req.query)});}catch(e){sendError(res,e);}});
   router.get('/module-reports/deep-cleaning',async(req,res)=>{try{res.json({ok:true,report:await retailCleaningReport(getClient(),req.profile,req.query)});}catch(e){sendError(res,e);}});
+  router.get('/module-reports/deep-cleaning/evidence-batch',async(req,res)=>{try{res.json({ok:true,records:await retailCleaningEvidenceBatch(getClient(),req.profile,typeof req.query.ids==='string'?req.query.ids.split(','):[],req.query)});}catch(e){sendError(res,e);}});
   router.get('/module-reports/deep-cleaning/:id/evidence',async(req,res)=>{try{res.json({ok:true,uploads:await retailCleaningEvidence(getClient(),req.profile,req.params.id,req.query)});}catch(e){sendError(res,e);}});
   router.use('/fo-self',createRetailFoSelfRouter({getClient}));
   router.use('/service-trackers',createRetailServiceTrackerRouter({getClient}));

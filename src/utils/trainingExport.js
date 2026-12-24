@@ -48,21 +48,37 @@ function normalizeSession(detail,row,snapshot,evidenceReference) {
     status:session.status,submittedAt:session.submitted_at,attendeeCount,attendees:attendees||[],topics,
     evidence:evidence.map(e=>({id:e.id,topicId:e.training_session_topic_id,type:e.evidence_type,fileName:e.file_name,mime:e.mime_type,size:e.file_size,access:'Not requested',reference:evidenceReference(session.id,e.id)}))};
 }
-export async function collectTrainingExport({rows,snapshot,request,photos=false,readPhoto=readTrainingSlidePhoto,onProgress=()=>{},getDetail,authorizeEvidence,evidenceReference=(id,item)=>`/api/training/sessions/${encodeURIComponent(id)}/evidence/${encodeURIComponent(item)}/view-url`}) {
+export async function collectTrainingExport({rows,snapshot,request,photos=false,readPhoto=readTrainingSlidePhoto,onProgress=()=>{},getDetail,getDetails,authorizeEvidence,authorizeEvidenceBatch,evidenceReference=(id,item)=>`/api/training/sessions/${encodeURIComponent(id)}/evidence/${encodeURIComponent(item)}/view-url`}) {
   const unique=[...new Map(rows.filter(r=>r.source_kind!=='IFMS_EXCEL').map(r=>[r.id,r])).values()];
   if(unique.length>EXPORT_LIMITS.sessions) throw Error(`More than ${EXPORT_LIMITS.sessions} sessions selected. Narrow the month or filters; no records were exported.`);
   const result={sessions:[],historical:rows.filter(r=>r.source_kind==='IFMS_EXCEL'),warnings:[]};
   let evidenceCount=0,photoCount=0,photoBytes=0;
+  let detailBatch=[];
   for(const [index,row] of unique.entries()) {
     onProgress(`Loading session ${index+1} of ${unique.length}`);
     // Session authorization failures abort the export rather than silently omit sessions.
-    const detail=getDetail?await getDetail(row.id):(await request({url:`/api/training/sessions/${encodeURIComponent(row.id)}`})).data;
+    if(getDetails&&index%25===0){
+      detailBatch=await getDetails(unique.slice(index,index+25).map(r=>r.id));
+      if(!Array.isArray(detailBatch)||detailBatch.length!==Math.min(25,unique.length-index))throw Error('Training session batch is incomplete. Export cancelled.');
+    }
+    const detail=getDetails?detailBatch[index%25]:getDetail?await getDetail(row.id):(await request({url:`/api/training/sessions/${encodeURIComponent(row.id)}`})).data;
     const session=normalizeSession(detail,row,snapshot,evidenceReference);
     evidenceCount+=session.evidence.length;
     if(evidenceCount>EXPORT_LIMITS.evidence) throw Error('Too many evidence references. Narrow the selection; no export was downloaded.');
-    for(const evidence of session.evidence) {
+    let evidenceBatch=[],evidenceBatchError=null;
+    for(const [evidenceIndex,evidence] of session.evidence.entries()) {
+      if(authorizeEvidenceBatch&&evidenceIndex%25===0){
+        evidenceBatchError=null;const ids=session.evidence.slice(evidenceIndex,evidenceIndex+25).map(e=>e.id);
+        try{
+          evidenceBatch=await authorizeEvidenceBatch(session.id,ids);
+          if(!Array.isArray(evidenceBatch)||evidenceBatch.length!==ids.length||evidenceBatch.some((v,i)=>v.id!==ids[i]))throw Error('Invalid evidence batch response');
+        }catch(error){evidenceBatchError=error;}
+      }
       try {
-        const url=authorizeEvidence?await authorizeEvidence(session.id,evidence.id):(await request({url:evidence.reference})).data?.view?.url;
+        if(evidenceBatchError)throw evidenceBatchError;
+        const view=authorizeEvidenceBatch?evidenceBatch[evidenceIndex%25]:null;
+        if(view&&view.status!==200)throw Object.assign(Error('Evidence unavailable'),{response:{status:view.status}});
+        const url=authorizeEvidenceBatch?view.url:authorizeEvidence?await authorizeEvidence(session.id,evidence.id):(await request({url:evidence.reference})).data?.view?.url;
         if(!url||new URL(url).protocol!=='https:') throw Error('unavailable');
         evidence.access='Authorized at export; reopen through dashboard';
         if(photos&&['image/jpeg','image/png'].includes(evidence.mime)) {

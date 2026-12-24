@@ -1,3 +1,4 @@
+import {batchSignedUrls} from './batchSignedUrls.js';
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 export async function reportRead(operation,work){
  const start=performance.now();
@@ -17,6 +18,28 @@ export async function boundedCleaningReads(rows,work){
 export async function linkedFoCleaningSource(client,profile,scheduleId){
  const {data,error}=await client.rpc('rpc_retail_cleaning_link_source',{p_actor:profile.id,p_schedule:scheduleId});
  if(error){if(error.code==='42501')throw Object.assign(fail(403,'Outside authorized cleaning scope.'),{code:error.code});throw Object.assign(fail(503,'Verified FO completion evidence is unavailable.'),{code:error.code});}return data;
+}
+// Collection read: preserve the exact single-source verifier as fallback
+// only until the service-only set-based proposal is installed.
+export async function linkedFoCleaningSources(client,profile,schedules,{mis=false,fallback= s=>linkedFoCleaningSource(client,profile,s.id)}={}){
+ if(!schedules.length)return [];
+ const result=[];
+ for(let offset=0;offset<schedules.length;offset+=50){
+  const batch=schedules.slice(offset,offset+50);
+  const {data,error}=await client.rpc('rpc_retail_cleaning_link_sources_n1_v1',{p_actor:profile.id,p_schedules:batch.map(s=>s.id),p_mis:mis});
+  if(error){
+   if(['PGRST202','42883'].includes(error.code)&&offset===0)return boundedCleaningReads(schedules,fallback);
+   throw Object.assign(fail(error.code==='42501'?403:503,'Verified FO completion evidence is unavailable.'),{code:error.code});
+  }
+  if(!Array.isArray(data)||data.length!==batch.length)throw fail(503,'Verified FO completion evidence is incomplete.');
+  for(const [index,source] of data.entries()){
+   const schedule=batch[index],sourceId=schedule.metadata?.retail_fo_completion?.source_id;
+   if(sourceId&&(!source||source.id!=='fo:'+sourceId||source.schedule_id!==schedule.id||source.retail_store_id!==schedule.retail_store_id)||!sourceId&&source!==null)
+    throw fail(403,'The linked submission is outside your assigned report scope.');
+   result.push(source);
+  }
+ }
+ return result;
 }
 export async function linkFoCleaning(client,profile,scheduleId,input){
  if(!['ADMIN','QPMSADMIN'].includes(String(profile.role||'').toUpperCase().replace(/[^A-Z0-9]/g,''))||profile.is_active!==true)throw fail(403,'Existing active Admin required to confirm linkage.');
@@ -52,5 +75,6 @@ export async function signVerifiedFoCleaningSource(client,source,expires=600){
   const size=Number(object?.size??object?.metadata?.size??object?.metadata?.contentLength);
   if(!object||!Number.isFinite(size)||size!==Number(row.file_size))throw fail(409,'Stored evidence is missing or its size no longer matches.');
  });
- return boundedCleaningReads(uploads,async row=>{const path=row.file_url.slice(bucket.length+1),signed=await client.storage.from(bucket).createSignedUrl(path,expires);if(signed.error)throw signed.error;return {id:row.id,type:row.upload_role==='deep_cleaning_before'?'before':'after',name:row.file_name,mime_type:row.file_type,url:signed.data.signedUrl};});
+ const signed=await batchSignedUrls(client,uploads.map(row=>({bucket,path:row.file_url.slice(bucket.length+1)})),expires);
+ return uploads.map((row,index)=>{if(signed[index].error)throw signed[index].error;return {id:row.id,type:row.upload_role==='deep_cleaning_before'?'before':'after',name:row.file_name,mime_type:row.file_type,url:signed[index].signedUrl};});
 }

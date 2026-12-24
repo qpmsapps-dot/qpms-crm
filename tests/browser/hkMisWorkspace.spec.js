@@ -73,10 +73,15 @@ async function seed(page, states = ['TN']) {
       if(state&&!states.includes(state))return route.fulfill({status:403,json:{message:'Outside assigned state.'}});
       return route.fulfill({json:{result:{...training,from,to,category:'hk',read_only:true,stores:[permittedStore]}}});
     }
-    if(url.pathname.endsWith('/mis/hk-training/sessions/training-tn-1'))return route.fulfill({json:{result:{
+    const trainingDetail={
       session:{id:'training-tn-1',training_date:today,status:'submitted',trainer_name_snapshot:'Trainer'},
       store:permittedStore,category:{code:'hk'},topics:[],attendees:[],evidence:[],
-    }}});
+    };
+    if(url.pathname.endsWith('/mis/hk-training/sessions/batch')) {
+      if(url.searchParams.get('ids')!=='training-tn-1')return route.fulfill({status:403,json:{message:'Outside assigned scope.'}});
+      return route.fulfill({json:{result:[trainingDetail]}});
+    }
+    if(url.pathname.endsWith('/mis/hk-training/sessions/training-tn-1'))return route.fulfill({json:{result:trainingDetail}});
     if (url.pathname.endsWith('/mis/report/cleaning')) return route.fulfill({
       status: states.includes(url.searchParams.get('state')) ? 200 : 403,
       json: states.includes(url.searchParams.get('state')) ? { result: cleaning } : { message: 'Outside assigned state.' },
@@ -146,6 +151,7 @@ test('HK MIS state-only Excel and PPT reports retain the permitted store and nev
   // This Training fixture has no photos: never produce a text-only deck.
   await page.getByRole('button', { name: 'Export PowerPoint — Monthly' }).click();
   await expect(page.getByRole('alert').filter({hasText:'No training photos could be included'})).toBeVisible();
+  expect(requests.some(x=>x.path.endsWith('/mis/hk-training/sessions/batch')&&x.method==='GET')).toBe(true);
   await page.goto('/reliance-retail/mis/cleaning');
   await expect(page.getByRole('heading', { name: 'Deep Cleaning', exact: true, level: 1 })).toBeVisible();
   await page.getByLabel('Cleaning state').selectOption('TN');

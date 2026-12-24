@@ -209,6 +209,27 @@ export async function resolveTrainingReadScope(client, profile) {
   return { profiles, hierarchy, employeeCodes: codes };
 }
 
+function assertTrainingClient(session) {
+  if (session.access_client_id !== RELIANCE_TRAINING_CLIENT_ID || session.access_client_code !== RELIANCE_TRAINING_CLIENT_CODE) {
+    throw trainingError(403, 'cross_business_forbidden', 'Training session is outside Reliance Retail scope.');
+  }
+}
+function trainingCreator(envelope) {
+  return cleanTrainingText(envelope.employee_code || envelope.fo_user_id).toUpperCase();
+}
+function assertTrainingState(profile,session,retailScope,editable=false) {
+  // Same global Admin reporting exception as the original single detail.
+  const globalAdminReportRead=!editable&&['ADMIN','QPMSADMIN'].includes(canonicalTrainingRole(profile.role))&&['submitted','completed'].includes(session.status);
+  if(!retailScope&&!globalAdminReportRead&&!stateMatches(profile,session.state_snapshot))
+    throw trainingError(403,'cross_state_forbidden','Training session is outside your state scope.');
+}
+function assertTrainingHierarchy(scope,creator){
+  if(!scope.employeeCodes.has(creator))throw trainingError(403,'session_read_forbidden','Training session is outside your hierarchy scope.');
+}
+function assertTrainingStore(session,store){
+  if(!store)throw trainingError(404,'store_not_found','Training store was not found.');
+  if(!session.retail_store_id&&!isRelianceRetailStore(store))throw trainingError(403,'non_reliance_store','Training store is not Reliance Retail.');
+}
 export async function loadAuthorizedTrainingSession(client, profile, sessionId, { editable = false } = {}) {
   if (editable) profile = await resolveTrainingMutationProfile(client, profile);
   assertTrainingActor(profile, { mutation: editable });
@@ -227,11 +248,9 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
     'session_not_found',
     'Training envelope was not found.',
   );
-  if (session.access_client_id !== RELIANCE_TRAINING_CLIENT_ID || session.access_client_code !== RELIANCE_TRAINING_CLIENT_CODE) {
-    throw trainingError(403, 'cross_business_forbidden', 'Training session is outside Reliance Retail scope.');
-  }
+  assertTrainingClient(session);
   const self = trainingEmployeeCode(profile);
-  const creator = cleanTrainingText(envelope.employee_code || envelope.fo_user_id).toUpperCase();
+  const creator = trainingCreator(envelope);
   if (editable) {
     const category = await one(client.from('training_categories').select('*').eq('id', session.category_id), 'category_not_found', 'Training category was not found.');
     assertTrainingCategory(profile, category.code);
@@ -242,18 +261,9 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
     });
   } else if (retailScope || creator !== self) {
     const scope = await resolveTrainingReadScope(client, profile);
-    if (!scope.employeeCodes.has(creator)) {
-      throw trainingError(403, 'session_read_forbidden', 'Training session is outside your hierarchy scope.');
-    }
+    assertTrainingHierarchy(scope,creator);
   }
-  // Match the all-state Retail report for authenticated platform admins reading
-  // completed sessions. Keep hierarchy, client, store, draft and mutation checks.
-  const globalAdminReportRead = !editable
-    && ['ADMIN', 'QPMSADMIN'].includes(canonicalTrainingRole(profile.role))
-    && ['submitted', 'completed'].includes(session.status);
-  if (!retailScope && !globalAdminReportRead && !stateMatches(profile, session.state_snapshot)) {
-    throw trainingError(403, 'cross_state_forbidden', 'Training session is outside your state scope.');
-  }
+  assertTrainingState(profile,session,retailScope,editable);
   const store = await one(
     client.from(session.retail_store_id ? 'reliance_retail_store_master' : 'store_master')
       .select('*')
@@ -261,10 +271,50 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
     'store_not_found',
     'Training store was not found.',
   );
-  if (!session.retail_store_id && !isRelianceRetailStore(store)) {
-    throw trainingError(403, 'non_reliance_store', 'Training store is not Reliance Retail.');
-  }
+  assertTrainingStore(session,store);
   return { session, envelope, store };
+}
+
+// Read-only submitted/completed batch for exports. All contexts are authorized
+// before the caller reads any child table. Same hierarchy/state/client checks,
+// no mutations, and no global permission cache.
+export async function loadAuthorizedTrainingExportSessions(client,profile,ids){
+ assertTrainingActor(profile);
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ if(!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!uuid.test(id)))
+  throw trainingError(400,'invalid_session_batch','Select 1 to 25 distinct Training sessions.');
+ const retailScope=await resolveRetailLeadershipTrainingScope(client,profile)||await resolveRetailHkTrainingScope(client,profile);
+ let query=client.from('training_sessions').select('*').in('id',ids);
+ if(retailScope)query=applyRetailTrainingStoreScope(query,retailScope).eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
+ const rows=async q=>{const {data,error}=await q;if(error)throw error;return data||[];};
+ const uniqueById=(items,requested)=>{const map=new Map();for(const item of items){if(!requested.includes(item.id)||map.has(item.id))throw trainingError(503,'training_scope_unverified','Training record identity unavailable.');map.set(item.id,item);}return map;};
+ const sessions=uniqueById(await rows(query),ids);
+ if(ids.some(id=>!sessions.has(id)))throw trainingError(404,'session_not_found','Training session was not found.');
+ for(const session of sessions.values()){
+  assertTrainingClient(session);
+  if(!['submitted','completed'].includes(session.status))throw trainingError(409,'session_immutable','Only submitted or completed Training can be exported.');
+  assertTrainingState(profile,session,retailScope);
+ }
+ const envelopes=uniqueById(await rows(client.from('fo_activity_submissions').select('*').in('id',ids).eq('activity_type','training')),ids);
+ if(ids.some(id=>!envelopes.has(id)))throw trainingError(404,'session_not_found','Training envelope was not found.');
+ const self=trainingEmployeeCode(profile),creators=ids.map(id=>trainingCreator(envelopes.get(id)));
+ if(retailScope||creators.some(code=>code!==self)){
+  const scope=await resolveTrainingReadScope(client,profile);
+  creators.forEach(code=>{if(retailScope||code!==self)assertTrainingHierarchy(scope,code);});
+ }
+ const standardIds=[...new Set([...sessions.values()].filter(s=>!s.retail_store_id).map(s=>s.store_id).filter(Boolean))];
+ const retailIds=[...new Set([...sessions.values()].map(s=>s.retail_store_id).filter(Boolean))];
+ const [standard,retail]=await Promise.all([
+  standardIds.length?rows(client.from('store_master').select('*').in('id',standardIds)):[],
+  retailIds.length?rows(client.from('reliance_retail_store_master').select('*').in('id',retailIds)):[],
+ ]);
+ const standardById=uniqueById(standard,standardIds),retailById=uniqueById(retail,retailIds);
+ return ids.map(id=>{
+  const session=sessions.get(id),envelope=envelopes.get(id);
+  const store=session.retail_store_id?retailById.get(session.retail_store_id):standardById.get(session.store_id);
+  assertTrainingStore(session,store);
+  return {session,envelope,store};
+ });
 }
 
 // Only server-loaded assignments may supplement the authenticated profile business.

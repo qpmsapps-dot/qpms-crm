@@ -1,3 +1,4 @@
+import {batchSignedUrls} from './batchSignedUrls.js';
 import {retainFaultTrackerUpdates} from './faultTrackerPersistence.js';
 import {retailStoreCodeIndex} from '../shared/retailStoreCodes.js';
 import {assertRetailMis,RETAIL_MIS_MODULES,retailOosState,retailMisState} from '../shared/retailMisAccess.js';
@@ -11,14 +12,56 @@ export async function retailMisAccess(client,profile,authUser){
  if(!profile?.id||!authUser?.id||profile.auth_user_id!==authUser.id)throw Object.assign(Error('Verified account required.'),{statusCode:401});
  return misRpc(client,'rpc_retail_mis_access',{p_actor:profile.id,p_auth:authUser.id});
 }
-export async function signMisTrainingEvidence(client,profile,access,module,sessionId,evidenceId){
+async function verifiedMisTrainingEvidence(client,profile,access,module,sessionId,evidenceId){
  assertRetailMis(access,module);
  if(!['training-hk','training-mepc'].includes(module))throw Object.assign(Error('Training module required.'),{statusCode:403});
  const meta=await misRpc(client,'rpc_retail_mis_training_evidence_v4',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_session:sessionId,p_evidence:evidenceId});
+ return validateMisEvidenceMeta(meta,sessionId,evidenceId);
+}
+function validateMisEvidenceMeta(meta,sessionId,evidenceId){
  if(meta?.bucket!=='training-evidence'||!meta.path?.startsWith(`training/${sessionId}/${evidenceId}/`)||/[\\?#]|\.\./.test(meta.path))throw Object.assign(Error('Private evidence metadata invalid.'),{statusCode:403});
+ return meta;
+}
+export async function signMisTrainingEvidence(client,profile,access,module,sessionId,evidenceId){
+ const meta=await verifiedMisTrainingEvidence(client,profile,access,module,sessionId,evidenceId);
  const result=await client.storage.from('training-evidence').createSignedUrl(meta.path,120);
  if(result.error||!result.data?.signedUrl?.startsWith('https://'))throw Object.assign(Error('Private evidence unavailable.'),{statusCode:503});
  return {url:result.data.signedUrl,expires_in:120};
+}
+// Existing per-file authorization stays the compatibility fallback until the
+// equivalent set-based service-only proposal is approved and installed.
+export async function signMisTrainingEvidenceBatch(client,profile,access,module,sessionId,ids){
+ assertRetailMis(access,module);
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ if(!['training-hk','training-mepc'].includes(module))throw Object.assign(Error('Training module required.'),{statusCode:403});
+ if(!uuid.test(sessionId)||!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!uuid.test(id)))throw Object.assign(Error('Select 1 to 25 distinct Training evidence files.'),{statusCode:400});
+ const results=ids.map(id=>({id,url:null,status:403})),verified=[];
+ // Use the reviewed set-based RPC when installed; compatibility fallback only
+ // for missing function, never for a denied authorization or database failure.
+ const native=await client.rpc('rpc_retail_mis_training_evidence_batch_v1',{p_actor:profile.id,p_auth:profile.auth_user_id,p_category:module==='training-hk'?'hk':'technical_mep',p_session:sessionId,p_evidence_ids:ids});
+ if(!native.error){
+  if(!Array.isArray(native.data))throw Object.assign(Error('Private evidence unavailable.'),{statusCode:503});
+  const seen=new Set();
+  for(const meta of native.data){
+   const index=ids.indexOf(meta.id);
+   if(index<0||seen.has(meta.id))throw Object.assign(Error('Private evidence metadata invalid.'),{statusCode:503});
+   seen.add(meta.id);const result=results[index];
+   try{validateMisEvidenceMeta(meta,sessionId,meta.id);verified.push({meta,result});}catch(error){result.status=Number(error.statusCode)||503;}
+  }
+ }else if(['PGRST202','42883'].includes(native.error.code)){
+  for(let offset=0;offset<ids.length;offset+=4){
+   await Promise.all(ids.slice(offset,offset+4).map(async(id,index)=>{
+    const result=results[offset+index];
+    try{const meta=await verifiedMisTrainingEvidence(client,profile,access,module,sessionId,id);verified.push({meta,result});}
+    catch(error){result.status=Number(error.statusCode)||503;}
+   }));
+  }
+ }else throw Object.assign(Error('Private evidence unavailable.'),{statusCode:native.error.code==='42501'?403:503});
+ const signed=await batchSignedUrls(client,verified.map(({meta})=>({bucket:meta.bucket,path:meta.path})),120,{tolerateThrown:true});
+ verified.forEach(({result},i)=>{
+  if(signed[i].signedUrl?.startsWith('https://')){result.url=signed[i].signedUrl;result.status=200;result.expires_in=120;}else result.status=503;
+ });
+ return results;
 }
 export async function retailMisReport(client,profile,access,module,input={}){
  if(profile.is_active===false||profile.status&&String(profile.status).toUpperCase()!=='ACTIVE')throw Object.assign(Error('Active verified Retail account required.'),{statusCode:403});

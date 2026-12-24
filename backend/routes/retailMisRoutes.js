@@ -4,7 +4,7 @@ import {createRetailHkStoreMasterRouter} from './retailHkStoreMasterRoutes.js';
 import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import {assertRetailMis,RETAIL_MIS_ROLES,RETAIL_MIS_MODULES,retailMisScopeStates,RETAIL_MIS_ASSIGNABLE_ROLES,isRetailMisOnboardingAdmin} from '../shared/retailMisAccess.js';
-import {retailMisAccess,retailMisReport,retailMisPermissions,retailMisQuotation,misRpc,signMisTrainingEvidence} from '../services/retailMisService.js';
+import {retailMisAccess,retailMisReport,retailMisPermissions,retailMisQuotation,misRpc,signMisTrainingEvidence,signMisTrainingEvidenceBatch} from '../services/retailMisService.js';
 import {mepcMaintenanceReport,mepcMaintenanceComplete} from '../services/retailOperationsService.js';
 import {isInitialRetailAdmin} from '../services/retailInitialAdminAccess.js';
 import {retailHkStandardAttendance,retailMepcStandardAttendance} from '../services/retailHkMisStandardService.js';
@@ -15,8 +15,8 @@ import {previewRetailAttendance,retailAttendanceEmployees,retailAttendanceExcept
 import {commitMisAttendance,misAttendanceStatus} from '../services/retailAttendanceCommitService.js';
 import {parseCleaningPlan,cleaningPlanCommand,cleaningScheduleWriterAccess,cleaningScheduleAdminAccess} from '../services/retailCleaningPlanService.js';
 import {hkMisScheduleImportCapability,hkMisScheduleImportCommand} from '../services/retailHkMisSchedule.js';
-import {retailHkTrainingDetail} from '../services/retailHkTrainingDetail.js';
-import {retailHkCleaningReport,retailHkCleaningEvidence} from '../services/retailHkCleaningReadService.js';
+import {retailHkTrainingDetail,retailHkTrainingDetails} from '../services/retailHkTrainingDetail.js';
+import {retailHkCleaningReport,retailHkCleaningEvidence,retailHkCleaningEvidenceBatch} from '../services/retailHkCleaningReadService.js';
 import {signVerifiedFoCleaningSource} from '../services/retailCleaningFoLinkService.js';
 import {isOos12Specialist,requireOos12Environment} from '../shared/retailOos12Workflow.js';
 export function createRetailMisRouter({getClient,environment=process.env}){
@@ -93,6 +93,8 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   const {data,error}=await c.from('training_topics').select('id,module_name,sort_order').eq('category_id',category.data.id).order('sort_order').limit(100);
   if(error||!Array.isArray(data))throw Object.assign(Error('MEPC Training topics unavailable.'),{statusCode:503});return data;
  }));
+ router.get('/mepc-training/sessions/batch',run((r,c)=>retailHkTrainingDetails(c,r.profile,r.retailMis,typeof r.query.ids==='string'?r.query.ids.split(','):[],{mepc:true})));
+ router.get('/hk-training/sessions/batch',run((r,c)=>retailHkTrainingDetails(c,r.profile,r.retailMis,typeof r.query.ids==='string'?r.query.ids.split(','):[])));
  router.get('/mepc-training/sessions/:id',run((r,c)=>retailHkTrainingDetail(c,r.profile,r.retailMis,r.params.id,{mepc:true})));
  router.get('/hk-training/sessions/:id',run((r,c)=>retailHkTrainingDetail(c,r.profile,r.retailMis,r.params.id)));
  const cleaningRead=(key,read)=>async(req,res)=>{
@@ -100,6 +102,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
   catch(error){res.status(error.statusCode||503).json({ok:false,message:error.statusCode?error.message:'Deep Cleaning report unavailable.'});}
  };
  router.get('/cleaning/report',cleaningRead('report',(r,c)=>retailHkCleaningReport(c,r.profile,r.retailMis,r.query)));
+ router.get('/cleaning/report/evidence-batch',cleaningRead('records',(r,c)=>retailHkCleaningEvidenceBatch(c,r.profile,r.retailMis,typeof r.query.ids==='string'?r.query.ids.split(','):[],r.query)));
  router.get('/cleaning/report/:id/evidence',cleaningRead('uploads',(r,c)=>retailHkCleaningEvidence(c,r.profile,r.retailMis,r.params.id,r.query)));
  // Existing HK read-only middleware above remains authoritative. The SQL RPC
  // independently verifies actor/auth, state scope, mutation fence and conflicts.
@@ -131,6 +134,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=
  };
  router.post('/attendance/commit',express.json({limit:'8kb'}),attendanceRun((r,c,context)=>commitMisAttendance(c,r.profile,r.body,context)));
  router.get('/attendance/status/:id',attendanceRun((r,c,context)=>misAttendanceStatus(c,r.profile,{id:r.params.id,preview_key:r.query.preview_key},context)));
+ router.get('/existing-evidence/:module/:record/batch',run((r,c)=>signMisTrainingEvidenceBatch(c,r.profile,r.retailMis,r.params.module,r.params.record,typeof r.query.ids==='string'?r.query.ids.split(','):[])));
  router.get('/existing-evidence/:module/:record/:id',run(async(r,c)=>{assertRetailMis(r.retailMis,r.params.module);if(['training-hk','training-mepc'].includes(r.params.module))return signMisTrainingEvidence(c,r.profile,r.retailMis,r.params.module,r.params.record,r.params.id);const meta=await misRpc(c,'rpc_retail_mis_existing_evidence',{p_actor:r.profile.id,p_module:r.params.module,p_record:r.params.record,p_evidence:r.params.id});const result=await c.storage.from(meta.bucket).createSignedUrl(meta.path,120);if(result.error)throw Object.assign(Error('Private evidence unavailable.'),{statusCode:503});return {url:result.data.signedUrl};}));
  router.get('/linked-evidence/:schedule',run(async(r,c)=>{assertRetailMis(r.retailMis,'cleaning');const source=await misRpc(c,'rpc_retail_mis_linked_evidence',{p_actor:r.profile.id,p_schedule:r.params.schedule});if(!source)throw Object.assign(Error('Verified linked evidence unavailable.'),{statusCode:403});return signVerifiedFoCleaningSource(c,source,120);}));
  for(const operation of ['preview','import'])router.post('/oos/quotation/'+operation,express.raw({type:'application/octet-stream',limit:'10mb'}),run((r,c)=>retailMisQuotation(c,r.profile,r.retailMis,r.body,decodeURIComponent(r.get('x-file-name')||''),operation==='import',environment,r.get('x-quotation-review')?JSON.parse(r.get('x-quotation-review')):null)));

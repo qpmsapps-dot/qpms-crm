@@ -1,3 +1,4 @@
+import {batchSignedUrls} from './batchSignedUrls.js';
 import {unifiedSnapshot} from './retailUnifiedService.js';
 import {assertRetailAccess,retailAccess} from './relianceRetailManagementService.js';
 import {canonicalActivityStore,cleaningReport,completedTrainingReport,submittedCleaningReport} from '../shared/retailModuleReports.js';
@@ -10,7 +11,7 @@ import {uploadedAttendanceCutoff,authorizedAttendanceSummary} from '../shared/re
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
 import {maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
-import {linkedFoCleaningSource,signLinkedFoCleaningEvidence,signVerifiedFoCleaningSource,boundedCleaningReads,reportRead} from './retailCleaningFoLinkService.js';
+import {linkedFoCleaningSource,linkedFoCleaningSources,signLinkedFoCleaningEvidence,signVerifiedFoCleaningSource,boundedCleaningReads,reportRead} from './retailCleaningFoLinkService.js';
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 export function moduleReportRange(input={}) {
  let to,from;try{to=validDate(input.to||indiaToday());from=validDate(input.from||to.slice(0,7)+'-01');}catch{throw fail(400,'Select valid reporting dates.');}
@@ -75,19 +76,25 @@ async function cleaningFromSnapshot(client,profile,original,range,input={}) {
  })??snapshot.schedules;
  const linked=(snapshot.schedules||[]).filter(s=>s.metadata?.retail_fo_completion);
  if(linked.length>1000)throw fail(413,'Narrow the schedule reporting range.');
- const sources=await boundedCleaningReads(linked,schedule=>reportRead('rpc_retail_cleaning_link_source',()=>linkedFoCleaningSource(client,profile,schedule.id)));
+ const sources=await reportRead('rpc_retail_cleaning_link_source',()=>linkedFoCleaningSources(client,profile,linked));
  for(const source of sources){
   if(source){snapshot.deep_cleaning=[...(snapshot.deep_cleaning||[]),{...source,uploads:undefined}];snapshot.images=[...(snapshot.images||[]),...(source.uploads||[]).map(u=>({submission_id:source.id,photo_type:u.upload_role==='deep_cleaning_before'?'before':'after',uploaded:true}))];}
  }
  return {...range,...cleaningReport(snapshot,{state:input.state,store:input.store,...range}),stores:snapshot.stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state}))};
 }
-export async function retailCleaningEvidence(client,profile,id,input={}) {
+async function cleaningEvidenceScope(client,profile,input={}) {
  // Recheck the authenticated actor's canonical state/store scope before signing anything.
  assertRetailAccess(profile,'deepCleaning');
  if(profile.is_active===false||['INACTIVE','DISABLED'].includes(String(profile.status||'').toUpperCase()))throw fail(403,'Active Retail access required.');
  const range=moduleReportRange(input),original=await authorizedSnapshot(client,profile,range);
  const snapshot=await includeVerifiedCleaningSources(client,{...original,deep_cleaning:[...(original.deep_cleaning||[])]},range);
  const report=cleaningReport(snapshot,{state:input.state,store:input.store,to:range.to});
+ return {snapshot,report,range};
+}
+export async function retailCleaningEvidence(client,profile,id,input={}) {
+ return cleaningEvidenceForScope(client,profile,id,input,await cleaningEvidenceScope(client,profile,input));
+}
+async function cleaningEvidenceForScope(client,profile,id,input,{snapshot,report,range},prefetched=null) {
  const submission=report.submissions.find(s=>s.id===id);
  if(!submission&&String(id).startsWith('fo:')){
   const schedule=report.schedules?.find(s=>s.metadata?.retail_fo_completion?.source_id===id.slice(3));
@@ -100,22 +107,54 @@ export async function retailCleaningEvidence(client,profile,id,input={}) {
  if(!submission)throw fail(403,'Submission is outside the authorized report scope.');
  if(submission.source_kind==='verified_fo_link')return signLinkedFoCleaningEvidence(client,profile,submission.schedule_id);
  const prefix=buildClientDeepCleaningStoragePath({submission:{...submission,store_code:submission.store_code||submission.store.store_code},uploadType:'before',mimeType:'image/jpeg',id:'prefix'}).split('/').slice(0,-2).join('/')+'/';
- const {data,error}=await reportRead('client_deep_cleaning_uploads.select',async()=>{
+ const {data,error}=prefetched!==null?{data:prefetched}:await reportRead('client_deep_cleaning_uploads.select',async()=>{
   const result=await client.from('client_deep_cleaning_uploads').select('id,submission_id,upload_type,storage_bucket,storage_path,original_filename,mime_type,file_size,uploaded_at').eq('submission_id',id).eq('upload_status','uploaded').order('id').limit(101);
   if(result.error)throw result.error;return result;
  });
  if(error)throw error;if(data.length>100)throw fail(413,'This submission exceeds the evidence viewing limit.');
- const uploads=await boundedCleaningReads(data,async row=>{
+ const verified=await boundedCleaningReads(data,async row=>{
   if(row.storage_bucket!==CLIENT_DEEP_CLEANING_BUCKET||!row.storage_path||!['image/jpeg','image/png','image/webp','application/pdf'].includes(row.mime_type))return null;
   if(!row.storage_path.startsWith(prefix)||row.storage_path.split('/').some(p=>p==='..'||p==='.'||p.includes('\\')))throw fail(409,'Recorded evidence path is outside this submission.');
   await reportRead('cleaning_storage.object_verify',()=>verifyClientDeepCleaningStorageObject(client,CLIENT_DEEP_CLEANING_BUCKET,row.storage_path,row.file_size==null?null:Number(row.file_size)));
-  const signed=await reportRead('cleaning_storage.sign_read_url',async()=>{
-   const result=await client.storage.from(CLIENT_DEEP_CLEANING_BUCKET).createSignedUrl(row.storage_path,600);
-   if(result.error)throw result.error;return result;
-  });
-  return {id:row.id,type:row.upload_type,name:row.original_filename,mime_type:row.mime_type,url:signed.data.signedUrl,...(row.uploaded_at?{uploaded_at:row.uploaded_at}:{})};
+  return row;
  });
- return uploads.filter(Boolean);
+ const allowed=verified.filter(Boolean);
+ const signed=await reportRead('cleaning_storage.sign_read_url',()=>batchSignedUrls(client,allowed.map(row=>({bucket:CLIENT_DEEP_CLEANING_BUCKET,path:row.storage_path})),600));
+ return allowed.map((row,index)=>{
+  if(signed[index].error)throw signed[index].error;
+  return {id:row.id,type:row.upload_type,name:row.original_filename,mime_type:row.mime_type,url:signed[index].signedUrl,...(row.uploaded_at?{uploaded_at:row.uploaded_at}:{})};
+ });
+}
+
+// Bound each export request; the same actor's verified report is read once.
+export function cleaningBatchIds(ids){
+ if(!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||! /^(?:fo:)?[a-zA-Z0-9_-]{1,100}$/.test(id)))throw fail(400,'Select up to 25 distinct cleaning submission IDs.');
+ return ids;
+}
+export async function retailCleaningEvidenceBatch(client,profile,ids,input={}){
+ cleaningBatchIds(ids);
+ const scope=await cleaningEvidenceScope(client,profile,input);
+ const ordinary=ids.filter(id=>scope.report.submissions.some(s=>s.id===id&&s.source_kind!=='verified_fo_link'));
+ const grouped=new Map(ordinary.map(id=>[id,[]]));
+ // Retain a stable order and exact per-record 100-object guard. Pagination is bounded
+ // by requested IDs and the limit; fail closed on excess rather than return a partial list.
+ if(ordinary.length){
+  for(let start=0;;start+=500){
+   const {data,error}=await client.from('client_deep_cleaning_uploads')
+    .select('id,submission_id,upload_type,storage_bucket,storage_path,original_filename,mime_type,file_size,uploaded_at')
+    .in('submission_id',ordinary).eq('upload_status','uploaded').order('id').range(start,start+499);
+   if(error||!Array.isArray(data))throw fail(503,'Authorized cleaning evidence could not be read.');
+   for(const row of data){const files=grouped.get(row.submission_id);if(!files)throw fail(503,'Unexpected evidence identity.');if(files.length<=100)files.push(row);}
+   if(data.length<500)break;
+   if(start+500>=5000)throw fail(413,'Narrow the Deep Cleaning reporting range.');
+  }
+ }
+ const results=[];
+ for(const id of ids){
+  try{results.push({id,status:200,uploads:await cleaningEvidenceForScope(client,profile,id,input,scope,grouped.get(id)??null)});}
+  catch(e){results.push({id,status:e.statusCode||503});}
+ }
+ return results;
 }
 
 export async function retailCompletedTraining(client,profile,input={},existingSnapshot=null) {

@@ -1,3 +1,4 @@
+import { batchSignedUrls } from './batchSignedUrls.js';
 import { resolveTrainingReadScope, RELIANCE_TRAINING_CLIENT_ID } from './trainingAccessService.js';
 import { isRetailSouthHead, isRetailBranchHead } from '../shared/retailSouthHeadAccess.js';
 import { isRetailHkTrainingReader, applyRetailTrainingStoreScope, narrowRetailTrainingScope, retailTrainingEnvelopeIds } from './retailTrainingReadScopeService.js';
@@ -339,13 +340,13 @@ export async function listRetailDeepCleaningRecords(client, profile) {
     employeeCodes.length ? client.from('profiles').select('employee_code,username,full_name,display_name,business,state,role,designation,department').in('employee_code', employeeCodes).limit(500) : { data: [], error: null },
   ]);
   if (uploads.error || stores.error || profiles.error) throw uploads.error || stores.error || profiles.error;
-  const uploadsWithSignedUrls = await Promise.all((uploads.data || []).map(async (row) => {
-    const signed = await client.storage
-      .from(row.storage_bucket)
-      .createSignedUrl(row.storage_path, 10 * 60);
-    if (signed.error) throw signed.error;
-    return { ...row, signed_url: signed.data?.signedUrl || null };
-  }));
+  const uploadRows=uploads.data||[];
+  const signed=await batchSignedUrls(client,uploadRows.map(row=>({bucket:row.storage_bucket,path:row.storage_path})),10*60);
+  const uploadsWithSignedUrls=uploadRows.map((row,index)=>{
+    if(!row.storage_bucket||!row.storage_path)throw Error("Missing evidence storage reference.");
+    if(signed[index].error)throw signed[index].error;
+    return {...row,signed_url:signed[index].signedUrl};
+  });
   return {
     submissions: (submissions.data || []).map((row) => ({
       ...row, employee_code: row.submitted_by_employee_code, activity_type: 'deep_cleaning',

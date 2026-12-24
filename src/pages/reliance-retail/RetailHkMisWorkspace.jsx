@@ -337,14 +337,27 @@ async function exportPowerPoint(module,report,state,from,to) {
         {x:.5,y:.85,w:12.2,h:.3,fontSize:11,color:'374151'});
       const chunk=photos.slice(offset,offset+4);
       if(!chunk.length)slide.addText('No uploaded photo evidence.',{x:.7,y:2,w:11.7,h:.4,fontSize:16});
+      // All existing Training photos in this slide share the same record and
+      // exact native authorization. MIS-owned files retain their original route.
+      const existing=chunk.filter(e=>e.existing&&['training-hk','training-mepc'].includes(module));
+      const ids=[...new Set(existing.map(e=>e.id))];
+      const signedViews=new Map();let batchFailed=false;
+      if(ids.length>1){
+        try{
+          const views=await api('/existing-evidence/'+module+'/'+encodeURIComponent(record.id)+'/batch',{ids:ids.join(',')});
+          if(!Array.isArray(views)||views.length!==ids.length||views.some((v,i)=>v.id!==ids[i]))throw Error('Invalid evidence batch');
+          views.forEach(v=>signedViews.set(v.id,v));
+        }catch{batchFailed=true;}
+      }
       for(let i=0;i<chunk.length;i++) {
         const e=chunk[i],x=.55+(i%2)*6.35,y=1.35+Math.floor(i/2)*2.9;
         try {
           const path=e.existing
             ? '/existing-evidence/'+module+'/'+encodeURIComponent(e.record_id)+'/'+encodeURIComponent(e.id)
             : '/evidence/'+encodeURIComponent(e.id);
-          const signed=await api(path);
-          if(!signed?.url?.startsWith('https://'))throw Error('Private photo unavailable');
+          if(e.existing&&ids.length>1&&batchFailed)throw Error('Private photo unavailable');
+          const signed=e.existing&&ids.length>1?signedViews.get(e.id):await api(path);
+          if(!signed?.url?.startsWith('https://')||e.existing&&ids.length>1&&signed.status!==200)throw Error('Private photo unavailable');
           slide.addImage({data:await asDataUrl(signed.url),x,y,w:5.8,h:2.48,sizingCrop:true});
         } catch {
           slide.addText('Photo temporarily unavailable',{x,y,w:5.8,h:2.4,fontSize:12,color:'6B7280'});

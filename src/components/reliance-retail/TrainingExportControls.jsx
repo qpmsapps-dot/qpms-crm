@@ -4,7 +4,7 @@ import {ChevronDown,Download} from 'lucide-react';
 import {authenticatedApiRequest} from '../../services/api.js';
 import {retailUnifiedApi} from '../../services/retailUnifiedApi.js';
 import {collectTrainingExport,indiaMonth,loadMonthlyTrainingExport,trainingExportFilename,trainingMonthRange} from '../../utils/trainingExport.js';
-import {authorizeHkTrainingEvidence,hkTrainingEvidenceReference,loadHkMisTraining,scopedTrainingDetail,fetchHkTrainingDetail,filterHkTrainingRows} from '../../utils/retailHkMisTraining.js';
+import {hkTrainingEvidenceReference,loadHkMisTraining,scopedTrainingDetail,fetchHkTrainingDetails,filterHkTrainingRows} from '../../utils/retailHkMisTraining.js';
 import './trainingExports.css';
 
 // Self-contained controls: existing review export, filters, details and evidence viewer are unchanged.
@@ -27,7 +27,7 @@ export default function TrainingExportControls({row,rows=[],snapshot,filter,quer
         else selected=filterHkTrainingRows(scoped.rows,filter,query);
       }
       else if(monthly){const result=await loadMonthlyTrainingExport({request:authenticatedApiRequest,loadSnapshot:retailUnifiedApi.snapshot,month,filter,query});selected=result.rows;master=result.snapshot;range=result.range;}
-      const data=await collectTrainingExport({rows:selected,snapshot:master,request:authenticatedApiRequest,photos:format==='pptx',onProgress:setMessage,...(scoped?{getDetail:id=>fetchHkTrainingDetail(authenticatedApiRequest,scoped,id),evidenceReference:(id,item)=>hkTrainingEvidenceReference(id,item,scoped.mepc===true),authorizeEvidence:(id,evidence)=>authorizeHkTrainingEvidence(authenticatedApiRequest,id,evidence,scoped.mepc===true)}:{})});
+      const data=await collectTrainingExport({rows:selected,snapshot:master,request:authenticatedApiRequest,photos:format==='pptx',onProgress:setMessage,...(scoped?{getDetails:ids=>fetchHkTrainingDetails(authenticatedApiRequest,scoped,ids),evidenceReference:(id,item)=>hkTrainingEvidenceReference(id,item,scoped.mepc===true),authorizeEvidenceBatch:async(id,ids)=>(await authenticatedApiRequest({url:`/api/reliance-retail/mis/existing-evidence/${scoped.mepc?'training-mepc':'training-hk'}/${encodeURIComponent(id)}/batch`,params:{ids:ids.join(',')}})).data?.result}:{getDetails:async ids=>(await authenticatedApiRequest({url:"/api/training/sessions/batch",params:{ids:ids.join(",")}})).data?.sessions,authorizeEvidenceBatch:async(id,ids)=>(await authenticatedApiRequest({url:`/api/training/sessions/${encodeURIComponent(id)}/evidence/batch-view`,params:{ids:ids.join(",")}})).data?.views})});
       const {downloadTrainingExport}=await import('../../utils/trainingExportFiles.js');
       const session=row?data.sessions[0]:null;
       const scopeLabels=[filter?.state&&`State: ${filter.state}`,filter?.class&&`Class: ${filter.class}`,

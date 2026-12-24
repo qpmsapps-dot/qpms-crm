@@ -55,3 +55,25 @@ test('Actual MIS router exposes scoped read report/evidence and propagates datab
   assert.ok(calls.every(c=>!['rpc_retail_mis_command','rpc_retail_mis_evidence_prepare'].includes(c.name)));assert.ok(calls.every(c=>!c.name.includes('submit')));
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
 });
+
+import {signMisTrainingEvidenceBatch} from '../services/retailMisService.js';
+test('MIS evidence batch retains every existing authorization RPC and signs authorized paths together',async()=>{
+ const session='70000000-0000-4000-8000-000000000001',ids=Array.from({length:25},(_,i)=>'80000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+ let reads=0,signs=0;
+ const profile={id:'actor',auth_user_id:'auth-actor',role:'MIS_MEPC'};
+ const access={active:true,role:'MIS_MEPC',states:['TN']};
+ const client={async rpc(name,args){reads++;if(name==='rpc_retail_mis_training_evidence_batch_v1')return {error:{code:'PGRST202'}};assert.equal(name,'rpc_retail_mis_training_evidence_v4');assert.equal(args.p_actor,profile.id);assert.equal(args.p_auth,profile.auth_user_id);assert.equal(args.p_category,'technical_mep');assert.equal(args.p_session,session);if(args.p_evidence===ids[0])return {error:{code:'42501',message:'Denied'}};return {data:{bucket:'training-evidence',path:`training/${session}/${args.p_evidence}/photo.jpg`}};},storage:{from(bucket){assert.equal(bucket,'training-evidence');return {async createSignedUrls(paths,ttl){signs++;assert.equal(ttl,120);assert.equal(paths.length,24);assert.ok(!paths.some(p=>p.includes(ids[0])));return {data:paths.map(path=>({path,signedUrl:'https://example.test/'+path}))};}};}}};
+ const result=await signMisTrainingEvidenceBatch(client,profile,access,'training-mepc',session,ids);
+ assert.equal(reads,26);assert.equal(signs,1);assert.equal(result[0].status,403);assert.equal(result[0].url,null);assert.equal(result.filter(r=>r.status===200).length,24);
+});
+
+
+test('installed MIS batch API: one DB call, one signing call; never fallback on authorization denial',async()=>{
+ const session='70000000-0000-4000-8000-000000000001',ids=Array.from({length:25},(_,i)=>'80000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+ let reads=0,signs=0,deny=false;
+ const profile={id:'actor',auth_user_id:'auth-actor',role:'MIS_MEPC'},access={active:true,role:'MIS_MEPC',states:['TN']};
+ const client={async rpc(name,args){reads++;assert.equal(name,'rpc_retail_mis_training_evidence_batch_v1');assert.deepEqual(args.p_evidence_ids,ids);if(deny)return {error:{code:'42501'}};return {data:ids.slice(1).map(id=>({id,bucket:'training-evidence',path:`training/${session}/${id}/photo.jpg`}))};},storage:{from(){return {async createSignedUrls(paths){signs++;return {data:paths.map(path=>({path,signedUrl:'https://example.test/'+path}))};}};}}};
+ const result=await signMisTrainingEvidenceBatch(client,profile,access,'training-mepc',session,ids);
+ assert.equal(reads,1);assert.equal(signs,1);assert.equal(result[0].status,403);assert.equal(result[0].url,null);
+ deny=true;await assert.rejects(signMisTrainingEvidenceBatch(client,profile,access,'training-mepc',session,ids),{statusCode:403});assert.equal(reads,2);assert.equal(signs,1);
+});

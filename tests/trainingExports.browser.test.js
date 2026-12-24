@@ -36,6 +36,15 @@ test('Training exports browser: preserved UI, original review, four export kinds
       if(url.pathname.endsWith('/module-reports/training'))return route.fulfill({json:{report:{rows:[session],complete:true}}});
       if(url.pathname.endsWith('/module-reports/ifms-history'))return route.fulfill({json:{report:{rows:[],total:0}}});
       if(url.pathname.endsWith('/unified-master'))return route.fulfill({json:{result:snapshot}});
+      if(url.pathname.endsWith('/training/sessions/batch')) {
+        assert.equal(url.searchParams.get('ids'),session.id);
+        return denyDetail?route.fulfill({status:403,json:{message:'Synthetic session authorization denied'}}):route.fulfill({json:{sessions:[detail]}});
+      }
+      if(url.pathname.endsWith('/training/sessions/session-hk/evidence/batch-view')) {
+        const ids=(url.searchParams.get('ids')||'').split(',');
+        assert.deepEqual(ids,detail.evidence.map(e=>e.id));
+        return route.fulfill({json:{views:ids.map(id=>({id,status:denyEvidence?403:200,url:denyEvidence?null:'https://example.invalid/synthetic-photo?token=NEVER_RETAIN'}))}});
+      }
       if(url.pathname.endsWith('/view-url'))return denyEvidence?route.fulfill({status:403,json:{message:'Synthetic evidence denied'}}):route.fulfill({json:{view:{url:'https://example.invalid/synthetic-photo?token=NEVER_RETAIN'}}});
       if(url.pathname.endsWith('/training/sessions/session-hk'))return denyDetail?route.fulfill({status:403,json:{message:'Synthetic session authorization denied'}}):route.fulfill({json:detail});
       return route.fulfill({json:{ok:true,result:{},data:[],rows:[]}});
@@ -64,6 +73,8 @@ test('Training exports browser: preserved UI, original review, four export kinds
     }
     for(const [label,name] of [['Export Excel — Monthly','BROWSER_monthly.xlsx'],['Export PowerPoint — Monthly','BROWSER_monthly.pptx'],['Export Excel — Current Filtered View','BROWSER_filtered.xlsx']])await download(label,name);
     assert.ok(calls.some(c=>c.path.endsWith('/module-reports/training')&&c.params.to==='2026-11-30'));
+    assert.ok(calls.some(c=>c.path.endsWith('/training/sessions/batch')&&c.params.ids===session.id));
+    assert.ok(calls.some(c=>c.path.endsWith('/training/sessions/session-hk/evidence/batch-view')&&c.params.ids===detail.evidence.map(e=>e.id).join(',')));
     await page.getByRole('button',{name:'Close',exact:true}).click();
     await page.getByLabel('Download Training session 0012').click();await download('Export Excel — This Session','BROWSER_session.xlsx');await download('Export PowerPoint — This Session','BROWSER_session.pptx');
     denyEvidence=true;await page.getByRole('button',{name:'Export PowerPoint — This Session',exact:true}).click();await page.getByRole('alert').filter({hasText:'No training photos could be included'}).waitFor();

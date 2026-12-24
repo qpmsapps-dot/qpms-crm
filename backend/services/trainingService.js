@@ -7,6 +7,7 @@ import {
   canonicalTrainingRole,
   cleanTrainingText,
   loadAuthorizedTrainingSession,
+  loadAuthorizedTrainingExportSessions,
   loadTrainingCreateContext,
   resolveTrainingReadScope,
   trainingEmployeeCode,
@@ -241,14 +242,15 @@ export async function getTrainingSession(client, profile, sessionId) {
   ]);
   const topicIds = selectedTopics.map((row) => row.topic_id);
   const topics = topicIds.length ? await rows(client.from('training_topics').select('*').in('id', topicIds)) : [];
-  const topicById = new Map(topics.map((row) => [row.id, row]));
-  const uploadedEvidence = evidence.filter((row) => row.metadata?.upload_status === 'uploaded');
   let canEdit = false;
   if (session.status === 'draft') {
     try { await loadAuthorizedTrainingSession(client, profile, sessionId, { editable: true }); canEdit = true; }
     catch (error) { if (![403, 409].includes(error.statusCode)) throw error; }
   }
-  const category = categoryRows[0] || null;
+  return shapeTrainingDetail(profile,context,categoryRows[0]||null,typeRows[0]||null,attendees,selectedTopics,evidence,events,new Map(topics.map(row=>[row.id,row])),canEdit);
+}
+function shapeTrainingDetail(profile,context,category,type,attendees,selectedTopics,evidence,events,topicById,canEdit=false){
+  const session=context.session,uploadedEvidence=evidence.filter(row=>row.metadata?.upload_status==='uploaded');
   // Advertise the HK form only when this authorized FO session uses its saved evidence contract.
   const usesHkSinglePage = canonicalTrainingRole(profile.role) === 'FO' && category?.code === 'hk'
     && session.require_attendee_snapshot === false
@@ -260,7 +262,7 @@ export async function getTrainingSession(client, profile, sessionId) {
   return {
     session: { ...session, can_edit: canEdit, ...(usesHkSinglePage ? { hk_training_policy: 'hk_single_page_v1' } : {}) },
     category,
-    training_type: typeRows[0] || null,
+    training_type: type,
     store: {
       id: context.store.id,
       store_code: context.store.store_code,
@@ -278,6 +280,50 @@ export async function getTrainingSession(client, profile, sessionId) {
       evidence: uploadedEvidence.length,
     },
   };
+}
+
+export async function getTrainingSessionsForExport(client,profile,ids){
+ const contexts=await loadAuthorizedTrainingExportSessions(client,profile,ids);
+ const distinct=values=>[...new Set(values.filter(Boolean))];
+ const categoryIds=distinct(contexts.map(c=>c.session.category_id)),typeIds=distinct(contexts.map(c=>c.session.training_type_id));
+ const paged=async make=>{
+  const all=[];
+  for(let offset=0;offset<25000;offset+=1000){
+   const page=await rows(make().order('training_session_id').order('created_at').order('id').range(offset,offset+999));
+   all.push(...page);if(page.length<1000)return all;
+  }
+  throw trainingError(413,'training_export_limit','Narrow the Training export selection.');
+ };
+ // events' single-session response does not include training_session_id;
+ // select it only for internal grouping and strip it before returning.
+ const [categories,types,attendees,selectedTopics,evidence,events]=await Promise.all([
+  categoryIds.length?rows(client.from('training_categories').select('*').in('id',categoryIds)):[],
+  typeIds.length?rows(client.from('training_types').select('*').in('id',typeIds)):[],
+  paged(()=>client.from('training_session_attendees').select('*').in('training_session_id',ids)),
+  paged(()=>client.from('training_session_topics').select('*').in('training_session_id',ids)),
+  paged(()=>client.from('training_evidence').select('id,training_session_id,training_session_topic_id,evidence_type,file_name,mime_type,file_size,metadata,created_at').in('training_session_id',ids)),
+  paged(()=>client.from('training_events').select('id,training_session_id,event_type,actor_profile_id,metadata,created_at').in('training_session_id',ids)),
+ ]);
+ const topicIds=distinct(selectedTopics.map(row=>row.topic_id)),topics=[];
+ for(let offset=0;offset<topicIds.length;offset+=100)topics.push(...await rows(client.from('training_topics').select('*').in('id',topicIds.slice(offset,offset+100))));
+ const lookup=items=>new Map(items.map(row=>[row.id,row]));
+ const bySession=(items,strip=false)=>{
+  const groups=new Map(ids.map(id=>[id,[]]));
+  for(const row of items){
+   const target=groups.get(row.training_session_id);
+   if(!target)throw trainingError(503,'training_scope_unverified','Unexpected Training detail identity.');
+   const safe={...row};delete safe.training_session_id;
+   target.push(strip?safe:row);
+   if(target.length>1000)throw trainingError(413,'training_export_limit','Narrow the Training export selection.');
+  }
+  return groups;
+ };
+ const categoryMap=lookup(categories),typeMap=lookup(types),topicMap=lookup(topics);
+ const a=bySession(attendees),t=bySession(selectedTopics),e=bySession(evidence),v=bySession(events,true);
+ return contexts.map(context=>{
+  const session=context.session,id=session.id;
+  return shapeTrainingDetail(profile,context,categoryMap.get(session.category_id)||null,typeMap.get(session.training_type_id)||null,a.get(id),t.get(id),e.get(id),v.get(id),topicMap);
+ });
 }
 
 export async function updateTrainingSession(client, profile, sessionId, input = {}) {

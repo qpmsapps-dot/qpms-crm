@@ -1,3 +1,4 @@
+import {batchSignedUrls} from './batchSignedUrls.js';
 import sharp from 'sharp';
 import {withCombinedReleaseOperation} from './combinedReleaseGate.js';
 import { removeRetiredEvidenceObject } from './retiredEvidenceStorageService.js';
@@ -231,6 +232,39 @@ export async function createTrainingEvidenceViewUrl(client, profile, sessionId, 
   };
 }
 
+// Read-only export batch; individual object ownership, prefix, MIME, size and
+// upload-status checks are unchanged. Failed files yield no signed URL.
+export async function createTrainingEvidenceViewUrls(client,profile,sessionId,ids){
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ if(!uuid.test(sessionId)||!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!uuid.test(id)))throw trainingError(400,'invalid_evidence_batch','Select 1 to 25 distinct Training evidence files.');
+ await loadAuthorizedTrainingSession(client,profile,sessionId);
+ const {data,error}=await client.from('training_evidence').select('*').eq('training_session_id',sessionId).in('id',ids);
+ if(error)throw error;
+ const byId=new Map();
+ for(const row of data||[]){
+  if(row.training_session_id!==sessionId||!ids.includes(row.id)||byId.has(row.id))throw trainingError(503,'training_scope_unverified','Unexpected evidence identity.');
+  byId.set(row.id,row);
+ }
+ const results=ids.map(id=>({id,url:null,status:404})),verified=[];
+ for(let offset=0;offset<ids.length;offset+=4){
+  await Promise.all(ids.slice(offset,offset+4).map(async(id,index)=>{
+   const row=byId.get(id),result=results[offset+index];
+   if(!row)return;
+   try{
+    if(row.metadata?.upload_status!=='uploaded')throw trainingError(409,'evidence_not_ready','Training evidence upload is not complete.');
+    await storageObject(client,row);
+    verified.push({row,result});
+   }catch(error){result.status=Number(error.statusCode)||503;}
+  }));
+ }
+ const signed=await batchSignedUrls(client,verified.map(({row})=>({bucket:TRAINING_EVIDENCE_BUCKET,path:row.storage_path})),TRAINING_EVIDENCE_VIEW_TTL_SECONDS,{tolerateThrown:true});
+ verified.forEach(({result},i)=>{
+  result.status=signed[i].signedUrl?200:503;
+  result.url=signed[i].signedUrl;
+  if(result.url)result.expires_at=new Date(Date.now()+TRAINING_EVIDENCE_VIEW_TTL_SECONDS*1000).toISOString();
+ });
+ return results;
+}
 export async function verifyTrainingEvidenceObjects(client, profile, sessionId) {
   const context = await loadAuthorizedTrainingSession(client, profile, sessionId, { editable: true });
   const {data: topics, error: topicError} = await client.from('training_session_topics').select('*').eq('training_session_id', sessionId);
