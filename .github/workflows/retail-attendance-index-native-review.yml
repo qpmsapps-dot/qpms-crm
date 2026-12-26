@@ -1,0 +1,57 @@
+name: Retail Attendance index native review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/retail-attendance-index-native-review.yml'
+      - 'supabase/proposals/retail_attendance_date_covering_index_review.sql'
+      - 'tests/sql/retail_attendance_index_native_review.sql'
+permissions:
+  contents: read
+jobs:
+  native-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: PostgreSQL 17 isolated synthetic setup
+        run: |
+          set -euo pipefail
+          docker run --name retail-index-review -e POSTGRES_PASSWORD=synthetic-only -d postgres:17
+          for ((i=0;i<45;i++)); do
+            if docker exec retail-index-review pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec retail-index-review pg_isready -U postgres
+          docker exec -i retail-index-review psql -X -U postgres -v ON_ERROR_STOP=1 < tests/sql/retail_attendance_index_native_review.sql
+      - name: Concurrent index, result parity, write availability, rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg() { docker exec -i retail-index-review psql -X -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          q="SELECT retail_store_id,attendance_date,class,sum(credit) FROM public.retail_employee_daily_attendance WHERE superseded_at IS NULL AND attendance_date BETWEEN '2026-11-01' AND '2026-11-30' GROUP BY retail_store_id,attendance_date,class ORDER BY retail_store_id,attendance_date,class;"
+          pg --csv -c "$q" > before.csv
+          pg -c "EXPLAIN (ANALYZE, BUFFERS) $q"
+          # Keep a synthetic writer open. Concurrent build should wait for that writer but not block a new unrelated insert.
+          pg -c "BEGIN; UPDATE public.retail_employee_daily_attendance SET credit=credit WHERE employee_code='SYN-1'; SELECT pg_sleep(6); COMMIT;" > writer.log &
+          writer=$!
+          sleep 1
+          pg < supabase/proposals/retail_attendance_date_covering_index_review.sql > index.log &
+          build=$!
+          sleep 1
+          pg -tA -c "SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='public.retail_employee_daily_attendance'::regclass;" | grep -qx 1
+          docker exec -e PGOPTIONS="-c lock_timeout=2000 -c statement_timeout=3000" -i retail-index-review psql -X -U postgres -v ON_ERROR_STOP=1 -c "INSERT INTO public.retail_employee_daily_attendance VALUES(md5('new')::uuid, '2030-01-01','SYN-NEW',md5('new-store')::uuid,'HK',1,NULL);"
+          wait "$writer"; wait "$build"; cat index.log
+          pg -tA -c "SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid='public.idx_retail_daily_current_date_store_class_n1'::regclass;" | grep -qx t
+          pg -c "SELECT pg_size_pretty(pg_relation_size('public.idx_retail_daily_current_date_store_class_n1'::regclass)) AS synthetic_index_size;"
+          pg --csv -c "$q" > after.csv
+          diff -u before.csv after.csv
+          pg -c "EXPLAIN (ANALYZE, BUFFERS) $q"
+          pg -tA -c "SELECT count(*) FROM public.retail_employee_daily_attendance WHERE employee_code='SYN-NEW';" | grep -qx 1
+          pg -c "DROP INDEX CONCURRENTLY public.idx_retail_daily_current_date_store_class_n1;"
+          pg -tA -c "SELECT to_regclass('public.idx_retail_daily_current_date_store_class_n1') IS NULL;" | grep -qx t
+          pg --csv -c "$q" > rollback.csv
+          diff -u before.csv rollback.csv
+          echo "Native CREATE INDEX CONCURRENTLY passed with concurrent writer; same aggregates, valid index, successful drop and rollback."
+      - name: Stop isolated synthetic database
+        if: always()
+        run: docker rm -f retail-index-review || true
