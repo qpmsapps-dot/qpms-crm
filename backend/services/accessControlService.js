@@ -512,7 +512,24 @@ async function loadLegacyHospitalAccess(client, authUserId) {
   return legacyHospitalAccessFromRows({ user, scopes, client: clients[0] || null });
 }
 
-export async function resolveCurrentUserAccess({
+// A list/report request evaluates the same actor against many resources.
+// Share only the actor's raw authorization rows for that single request;
+// each resource still runs the existing scope, permission and expiry checks.
+export function createCurrentUserAccessResolver({client, authUser, profile = null}) {
+  let unifiedRows, legacyRows;
+  return (context = {}) => resolveAccess({
+    ...context, client, authUser, profile,
+  }, {
+    unified: (authUserId, profileId) => unifiedRows ??= loadUnifiedRows(client, authUserId, profileId),
+    legacy: authUserId => legacyRows ??= loadLegacyHospitalAccess(client, authUserId),
+  });
+}
+
+export async function resolveCurrentUserAccess(args = {}) {
+  return resolveAccess(args);
+}
+
+async function resolveAccess({
   client,
   authUser,
   profile = null,
@@ -521,7 +538,7 @@ export async function resolveCurrentUserAccess({
   requestedClientId,
   requestedScopes = {},
   now = new Date(),
-} = {}) {
+} = {}, reads = null) {
   const authUserId = authUser?.id || profile?.auth_user_id;
   if (!authUserId) {
     return {
@@ -543,7 +560,7 @@ export async function resolveCurrentUserAccess({
   let unifiedAvailable = true;
   let unified = { granted: false, assignments: [], reason: 'not_checked', totalAssignmentRowsFound: 0 };
   try {
-    const rows = await loadUnifiedRows(client, authUserId, profile?.id);
+    const rows = await (reads ? reads.unified(authUserId, profile?.id) : loadUnifiedRows(client, authUserId, profile?.id));
     unified = evaluateUnifiedAssignments({
       authUserId,
       profile,
@@ -586,7 +603,7 @@ export async function resolveCurrentUserAccess({
     };
   }
 
-  const legacy = await loadLegacyHospitalAccess(client, authUserId);
+  const legacy = await (reads ? reads.legacy(authUserId) : loadLegacyHospitalAccess(client, authUserId));
   if (legacy && requestedContextMatchesLegacy(legacy, {
     requestedModule,
     requestedPermission,
