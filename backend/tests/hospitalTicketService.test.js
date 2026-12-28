@@ -572,11 +572,8 @@ test('notification list enriches complaint thumbnails with one attachment query'
     storage: {
       from(bucket) {
         return {
-          async createSignedUrl(path, seconds) {
-            return {
-              data: { signedUrl: `https://signed.example/${bucket}/${path}?ttl=${seconds}` },
-              error: null,
-            };
+          async createSignedUrls(paths, seconds) {
+            return {data: paths.map(path=>({path,signedUrl:`https://signed.example/${bucket}/${path}?ttl=${seconds}`}))};
           },
         };
       },
