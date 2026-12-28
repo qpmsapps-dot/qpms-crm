@@ -1,3 +1,4 @@
+import { batchSignedUrls } from './batchSignedUrls.js';
 import { resolveCurrentUserAccess } from './accessControlService.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -486,7 +487,7 @@ function safeComment(comment) {
   };
 }
 
-async function safeAttachment(client, attachment) {
+function safeAttachment(attachment, signedUrl = null) {
   const safe = {
     id: attachment.id,
     ticket_id: attachment.ticket_id,
@@ -496,14 +497,13 @@ async function safeAttachment(client, attachment) {
     size_bytes: attachment.size_bytes,
     is_client_visible: attachment.is_client_visible,
     created_at: attachment.created_at,
-    signed_url: null,
+    signed_url: signedUrl,
   };
-  if (!attachment.storage_bucket || !attachment.storage_path) return safe;
-  const signed = await client.storage
-    .from(attachment.storage_bucket)
-    .createSignedUrl(attachment.storage_path, 300);
-  if (!signed.error) safe.signed_url = signed.data?.signedUrl || null;
   return safe;
+}
+async function safeAttachments(client, attachments) {
+  const signed=await batchSignedUrls(client,attachments.map(a=>({bucket:a.storage_bucket,path:a.storage_path})),300);
+  return attachments.map((attachment,index)=>safeAttachment(attachment,signed[index].signedUrl));
 }
 
 async function attachmentCounts(client, ticketIds) {
@@ -684,12 +684,10 @@ async function firstComplaintAttachments(client, ticketIds) {
     .eq('attachment_type', 'complaint_photo')
     .order('created_at', { ascending: true });
   if (error) throw error;
-  const byTicket = new Map();
-  for (const attachment of data || []) {
-    if (byTicket.has(attachment.ticket_id)) continue;
-    byTicket.set(attachment.ticket_id, await safeAttachment(client, attachment));
-  }
-  return byTicket;
+  const first=new Map();
+  for(const attachment of data||[])if(!first.has(attachment.ticket_id))first.set(attachment.ticket_id,attachment);
+  const safe=await safeAttachments(client,[...first.values()]);
+  return new Map(safe.map(attachment=>[attachment.ticket_id,attachment]));
 }
 
 export async function listWebHospitalTickets(client, access, filters = {}) {
@@ -869,10 +867,10 @@ export async function getWebHospitalTicketDetail(client, access, ticketId, filte
     : events.data || [];
   const visibleComments = (comments.data || []).filter((comment) => !clientPresentation || comment.is_client_visible === true);
   const visibleAttachments = (attachments.data || []).filter((attachment) => !clientPresentation || attachment.is_client_visible === true);
-  const safeAttachments = await Promise.all(visibleAttachments.map((attachment) => safeAttachment(client, attachment)));
+  const safeAttachmentRows = await safeAttachments(client, visibleAttachments);
   const baseTicket = clientPresentation
-    ? clientSafeListRow(ticket, safeAttachments.length)
-    : listRow(ticket, safeAttachments.length);
+    ? clientSafeListRow(ticket, safeAttachmentRows.length)
+    : listRow(ticket, safeAttachmentRows.length);
   const responseTicket = {
       ...baseTicket,
       description: ticket.description,
@@ -897,7 +895,7 @@ export async function getWebHospitalTicketDetail(client, access, ticketId, filte
     ticket: responseTicket,
     timeline: visibleEvents.map(clientPresentation ? clientSafeEvent : safeEvent),
     comments: visibleComments.map(clientPresentation ? clientSafeComment : safeComment),
-    attachments: safeAttachments,
+    attachments: safeAttachmentRows,
     assignment_history: clientPresentation ? [] : assignmentHistory.data || [],
   };
 }

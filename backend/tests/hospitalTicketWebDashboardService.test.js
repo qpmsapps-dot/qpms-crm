@@ -96,10 +96,10 @@ function mockClientForDetail() {
       from(bucket) {
         assert.equal(bucket, 'private-bucket');
         return {
-          createSignedUrl(path, seconds) {
-            assert.equal(path, 'private/path/photo.jpg');
+          createSignedUrls(paths, seconds) {
+            assert.deepEqual(paths, ['private/path/photo.jpg']);
             assert.equal(seconds, 300);
-            return Promise.resolve({ data: { signedUrl: 'https://signed.example/photo.jpg' }, error: null });
+            return Promise.resolve({ data: paths.map(path=>({path,signedUrl:'https://signed.example/photo.jpg'})), error: null });
           },
         };
       },

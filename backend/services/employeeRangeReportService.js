@@ -1,3 +1,4 @@
+import { batchSignedUrls } from './batchSignedUrls.js';
 import { attachEffectiveEndEvidence } from './foKmReportEvidenceService.js';
 import { loadApprovedOctoberRecoveries, attachRangeRecovery } from './foOctoberRecoveryReportingService.js';
 import {
@@ -558,19 +559,8 @@ export async function attachAuthorizedTravelClaimProofs(client, claims = []) {
       authorized_signed_url: null,
     }];
   });
-  return Promise.all(proofs.map(async (proof) => {
-    try {
-      const signed = await client.storage
-        .from(TRAVEL_CLAIM_PROOF_BUCKET)
-        .createSignedUrl(proof.storage_path, TRAVEL_CLAIM_PROOF_SIGNED_URL_SECONDS);
-      return {
-        ...proof,
-        authorized_signed_url: signed.error ? null : signed.data?.signedUrl || null,
-      };
-    } catch {
-      return proof;
-    }
-  }));
+  const signed=await batchSignedUrls(client,proofs.map(p=>({bucket:TRAVEL_CLAIM_PROOF_BUCKET,path:p.storage_path})),TRAVEL_CLAIM_PROOF_SIGNED_URL_SECONDS,{tolerateThrown:true});
+  return proofs.map((proof,index)=>({...proof,authorized_signed_url:signed[index].signedUrl}));
 }
 
 function completedDistanceLegs(legs = []) {

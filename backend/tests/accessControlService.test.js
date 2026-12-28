@@ -5,6 +5,7 @@ import {
   evaluateUnifiedAssignments,
   legacyHospitalAccessFromRows,
   resolveCurrentUserAccess,
+  createCurrentUserAccessResolver,
   accessResponseForClient,
 } from '../services/accessControlService.js';
 
@@ -302,4 +303,27 @@ test('/api/access/me response helper redacts database ids and internal fields', 
   assert.equal(response.assignments[0].scopes[0].id, undefined);
   assert.equal(response.identity.app_metadata, undefined);
   assert.equal(response.identity.user_metadata, undefined);
+});
+
+
+test('request-local authorization loads ten unified tables once and rechecks every resource', async () => {
+  const db = mockClient({unifiedRows: baseRows().assignments});
+  let reads=0;
+  const client={from(table){reads++;return db.from(table);}};
+  const identity={client,authUser:{id:authUserId},profile:baseRows().profile};
+  const requests=Array.from({length:50},(_,i)=>({
+    requestedModule:'client_ticketing',requestedPermission:'hospital_ticket.create',
+    requestedClientId:clientId,requestedScopes:{location:i%2?locationId:'forbidden'},now,
+  }));
+  const baseline=[];
+  for(const request of requests)baseline.push(await resolveCurrentUserAccess({...identity,...request}));
+  assert.equal(reads,500);
+  reads=0;
+  const evalRequest=createCurrentUserAccessResolver(identity);
+  const actual=await Promise.all(requests.map(request=>evalRequest(request)));
+  assert.deepEqual(actual,baseline);
+  assert.equal(actual.filter(r=>r.access_granted).length,25);
+  assert.equal(reads,10);
+  await createCurrentUserAccessResolver(identity)(requests[1]);
+  assert.equal(reads,20,'a new request must reread grants');
 });

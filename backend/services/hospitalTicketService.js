@@ -1,3 +1,4 @@
+import { batchSignedUrls } from './batchSignedUrls.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -646,8 +647,11 @@ async function firstComplaintPhotos(client, ticketIds) {
     .order('created_at', { ascending: true });
   if (error) throw error;
   const byTicket = new Map();
-  for (const attachment of data || []) {
-    if (byTicket.has(attachment.ticket_id)) continue;
+  const first = new Map();
+  for(const attachment of data || [])if(!first.has(attachment.ticket_id))first.set(attachment.ticket_id,attachment);
+  const selected=[...first.values()];
+  const signed=await batchSignedUrls(client,selected.map(a=>({bucket:a.storage_bucket,path:a.storage_path})),300);
+  for(const [index,attachment] of selected.entries()){
     const safe = {
       id: attachment.id,
       ticket_id: attachment.ticket_id,
@@ -659,12 +663,7 @@ async function firstComplaintPhotos(client, ticketIds) {
       created_at: attachment.created_at,
       signed_url: null,
     };
-    if (attachment.storage_bucket && attachment.storage_path) {
-      const signed = await client.storage
-        .from(attachment.storage_bucket)
-        .createSignedUrl(attachment.storage_path, 300);
-      if (!signed.error) safe.signed_url = signed.data?.signedUrl || null;
-    }
+    safe.signed_url=signed[index].signedUrl;
     byTicket.set(attachment.ticket_id, safe);
   }
   return byTicket;

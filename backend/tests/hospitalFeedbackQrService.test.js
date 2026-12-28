@@ -19,6 +19,8 @@ import {
   hashPublicQrToken,
   invalidQrResponse,
   listHospitalFeedbackQrs,
+  loadQrLocationOptions,
+  getHospitalFeedbackDashboard,
   normalizeGenericQrUrl,
   previewHospitalFeedbackQr,
   QR_ERROR_CORRECTION_LEVEL,
@@ -1516,4 +1518,34 @@ test('respondent name/comment migration adds only nullable respondent field and 
   assert.match(nameCommentMigration, /char_length\(comments\) <= 2000/i);
   assert.match(nameCommentMigration, /not valid/i);
   assert.doesNotMatch(nameCommentMigration, /grant\s+insert[\s\S]{0,120}to anon/i);
+});
+
+
+test('scoped QR registry and location list fetch actor grants once, not per row', async () => {
+ const allowed=locationRow(), denied=locationRow({id:'99999999-9999-4999-8999-999999999999'});
+ const locs=Array.from({length:50},(_,i)=>i%2?allowed:denied);
+ const qrRows=locs.map((location,i)=>qrRow({id:'synthetic-'+i,location}));
+ const user={id:'legacy-account',auth_user_id:'auth-limited',client_id:allowed.client_id,role_code:'facility_manager',profile_type:'internal',is_active:true};
+ const reads=[];
+ const tables={
+   hospital_locations:locs,hospital_feedback_qr_codes:qrRows,
+   hospital_feedback_submissions:locs.map((location,i)=>({id:"synthetic-"+i,location_id:location.id,hospital_id:location.client_id,block_id:location.block_id,rating:4,submitted_at:"2026-12-23T10:00:00Z"})),
+   access_user_assignments:[],hospital_ticket_users:[user],
+   hospital_ticket_user_scopes:[{scope_type:'location',client_id:allowed.client_id,location_id:allowed.id,can_view:true}],
+   hospital_clients:[allowed.client],
+ };
+ const client={from(table){reads.push(table);const data=tables[table]||[];const q={select(){return q;},eq(){return q;},gte(){return q;},lte(){return q;},lt(){return q;},or(){return q;},order(){return q;},limit(){return q;},maybeSingle:async()=>({data:data[0]||null}),then(resolve,reject){return Promise.resolve({data}).then(resolve,reject);}};return q;}};
+ const actor={authUser:{id:user.auth_user_id},profile:{id:'limited-profile',role:'FO',is_active:true}};
+ const baseline=[];for(const location of locs){try{await assertHospitalFeedbackQrAccess({client,...actor,location});baseline.push(location.id);}catch(error){assert.equal(error.statusCode,403);}}
+ assert.equal(baseline.length,25);assert.equal(reads.length,300);
+ reads.length=0;
+ const locations=await loadQrLocationOptions(client,actor);
+ assert.equal(locations.length,25);assert.deepEqual(locations.map(r=>r.id),baseline);assert.equal(reads.length,7);
+ reads.length=0;
+ const registry=await listHospitalFeedbackQrs({client,...actor,filters:{pageSize:100}});
+ assert.equal(registry.pagination.total,25);assert.equal(registry.items.length,25);assert.equal(reads.length,7);
+ reads.length=0;
+ const dashboard=await getHospitalFeedbackDashboard({client,...actor});
+ assert.deepEqual(dashboard,aggregateHospitalFeedbackDashboardRows(tables.hospital_feedback_submissions.filter(row=>row.location_id===allowed.id)));
+ assert.equal(reads.length,7);
 });
