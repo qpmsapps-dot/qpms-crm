@@ -261,7 +261,7 @@ export async function retailModuleDashboard(client,profile,input={}) {
  // Keep reported activity percentages separate from store-level completion and South rollups.
  let reported_maintenance=[];
  const reportedRead=(async()=>{
-  if(!mayReadReportedMaintenance({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:snapshot.stores}))return;
+  if(range.from!=='2026-12-01'||range.to<'2026-12-27'||!mayReadReportedMaintenance({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:snapshot.stores}))return;
   try {
    const {data,error}=await client.from('retail_maintenance_reported_status')
     .select('reporting_state,kind,reported_on,received_on,reported_percentage,completed_tasks,pending_tasks,total_tasks,distinct_stores,source_label')
@@ -272,5 +272,5 @@ export async function retailModuleDashboard(client,profile,input={}) {
   }catch{ /* Reference unavailable: canonical report remains usable. */ }
  })();
  await Promise.all([trainingRead,operationsRead,historicalRead,reportedRead]);
- return {...range,updated_at:new Date().toISOString(),stores:snapshot.stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state})),modules,historical_ifms,reported_maintenance};
+ return {...range,updated_at:new Date().toISOString(),stores:snapshot.stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state})),modules,historical_ifms,...(reported_maintenance.length?{reported_maintenance}:{})};
 }
