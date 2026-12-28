@@ -671,8 +671,9 @@ test('authorized travel claim proofs stay private and retain a row when signing 
       from(bucket) {
         calls.push({ bucket });
         return {
-          async createSignedUrl(path, expiresIn) {
-            calls.push({ path, expiresIn });
+          async createSignedUrls(paths, expiresIn) {
+            assert.equal(paths.length,1);
+            calls.push({ path:paths[0], expiresIn });
             return { data: null, error: { message: 'temporary storage failure' } };
           },
         };
