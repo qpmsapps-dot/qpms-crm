@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
 
-import { resolveCurrentUserAccess } from './accessControlService.js';
+import { createCurrentUserAccessResolver, resolveCurrentUserAccess } from './accessControlService.js';
 import { scopeAllows } from './hospitalTicketAuthService.js';
 import { activeWebProfile, hasCooWebVisibility } from './webRoleAccessService.js';
 
@@ -450,26 +450,35 @@ function scopeAllowsQr(scopes, location, permission) {
   }));
 }
 
-async function legacyHospitalQrAccess(client, authUserId, location, permission) {
-  if (!authUserId) return false;
-  const userResult = await client
-    .from('hospital_ticket_users')
-    .select('*')
-    .eq('auth_user_id', authUserId)
-    .eq('is_active', true)
-    .maybeSingle();
-  if (userResult.error) throw userResult.error;
-  const user = userResult.data;
-  if (!user || user.client_id !== location.client_id) return false;
-  if (permission === 'generate' && !['operations_executive', 'facility_manager', 'housekeeping_supervisor'].includes(user.role_code)) {
-    return false;
-  }
-  const scopesResult = await client
-    .from('hospital_ticket_user_scopes')
-    .select('*')
-    .eq('hospital_ticket_user_id', user.id);
-  if (scopesResult.error) throw scopesResult.error;
-  return scopeAllowsQr(scopesResult.data || [], location, permission);
+function createLegacyHospitalQrAccess(client, authUserId) {
+  let userRead, scopeRead;
+  return async (location, permission) => {
+    if (!authUserId) return false;
+    const userResult = await (userRead ??= Promise.resolve(client
+      .from('hospital_ticket_users')
+      .select('*')
+      .eq('auth_user_id', authUserId)
+      .eq('is_active', true)
+      .maybeSingle()));
+    if (userResult.error) throw userResult.error;
+    const user = userResult.data;
+    if (!user || user.client_id !== location.client_id) return false;
+    if (permission === 'generate' && !['operations_executive', 'facility_manager', 'housekeeping_supervisor'].includes(user.role_code)) {
+      return false;
+    }
+    const scopesResult = await (scopeRead ??= Promise.resolve(client
+      .from('hospital_ticket_user_scopes')
+      .select('*')
+      .eq('hospital_ticket_user_id', user.id)));
+    if (scopesResult.error) throw scopesResult.error;
+    return scopeAllowsQr(scopesResult.data || [], location, permission);
+  };
+}
+
+function createHospitalFeedbackQrAccess({client, authUser, profile}) {
+  const resolve = createCurrentUserAccessResolver({client, authUser, profile});
+  const legacy = createLegacyHospitalQrAccess(client, authUser?.id || profile?.auth_user_id);
+  return (location, permission = 'view') => checkHospitalFeedbackQrAccess({profile, location, permission}, resolve, legacy);
 }
 
 export async function assertHospitalFeedbackQrAccess({
@@ -479,15 +488,16 @@ export async function assertHospitalFeedbackQrAccess({
   location,
   permission = 'view',
 }) {
+  return createHospitalFeedbackQrAccess({client, authUser, profile})(location, permission);
+}
+
+async function checkHospitalFeedbackQrAccess({profile, location, permission}, resolve, legacy) {
   if (permission === 'view' && hasPlatformQrReadVisibility(profile)) {
     return { allowed: true, source: 'platform_visibility' };
   }
   if (isPlatformQrAdmin(profile)) return { allowed: true, source: 'platform_role' };
 
-  const access = await resolveCurrentUserAccess({
-    client,
-    authUser,
-    profile,
+  const access = await resolve({
     requestedModule: 'hospital_feedback',
     requestedPermission: `hospital_feedback_qr.${permission}`,
     requestedScopes: {
@@ -500,7 +510,7 @@ export async function assertHospitalFeedbackQrAccess({
     return { allowed: true, source: access.source || 'unified' };
   }
 
-  if (await legacyHospitalQrAccess(client, authUser?.id || profile?.auth_user_id, location, permission)) {
+  if (await legacy(location, permission)) {
     return { allowed: true, source: 'legacy_hospital_scope' };
   }
 
@@ -519,10 +529,11 @@ export async function loadQrLocationOptions(client, { authUser, profile }) {
   const result = await query.limit(1000);
   if (result.error) throw result.error;
   const locations = [];
+  const authorize = createHospitalFeedbackQrAccess({client, authUser, profile});
   for (const row of result.data || []) {
     if (row.client?.is_active === false || row.client?.parent_client?.is_active === false || row.block?.is_active === false) continue;
     try {
-      await assertHospitalFeedbackQrAccess({ client, authUser, profile, location: row, permission: 'view' });
+      await authorize(row);
       locations.push({
         id: row.id,
         locationId: row.id,
@@ -737,11 +748,12 @@ export async function listHospitalFeedbackQrs({
   if (result.error) throw result.error;
 
   const authorizedRows = [];
+  const authorize = createHospitalFeedbackQrAccess({client, authUser, profile});
   for (const row of result.data || []) {
     if (!row?.location) continue;
     if (!matchesQrRegistryFilters(row, filters)) continue;
     try {
-      await assertHospitalFeedbackQrAccess({ client, authUser, profile, location: row.location, permission: 'view' });
+      await authorize(row.location);
       authorizedRows.push(row);
     } catch (error) {
       if (error.statusCode !== 403) throw error;
@@ -1727,9 +1739,10 @@ export async function getHospitalFeedbackDashboard({
   const result = await query.limit(5000);
   if (result.error) throw result.error;
   const rows = [];
+  const authorize = createHospitalFeedbackQrAccess({client, authUser, profile});
   for (const row of result.data || []) {
     try {
-      await assertHospitalFeedbackQrAccess({ client, authUser, profile, location: submissionLocationForAccess(row), permission: 'view' });
+      await authorize(submissionLocationForAccess(row));
       rows.push(row);
     } catch (error) {
       if (error.statusCode !== 403) throw error;
