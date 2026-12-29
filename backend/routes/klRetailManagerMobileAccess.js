@@ -11,16 +11,19 @@ export function klManagerIdentityHash(authId,profileId,role,state){
  return createHash('sha256').update([authId.toLowerCase(),profileId.toLowerCase(),roleKey(role),key(state)].join(':')).digest('hex');
 }
 
-export async function resolveKlRetailManagerMobileAccess(client,auth,profile,configured,now=Date.now()){
+export async function resolveKlRetailManagerMobileAccess(client,auth,profile,configured,now=Date.now(),branchHeadConfigured){
  if(!uuid(auth?.id)||!uuid(profile?.id))return null;
  const role=roleKey(profile.role),state=key(profile.state);
- if(!ordinaryFoCohort(configured).has(klManagerIdentityHash(auth.id,profile.id,role,profile.state)))return null;
+ const branchHead=role==='BRANCHHEAD';
+ const cohort=branchHead?branchHeadConfigured:configured;
+ if(!ordinaryFoCohort(cohort).has(klManagerIdentityHash(auth.id,profile.id,role,profile.state)))return null;
  if(auth.is_anonymous===true||profile.auth_user_id!==auth.id||profile.is_active!==true||
     profile.mobile_access_enabled!==true||key(profile.status)!=='ACTIVE'||
-    !['OPERATIONSMANAGER','KAM'].includes(role)||!['RELIANCERETAIL','RELIANCE'].includes(key(profile.business))||
+    !(branchHead?key(profile.business)==='ALLBUSINESSES':
+      ['OPERATIONSMANAGER','KAM'].includes(role)&&['RELIANCERETAIL','RELIANCE'].includes(key(profile.business)))||
     !['KL','KERALA'].includes(state)||typeof profile.employee_code!=='string'||!profile.employee_code.trim()||
     demo(profile)||demo(profile.metadata)||demo(auth.app_metadata))throw deny();
- const {data,error}=await client.rpc('rpc_mobile_kl_retail_manager_scope_v1',{
+ const {data,error}=await client.rpc(branchHead?'rpc_mobile_kl_branch_head_scope_v1':'rpc_mobile_kl_retail_manager_scope_v1',{
    p_auth_user_id:auth.id,p_profile_id:profile.id,
  });
  if(error)throw error.code==='42501'?deny():unavailable();
