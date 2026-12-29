@@ -22,7 +22,7 @@ export async function listMomStatuses(client, profile, input = {}) {
   const [stores, capabilities, moms] = await Promise.all([
     rows(client.from('store_master').select('id,business,client_name').in('id', storeIds)),
     rows(client.from('mom_business_capabilities').select('business_key,client_key').eq('is_enabled', true)),
-    rows(client.from('visit_moms').select('id,site_visit_id,status,follow_up_required,follow_up_date,updated_at,submitted_at').eq('employee_code', employeeCode).in('site_visit_id', ownedVisits.map((visit) => visit.id))),
+    rows(client.from('visit_moms').select('id,site_visit_id,status,workflow_status,deleted_at,follow_up_required,follow_up_date,updated_at,submitted_at').eq('employee_code', employeeCode).in('site_visit_id', ownedVisits.map((visit) => visit.id))),
   ]);
   const eligibleStores = new Set(stores.filter((store) => capabilities.some((capability) => capability.business_key === normalizeMomKey(store.business) || capability.client_key === normalizeMomKey(store.client_name))).map((store) => store.id));
   const momByVisit = new Map(moms.map((mom) => [mom.site_visit_id, mom]));
