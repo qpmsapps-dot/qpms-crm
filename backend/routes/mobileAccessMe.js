@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { resolveOrdinaryFoMobileAccess } from './ordinaryFoMobileAccess.js';
 
 // Resolve grants from server-owned configuration and the existing registry,
 // never from user-editable JWT metadata.
@@ -79,7 +80,7 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
 }
 
 export function mobileAccessMeHandler({
-  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash,
+  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes,
 }) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -89,7 +90,10 @@ export function mobileAccessMeHandler({
       const loginOnly = gurukulamLoginAccess(req.authUser, req.profile, gurukulamLoginIdentityHash);
       if (loginOnly) return res.json({ ok: true, access: loginOnly });
       const client = getClient();
-      const access = await resolveAccess(client, req.authUser, req.profile);
+      const ordinary = await resolveOrdinaryFoMobileAccess(
+        client, req.authUser, req.profile, ordinaryFoCohortHashes,
+      );
+      const access = ordinary ?? await resolveAccess(client, req.authUser, req.profile);
       // A ticket database failure closes just the optional Tickets tab. It must
       // not block admission to the existing non-ticket mobile features.
       let capability;
