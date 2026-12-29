@@ -6444,6 +6444,8 @@ app.get('/api/mobile-access/me', requireSupabaseJwt,
     getClient: requireServiceRoleSupabase,
     gurukulamLoginIdentityHash: process.env.GURUKULAM_MOBILE_LOGIN_IDENTITY_SHA256,
     ordinaryFoCohortHashes: process.env.RETAIL_ORDINARY_FO_MOBILE_IDENTITY_HASHES,
+    ordinaryFoV2CohortHashes: process.env.RETAIL_ORDINARY_FO_V2_IDENTITY_HASHES,
+    ordinaryFoV2PilotIdentityHash: process.env.RETAIL_ORDINARY_FO_V2_ACTIVE_PILOT_IDENTITY_HASH,
     ticketCapability: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
       process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true' ? standaloneMobileTicketCapability : undefined,
     resolveAccess: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
