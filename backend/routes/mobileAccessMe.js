@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { resolveOrdinaryFoMobileAccess } from './ordinaryFoMobileAccess.js';
+import { resolveKlRetailManagerMobileAccess } from './klRetailManagerMobileAccess.js';
 
 // Resolve grants from server-owned configuration and the existing registry,
 // never from user-editable JWT metadata.
@@ -80,7 +81,7 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
 }
 
 export function mobileAccessMeHandler({
-  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash,
+  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash, klRetailManagerCohortHashes,
 }) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -97,7 +98,10 @@ export function mobileAccessMeHandler({
         client, req.authUser, req.profile, ordinaryFoV2CohortHashes, Date.now(),
         { v2: true, activePilotIdentityHash: ordinaryFoV2PilotIdentityHash },
       ) : null;
-      const access = ordinary ?? ordinaryV2 ?? await resolveAccess(client, req.authUser, req.profile);
+      const klManager = ordinary == null && ordinaryV2 == null ? await resolveKlRetailManagerMobileAccess(
+        client, req.authUser, req.profile, klRetailManagerCohortHashes,
+      ) : null;
+      const access = ordinary ?? ordinaryV2 ?? klManager ?? await resolveAccess(client, req.authUser, req.profile);
       // A ticket database failure closes just the optional Tickets tab. It must
       // not block admission to the existing non-ticket mobile features.
       let capability;
