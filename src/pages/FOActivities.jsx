@@ -1,3 +1,5 @@
+import EndDayKmEvidenceTable from "../components/EndDayKmEvidenceTable.jsx";
+import { endDayKmExcelRows, endDayReceiptExcelRows } from "../utils/endDayKmEvidence.js";
 import HkMisOfficerHistory from "../components/reliance-retail/HkMisOfficerHistory.jsx";
 import { savedFoPayableKm, savedFoPetrolAmount, savedSiteRouteKm, savedRouteKmLabel } from '../utils/savedFoFinancials.js';
 import { runSupportedKmPeriod, supportedKmDryRun } from '../utils/supportedKmReconciliation.js';
@@ -4581,6 +4583,11 @@ async function exportEmployeeRangeExcelWithOptions({
   }
   if (options.siteVisits !== false) {
     appendExcelJsSheet(workbook, "Site Visits", rows.siteVisits);
+    if (options.includeEndDayAudit === true) {
+      appendExcelJsSheet(workbook, "End Day KM Evidence", endDayKmExcelRows(dataset));
+      const receipts = endDayReceiptExcelRows(dataset);
+      if (receipts.length) appendExcelJsSheet(workbook, "KM Credit Receipts", receipts);
+    }
   }
 
   let photoResult = { found: activityPhotoExportRows(activityUploads).length, embedded: 0, skipped: 0, optimizedBytes: 0 };
@@ -8309,6 +8316,10 @@ function FieldOfficerDetailsView({
     if (lastAttendance.logout_time) {
       const endCoordinates = attendanceEndCoordinates(lastAttendance);
       const storedFinal=attendanceMetadata(lastAttendance);
+      const lastDayAudit = fullTechnicalAccess ? storedFinal.end_day_report_audit : null;
+      const observedFix = lastDayAudit?.last_recognized_gps;
+      const observedCoordinates = observedFix && hasFiniteCoordinates([observedFix.latitude, observedFix.longitude])
+        ? { latitude: Number(observedFix.latitude), longitude: Number(observedFix.longitude) } : null;
       const finalEvidence=storedFinal.shared_km_final_leg||(storedFinal.final_return_leg_included_in_payable===true&&storedFinal.final_return_leg_km!=null?{source:storedFinal.final_return_leg_provider,already_included_km:storedFinal.final_return_leg_km,new_eligible_km:0}:null);
       const effectiveEndEvidence=attendanceMetadata(lastAttendance).effective_end_evidence;
       const staleAutoEndNote = [staleAutoEndReviewNote(lastAttendance),effectiveEndEvidence?
@@ -8351,6 +8362,8 @@ function FieldOfficerDetailsView({
           ? `${endCoordinates.latitude.toFixed(5)}, ${endCoordinates.longitude.toFixed(5)}`
           : "--",
         locationCoordinates: endCoordinates,
+        observedCoordinates,
+        observedNote: observedCoordinates ? `Last observed GPS (not verified end): ${formatDateTime(observedFix.captured_at)}; accuracy ${observedFix.accuracy_m ?? "--"} m; age ${observedFix.age_minutes ?? "--"} min` : "",
         checkIn: "--",
         checkOut: formatDateTime(lastAttendance.logout_time),
         duration: durationMinutesLabel(workingMinutes),
@@ -8362,7 +8375,7 @@ function FieldOfficerDetailsView({
       });
     }
     return rows;
-  }, [firstAttendance, lastAttendance, totalKm, visits, workingMinutes]);
+  }, [firstAttendance, lastAttendance, totalKm, visits, workingMinutes, fullTechnicalAccess]);
 
   const selectedTravelFromPrevious = selectedVisit
     ? activeVisitIndex === 0
@@ -9232,6 +9245,10 @@ function FieldOfficerDetailsView({
                         ) : (
                           "--"
                         )}
+                        {row.observedCoordinates ? <div className="mt-1 text-[10px] text-slate-500">
+                          <a className="font-bold text-qpms-700 underline" href={visitGoogleMapsUrl(row.observedCoordinates)} target="_blank" rel="noreferrer">{formatVisitCoordinates(row.observedCoordinates)}</a>
+                          <div>{row.observedNote}</div>
+                        </div> : null}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3">{row.checkIn}</td>
                       <td className="whitespace-nowrap px-3 py-3">{row.checkOut}</td>
@@ -9322,6 +9339,7 @@ function FieldOfficerDetailsView({
               Missing KM is captured for review only. It is added to payable KM only after Operations Manager / Branch Head approval.
             </p>
           </section>
+          {fullTechnicalAccess ? <EndDayKmEvidenceTable dataset={rangeDataset} /> : null}
 
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -10813,6 +10831,9 @@ function FieldOfficerDetailsView({
                           <td className="border border-slate-200 px-2 py-2">{visitDate}</td>
                           <td className="border border-slate-200 px-2 py-2">
                             {[row.site_name, row.client_name].filter(Boolean).join(" / ")}
+                            {fullTechnicalAccess && row.row_type === "end_day" && row.end_day_report_audit?.last_recognized_gps ? <div className="mt-1 text-[10px] text-slate-600">
+                              Last observed GPS (not verified end): {row.end_day_report_audit.last_recognized_gps.latitude}, {row.end_day_report_audit.last_recognized_gps.longitude}; {formatDateTime(row.end_day_report_audit.last_recognized_gps.captured_at)}; accuracy {row.end_day_report_audit.last_recognized_gps.accuracy_m ?? "--"} m.
+                            </div> : null}
                           </td>
                           <td className="border border-slate-200 px-2 py-2">
                             {row.check_in_time ? formatDateTime(row.check_in_time) : "--"}
@@ -10845,6 +10866,8 @@ function FieldOfficerDetailsView({
                 </tbody>
               </table>
             </section>
+
+            {fullTechnicalAccess ? <EndDayKmEvidenceTable dataset={rangeDataset} print /> : null}
 
             <section className="fo-report-acknowledgement mt-6 rounded-lg border border-slate-300 p-4">
               <h2 className="text-base font-black text-slate-900">
@@ -13857,7 +13880,7 @@ export default function FOActivities() {
             dataset: employeeRangeDataset,
             activityUploads,
             travelClaimProofs,
-            options,
+            options: { ...options, includeEndDayAudit: fullTechnicalAccess },
             onProgress,
           })}
         onRecalculateKm={!readOnlyDemo && ['admin', 'qpmsadmin'].includes(currentRole) ? recalculateSelectedOfficerKm : null}

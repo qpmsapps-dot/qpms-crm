@@ -248,6 +248,7 @@ function safeEmployee(profile = {}) {
 const SAFE_ATTENDANCE_METADATA_KEYS = [
   'shared_km_last_receipt',
   'effective_end_evidence',
+  'end_day_report_audit',
   'shared_km_final_leg',
   'approved_adjustment_included_in_payable',
   'approved_adjustment_km',
@@ -676,6 +677,13 @@ function buildSiteVisitSummary(attendances, visitsByAttendance, legsByAttendance
       attendance_date: attendance.attendance_date,
       row_type: ended ? 'end_day' : 'end_day_pending',
       effective_end_evidence:attendance.metadata?.effective_end_evidence||null,
+      end_day_report_audit: ended ? attendance.metadata?.end_day_report_audit || null : null,
+      end_day_final_leg: ended && attendance.metadata?.shared_km_final_leg
+        ? safeMetadata(attendance.metadata.shared_km_final_leg, ['status','source','reason','km','payable_km','already_included_km','new_eligible_km','evidence_status'])
+        : null,
+      day_recorded_payable_km: attendance.total_approved_km ?? null,
+      day_gps_audit_km: attendance.actual_travel_km ?? null,
+      day_recorded_petrol_amount: attendance.petrol_amount ?? null,
       site_name: ended
         ? isStaleAttendance(attendance) ? 'Auto Ended' : 'End Day'
         : 'End Day Pending',
@@ -952,7 +960,11 @@ export async function loadAuthorizedEmployeeRange(client, actor, query = {}) {
       .order('login_time', { ascending: true })
       .order('id', { ascending: true }));
   mark('attendance');
-  await attachEffectiveEndEvidence(client,attendances);
+  // Same technical role boundary as the existing GPS audit tab. Existing
+  // employee/state authorization above remains the first gate.
+  const technicalRole = text(actor?.role).toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  const includeEndDayAudit = ['admin','developer','qpms admin','qpmsadmin','it admin','management it admin','md'].includes(technicalRole);
+  await attachEffectiveEndEvidence(client,attendances,process.env,{includeEndDayAudit});
   mark('effective_end_evidence');
   const attendanceIds = attendances.map((row) => row.id).filter(Boolean);
   const visits = attendanceIds.length
