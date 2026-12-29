@@ -28,7 +28,7 @@ test('disabled MEPC policy does not expose the training workflow',async()=>{
  const r=await resolveKlRetailManagerMobileAccess(db(base,scope(base,{mepc_training:false})),auth,base,hash(base));
  assert.ok(!r.permissions.includes('training.mepc.create'));assert.ok(r.permissions.includes('attendance.start_day'));
 });
-for(const changes of [{state:'TN'},{state:'AP'},{role:'FO'},{role:'Branch Head'},{role:'MIS_HK'},{role:'MIS_MEPC'},{role:'CENTRAL_MIS'},{role:'South Head'},{business:'Standalone'},{is_active:false},{mobile_access_enabled:false},{status:'Inactive'},{auth_user_id:base.id},{metadata:{read_only:true}}]){
+for(const changes of [{state:'TN'},{state:'AP'},{role:'FO'},{role:'MIS_HK'},{role:'MIS_MEPC'},{role:'CENTRAL_MIS'},{role:'South Head'},{business:'Standalone'},{is_active:false},{mobile_access_enabled:false},{status:'Inactive'},{auth_user_id:base.id},{metadata:{read_only:true}}]){
  test('deny '+JSON.stringify(changes),async()=>{
   const p={...base,...changes};await assert.rejects(resolveKlRetailManagerMobileAccess({rpc(){throw Error('not authorized');}},auth,p,hash(p)),{status:403});
  });
@@ -63,4 +63,45 @@ test('HTTP mounted KL route checks current profile and query override',async t=>
  let r=await fetch(url);assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.ok((await r.json()).access.permissions.includes('training.mepc.create'));
  r=await fetch(url+'?profile_id=other');assert.equal(r.status,400);assert.equal(calls,1);
  profile={...base,is_active:false};r=await fetch(url);assert.equal(r.status,403);assert.equal(calls,1);
+});
+
+const bh={...base,role:'Branch Head',business:'All Businesses'};
+const bhDb=(p=bh,data=scope(p),error=null)=>({rpc:async(name,args)=>{
+ assert.equal(name,'rpc_mobile_kl_branch_head_scope_v1');
+ assert.deepEqual(args,{p_auth_user_id:auth.id,p_profile_id:p.id});
+ return {data,error};
+}});
+test('branch head requires independent opt-in; manager cohort never unlocks BH',async()=>{
+ assert.equal(await resolveKlRetailManagerMobileAccess({rpc(){throw Error('unexpected');}},auth,bh,hash(bh)),null);
+ const r=await resolveKlRetailManagerMobileAccess(bhDb(),auth,bh,hash(base),Date.now(),hash(bh));
+ assert.equal(r.identity.role,'Branch Head');
+ assert.deepEqual(r.assignments[0].scopes,[{scope_type:'employee_self',scope_id:bh.id}]);
+ assert.ok(r.permissions.includes('training.mepc.create'));
+ assert.ok(!r.permissions.some(x=>x.includes('hk')||x.includes('deep_cleaning')||x.includes('admin')||x.includes('approve')));
+});
+for(const change of [{state:'TN'},{business:'Reliance Retail'},{business:'Standalone'},{is_active:false},{mobile_access_enabled:false},{status:'Inactive'},{auth_user_id:bh.id},{metadata:{read_only:true}}]){
+ test('branch head rejects '+JSON.stringify(change),async()=>{
+   const p={...bh,...change};
+   await assert.rejects(resolveKlRetailManagerMobileAccess({rpc(){throw Error('unexpected');}},auth,p,'',Date.now(),hash(p)),{status:403});
+ });
+}
+test('FO and MIS cannot use branch head enrollment, even with their identity hash',async()=>{
+ for(const role of ['FO','MIS_HK','MIS_MEPC','KAM','South Head']){
+  const p={...bh,role};
+  assert.equal(await resolveKlRetailManagerMobileAccess({rpc(){throw Error('unexpected');}},auth,p,'',Date.now(),hash(p)),null);
+ }
+});
+test('branch head native training denied and pilot respected',async()=>{
+ const r=await resolveKlRetailManagerMobileAccess(bhDb(bh,scope(bh,{mepc_training:false})),auth,bh,'',Date.now(),hash(bh));
+ assert.ok(!r.permissions.includes('training.mepc.create'));
+ assert.equal(await resolveKlRetailManagerMobileAccess(bhDb(bh,{kind:'pilot'}),auth,bh,'',Date.now(),hash(bh)),null);
+});
+test('mounted HTTP branch head grant uses independent cohort and denies revoked account',async t=>{
+ const {default:express}=await import('express');let profile={...bh};const app=express();
+ app.get('/api/mobile-access/me',(req,res,next)=>{req.authUser=auth;req.profile=profile;next()},
+ mobileAccessMeHandler({klBranchHeadCohortHashes:hash(bh),getClient:()=>bhDb()}));
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>new Promise(r=>server.close(r)));
+ const url='http://127.0.0.1:'+server.address().port+'/api/mobile-access/me';
+ let r=await fetch(url);assert.equal(r.status,200);assert.ok((await r.json()).access.permissions.includes('attendance.start_day'));
+ profile={...bh,mobile_access_enabled:false};r=await fetch(url);assert.equal(r.status,403);
 });
