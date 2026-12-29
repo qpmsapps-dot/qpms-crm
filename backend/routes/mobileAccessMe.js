@@ -80,7 +80,7 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
 }
 
 export function mobileAccessMeHandler({
-  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes,
+  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash,
 }) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -93,7 +93,11 @@ export function mobileAccessMeHandler({
       const ordinary = await resolveOrdinaryFoMobileAccess(
         client, req.authUser, req.profile, ordinaryFoCohortHashes,
       );
-      const access = ordinary ?? await resolveAccess(client, req.authUser, req.profile);
+      const ordinaryV2 = ordinary == null ? await resolveOrdinaryFoMobileAccess(
+        client, req.authUser, req.profile, ordinaryFoV2CohortHashes, Date.now(),
+        { v2: true, activePilotIdentityHash: ordinaryFoV2PilotIdentityHash },
+      ) : null;
+      const access = ordinary ?? ordinaryV2 ?? await resolveAccess(client, req.authUser, req.profile);
       // A ticket database failure closes just the optional Tickets tab. It must
       // not block admission to the existing non-ticket mobile features.
       let capability;

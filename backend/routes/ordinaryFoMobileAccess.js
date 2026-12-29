@@ -28,23 +28,29 @@ export function ordinaryFoCohort(value) {
     ? new Set(hashes) : new Set();
 }
 
-export async function resolveOrdinaryFoMobileAccess(client, authUser, profile, configuredCohort, now = Date.now()) {
+export async function resolveOrdinaryFoMobileAccess(client, authUser, profile, configuredCohort, now = Date.now(), options = {}) {
   if (!uuid(authUser?.id) || !uuid(profile?.id)) return null;
-  if (!ordinaryFoCohort(configuredCohort).has(ordinaryFoIdentityHash(authUser.id, profile.id))) return null;
+  const identityHash = ordinaryFoIdentityHash(authUser.id, profile.id);
+  if (!ordinaryFoCohort(configuredCohort).has(identityHash)) return null;
+  const useV2 = options.v2 === true;
+  const allowActivePilot = useV2 && typeof options.activePilotIdentityHash === 'string' &&
+    options.activePilotIdentityHash === identityHash;
 
   if (authUser.is_anonymous === true || profile.auth_user_id !== authUser.id ||
     profile.is_active !== true || profile.mobile_access_enabled !== true ||
     normalize(profile.status) !== 'ACTIVE' ||
     !['FO','FIELDOFFICER'].includes(normalize(profile.role)) ||
     !['RELIANCE','RELIANCERETAIL'].includes(normalize(profile.business)) ||
-    !allowedStates.has(normalize(profile.state)) ||
+    !(allowedStates.has(normalize(profile.state)) ||
+      (useV2 && ['AP','ANDHRAPRADESH'].includes(normalize(profile.state)))) ||
     typeof profile.employee_code !== 'string' || !profile.employee_code.trim() ||
     demo(profile) || demo(profile.metadata) || demo(authUser.app_metadata)) throw deny();
 
   // Only the DB can check the private pilot registry and uniqueness atomically.
   // The RPC is service-role-only; a failure never opens legacy permissions.
-  const { data, error } = await client.rpc('rpc_mobile_ordinary_fo_scope_v1', {
+  const { data, error } = await client.rpc(useV2 ? 'rpc_mobile_ordinary_fo_scope_v2' : 'rpc_mobile_ordinary_fo_scope_v1', {
     p_auth_user_id: authUser.id, p_profile_id: profile.id,
+    ...(useV2 ? { p_transition_active_pilot: allowActivePilot } : {}),
   });
   if (error) throw error.code === '42501' ? deny() : unavailable();
   if (data?.kind === 'pilot') return null; // Existing pilot resolver remains authoritative.
