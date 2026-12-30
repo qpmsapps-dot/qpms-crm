@@ -481,5 +481,5 @@ CREATE TABLE "public"."training_events" ("id" uuid PRIMARY KEY,
 "actor_profile_id" uuid,
 "training_session_id" uuid);
 CREATE FUNCTION public.training_role_v4(p_role text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT CASE regexp_replace(upper(coalesce(p_role,'')),'[^A-Z0-9]','','g') WHEN 'FIELDOFFICER' THEN 'FO' WHEN 'KEYACCOUNTMANAGER' THEN 'KAM' WHEN 'OM' THEN 'OPERATIONSMANAGER' WHEN 'OPERATIONMANAGER' THEN 'OPERATIONSMANAGER' WHEN 'OPSMANAGER' THEN 'OPERATIONSMANAGER' WHEN 'BH' THEN 'BRANCHHEAD' ELSE regexp_replace(upper(coalesce(p_role,'')),'[^A-Z0-9]','','g') END $$;
-CREATE FUNCTION public.rpc_combined_release_begin(uuid,uuid,text) RETURNS void LANGUAGE plpgsql AS $ BEGIN RETURN; END $;
-CREATE FUNCTION public.rpc_combined_release_end(uuid,uuid) RETURNS void LANGUAGE plpgsql AS $ BEGIN RETURN; END $;
+CREATE FUNCTION public.rpc_combined_release_begin(uuid,uuid,text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN RETURN; END $$;
+CREATE FUNCTION public.rpc_combined_release_end(uuid,uuid) RETURNS void LANGUAGE plpgsql AS $$ BEGIN RETURN; END $$;
