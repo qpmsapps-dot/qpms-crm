@@ -8,6 +8,7 @@ import { getAccessFoundation, getAccessScopeOptions, getHierarchyOptions, lookup
 
 const emptyForm = {
   retail_mis_states: [], retail_mis_revision: 0, retail_mis_reason: '',
+  retail_mis_mobile_access_change: undefined,
   user_type: 'internal',
   employee_code: '',
   full_name: '',
@@ -106,6 +107,8 @@ function isIfmsBusiness(value) {
 
 function normalizeInitial(initialUser) {
   if (!initialUser) return emptyForm;
+  const initialRole = initialUser.raw?.role || initialUser.role || 'FO';
+  const fieldMis = RETAIL_MIS_ASSIGNABLE_ROLES.includes(initialRole);
   return {
     ...emptyForm,
     ...initialUser.raw,
@@ -116,13 +119,14 @@ function normalizeInitial(initialUser) {
     mobile: initialUser.mobile || '',
     email: initialUser.email || '',
     state: initialUser.state || '',
-    role: initialUser.raw?.role || initialUser.role || 'FO',
+    role: initialRole,
     designation: initialUser.designation || '',
     department: initialUser.department || '',
     business: initialUser.business || '',
     status: initialUser.status || 'Active',
     is_active: initialUser.isActive,
-    mobile_access_enabled: initialUser.mobileAccess,
+    mobile_access_enabled: fieldMis ? initialUser.retailMisAssignment?.retail_mis_mobile_access_enabled === true : initialUser.mobileAccess,
+    retail_mis_mobile_access_change: undefined,
     web_access_enabled: initialUser.webAccess,
     hospital_access_enabled: Boolean(initialUser.hospitalTicketingAccess?.id),
     hospital_role_code: initialUser.hospitalTicketingAccess?.role_code || 'housekeeping_supervisor',
@@ -276,14 +280,16 @@ export default function UserFormDrawer({
   const misStates=retailMisAssignableStates(values.role);
   const [misLoading,setMisLoading]=useState(false);
   const [verifiedMisAssignment,setVerifiedMisAssignment]=useState(null);
+  const matchesVerifiedMisScope=(role,states)=>Boolean(verifiedMisAssignment&&role===verifiedMisAssignment.role&&JSON.stringify([...new Set(states)].sort())===JSON.stringify([...new Set(verifiedMisAssignment.states)].sort()));
   const [emailSaveError,setEmailSaveError]=useState('');
   useEffect(()=>{if(!initialUser?.id)return;let live=true;queueMicrotask(()=>{if(live)setMisLoading(true);});authenticatedApiRequest({url:'/api/reliance-retail/mis/assignments'}).then(r=>{
     const a=r.data.result.assignments.find(a=>a.profile_id===initialUser.id);
     if(live&&a){
       const states=[...new Set(a.states.map(a.role==='MIS_HK'?retailMisState:retailOosState))];
-      setVerifiedMisAssignment({profileId:a.profile_id,role:a.role,revision:a.revision,states});
-      setValues(v=>({...v,retail_mis_states:states,retail_mis_revision:a.revision}));
-    }
+      setVerifiedMisAssignment({profileId:a.profile_id,role:a.role,revision:a.revision,states,mobileEnabled:a.retail_mis_mobile_access_enabled===true,mobileEffective:a.retail_mis_mobile_access_effective===true,mobileStatusVerified:typeof a.retail_mis_mobile_access_enabled==='boolean'&&typeof a.retail_mis_mobile_access_effective==='boolean'});
+      setValues(v=>({...v,retail_mis_states:states,retail_mis_revision:a.revision,
+        ...(v.role===a.role&&RETAIL_MIS_ASSIGNABLE_ROLES.includes(v.role)&&typeof v.retail_mis_mobile_access_change!=='boolean'?{mobile_access_enabled:a.retail_mis_mobile_access_enabled===true}:{})}));
+    }else if(live){setVerifiedMisAssignment(null);setValues(v=>({...v,retail_mis_revision:0,...(RETAIL_MIS_ASSIGNABLE_ROLES.includes(v.role)&&typeof v.retail_mis_mobile_access_change!=='boolean'?{mobile_access_enabled:false}:{})}));}
   }).catch(()=>{if(live){setVerifiedMisAssignment(null);setValues(v=>({...v,retail_mis_revision:null}));}}).finally(()=>{if(live)setMisLoading(false);});return()=>{live=false;};},[initialUser?.id]);
   const [errors, setErrors] = useState({});
   const [hierarchyOptions, setHierarchyOptions] = useState({
@@ -588,6 +594,20 @@ export default function UserFormDrawer({
       ...(gurukulamWork && key === 'business' && value !== 'Gurukulam' ? { state: '' } : {}),
       ...(gurukulamWork && key === 'role' && !gurukulamWorkRoles.has(value) ? { state: '', business: '' } : {}),
       ...(key==='role'&&RETAIL_MIS_ASSIGNABLE_ROLES.includes(value)?{retail_mis_states:[...new Set(current.retail_mis_states.map(value==='MIS_HK'?retailMisState:retailOosState))]}:{}),
+      // Mobile entitlement belongs to the reviewed role/state assignment. Scope edits
+      // must not silently carry the previous approval to a different assignment.
+      ...(key==='role'&&value!==current.role&&(RETAIL_MIS_ASSIGNABLE_ROLES.includes(value)||RETAIL_MIS_ASSIGNABLE_ROLES.includes(current.role))?{
+        retail_mis_mobile_access_change:undefined,
+        ...(RETAIL_MIS_ASSIGNABLE_ROLES.includes(value)?{
+          mobile_access_enabled:matchesVerifiedMisScope(value,current.retail_mis_states.map(value==='MIS_HK'?retailMisState:retailOosState))&&verifiedMisAssignment.mobileEnabled,
+          ...(mode==='add'&&!RETAIL_MIS_ASSIGNABLE_ROLES.includes(current.role)?{web_access_enabled:true}:{})
+        }:{})
+      }:{}),
+      ...(isMis&&key==='retail_mis_states'?{
+        retail_mis_mobile_access_change:undefined,
+        mobile_access_enabled:matchesVerifiedMisScope(current.role,value)&&verifiedMisAssignment.mobileEnabled,
+      }:{}),
+      ...(isMis&&key==='mobile_access_enabled'?{retail_mis_mobile_access_change:value}:{}),
       ...(key === 'user_type'
         ? {
           role: value === 'nims_contact' ? '' : 'FO',
@@ -831,7 +851,17 @@ export default function UserFormDrawer({
       gm_employee_code: values.gm_employee_code.trim().toUpperCase() || null,
       coo_employee_code: values.coo_employee_code.trim().toUpperCase() || null,
     };
-    if(isMis){payload.business='Reliance Retail';if(mode==='add'){payload.mobile_access_enabled=false;payload.web_access_enabled=true;}}
+    if(isMis){
+      payload.business='Reliance Retail';
+      // Editing web access or profile details must never mass-enroll or disable mobile.
+      if(typeof values.retail_mis_mobile_access_change==='boolean'){
+        payload.retail_mis_mobile_access_change=values.retail_mis_mobile_access_change;
+      }else if(mode==='edit'){
+        delete payload.mobile_access_enabled;
+      }else{
+        payload.mobile_access_enabled=false;
+      }
+    }
     if (mode === 'add') {
       const selectedAccessRole = foundation.roles.find((role) => role.id === values.access_role_id);
       const selectedAccessModule = foundation.modules.find((module) => module.id === values.access_module_id);
@@ -881,6 +911,10 @@ export default function UserFormDrawer({
         };
       }
       if (existingProfile?.id) {
+        if (isMis) {
+          setErrors({ email: 'Use Edit User to change access for an existing MIS employee.' });
+          return;
+        }
         if (gurukulamWork) {
           setErrors({ email: 'Use a new employee email. Update an existing employee through Edit User.' });
           return;
@@ -1284,21 +1318,33 @@ export default function UserFormDrawer({
             <h3 className="text-sm font-bold text-slate-950">Access</h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {[
-                ['mobile_access_enabled', 'Mobile Access Enabled'],
-                ['web_access_enabled', 'Web Access Enabled'],
+                ['mobile_access_enabled', 'Mobile Access'],
+                ['web_access_enabled', 'Web Access'],
               ].map(([key, label]) => (
-                <label key={key} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold">
-                  <input type="checkbox" checked={Boolean(values[key])} onChange={(event) => update(key, event.target.checked)} />
-                  {label}
+                <label key={key} className="flex flex-col justify-center rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold">
+                  <span className="flex items-center gap-2">
+                    <input type="checkbox" checked={Boolean(values[key])}
+                      disabled={isMis&&key==='mobile_access_enabled'&&mode==='edit'&&(misLoading||values.retail_mis_revision===null||Boolean(verifiedMisAssignment&&!verifiedMisAssignment.mobileStatusVerified))}
+                      onChange={(event) => update(key, event.target.checked)} />
+                    {label}
+                  </span>
+                  {isMis&&<span className="mt-1 text-xs font-medium text-slate-500">
+                    {key==='web_access_enabled'?'Assigned web permissions only; independent of mobile.':
+                    mode==='edit'&&misLoading?'Checking mobile access…':
+                    mode==='edit'&&(values.retail_mis_revision===null||Boolean(verifiedMisAssignment&&!verifiedMisAssignment.mobileStatusVerified))?'Mobile status not verified. Reopen this editor.':
+                    typeof values.retail_mis_mobile_access_change==='boolean'?'Change applies when saved.':
+                    mode==='edit'&&matchesVerifiedMisScope(values.role,values.retail_mis_states)&&verifiedMisAssignment.mobileEnabled&&!verifiedMisAssignment.mobileEffective?'Requested, not currently active.':
+                    'Tracking and activities according to the assigned role and states.'}
+                  </span>}
                 </label>
               ))}
-              {mode === 'edit' ? (
-                <label className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold">
-                  <input type="checkbox" checked={Boolean(values.is_active)} onChange={(event) => update('is_active', event.target.checked)} />
-                  Active Profile
-                </label>
-              ) : null}
             </div>
+            {mode === 'edit' ? (
+              <label className="mt-3 flex items-center gap-2 text-sm font-bold">
+                <input type="checkbox" checked={Boolean(values.is_active)} onChange={(event) => update('is_active', event.target.checked)} />
+                Active Profile
+              </label>
+            ) : null}
           </section> : null}
 
           <div className="sticky bottom-0 -mx-5 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4">

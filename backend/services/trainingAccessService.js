@@ -1,3 +1,4 @@
+import {fieldTrainingScope, assertFieldTrainingCategory, assertFieldTrainingVisit, filterFieldTrainingSessions} from './retailMisFieldTrainingScope.js';
 import { isRelianceRetailStore, isRelianceRetailValue, retailStateKey } from './clientDeepCleaningService.js';
 import { foOperationalAllowedEmployeeCodes } from './foOperationalAccessService.js';
 import { retailFoStateAllows } from './retailFoStoreScope.js';
@@ -48,7 +49,7 @@ export function assertTrainingActor(profile, { mutation = false } = {}) {
     throw trainingError(403, 'inactive_profile', 'An active profile is required.');
   }
   const canonicalRole = canonicalTrainingRole(profile.role);
-  if (mutation && !TRAINING_CREATE_ROLES.has(canonicalRole)) {
+  if (mutation && !TRAINING_CREATE_ROLES.has(canonicalRole) && !fieldTrainingScope(profile)) {
     throw trainingError(403, 'forbidden_role', 'This role cannot change structured Training.');
   }
   if (mutation && !isRelianceRetailValue(profile.business) && !profile.trainingRetailVerified) {
@@ -143,6 +144,8 @@ function employeeMatches(profile, record) {
 }
 
 function stateMatches(profile, state) {
+  const field=fieldTrainingScope(profile);
+  if(field)return field.states.includes(state);
   if (canonicalTrainingRole(profile?.role) === 'FO') return retailFoStateAllows(profile.state, state);
   const actorState = retailStateKey(profile?.state);
   return !actorState || actorState === retailStateKey(state);
@@ -181,6 +184,8 @@ export async function loadTrainingCreateContext(client, profile, input = {}) {
   if (!visit.check_in_time || visit.check_out_time || visit.checkout_time) {
     throw trainingError(409, 'site_visit_not_active', 'A current checked-in site visit is required.');
   }
+  const field=fieldTrainingScope(profile);
+  if(field)assertFieldTrainingVisit(field,attendance,visit,{active:true});
   return { attendance, visit };
 }
 
@@ -196,6 +201,8 @@ async function loadScopeRows(client) {
 
 export async function resolveTrainingReadScope(client, profile) {
   assertTrainingActor(profile);
+  const field=fieldTrainingScope(profile);
+  if(field)return {profiles:[],hierarchy:[],employeeCodes:new Set([field.employee]),fieldTraining:field};
   const retailScope = await resolveRetailLeadershipTrainingScope(client,profile)
     || await resolveRetailHkTrainingScope(client, profile);
   if (retailScope) {
@@ -233,9 +240,11 @@ function assertTrainingStore(session,store){
 export async function loadAuthorizedTrainingSession(client, profile, sessionId, { editable = false } = {}) {
   if (editable) profile = await resolveTrainingMutationProfile(client, profile);
   assertTrainingActor(profile, { mutation: editable });
-  const retailScope = editable ? null : await resolveRetailLeadershipTrainingScope(client,profile)
+  const field=fieldTrainingScope(profile);
+  const retailScope = editable || field ? null : await resolveRetailLeadershipTrainingScope(client,profile)
     || await resolveRetailHkTrainingScope(client, profile);
   let sessionQuery = client.from('training_sessions').select('*').eq('id', sessionId);
+  if(field)sessionQuery=sessionQuery.in('state_snapshot',field.states).eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
   if (retailScope) sessionQuery = applyRetailTrainingStoreScope(sessionQuery, retailScope)
     .eq('access_client_id', RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code', RELIANCE_TRAINING_CLIENT_CODE);
   const session = await one(
@@ -251,14 +260,19 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
   assertTrainingClient(session);
   const self = trainingEmployeeCode(profile);
   const creator = trainingCreator(envelope);
+  if(field){
+    const allowed=await filterFieldTrainingSessions(client,profile,[session],new Map([[envelope.id,envelope]]));
+    if(allowed.length!==1)throw trainingError(403,'session_read_forbidden','Training session is outside your field scope.');
+  }
   if (editable) {
     const category = await one(client.from('training_categories').select('*').eq('id', session.category_id), 'category_not_found', 'Training category was not found.');
     assertTrainingCategory(profile, category.code);
     if (session.status !== 'draft') throw trainingError(409, 'session_immutable', 'Submitted or cancelled Training sessions cannot be changed.');
     if (creator !== self) throw trainingError(403, 'not_session_creator', 'Only the session creator may change this draft.');
-    await loadTrainingCreateContext(client, profile, {
+    const active=await loadTrainingCreateContext(client, profile, {
       attendance_id: session.attendance_id, site_visit_id: session.site_visit_id,
     });
+    if(field&&active.visit.retail_store_id!==session.retail_store_id)throw trainingError(403,'store_scope_forbidden','Training must match the checked-in store.');
   } else if (retailScope || creator !== self) {
     const scope = await resolveTrainingReadScope(client, profile);
     assertTrainingHierarchy(scope,creator);
@@ -280,6 +294,7 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
 // no mutations, and no global permission cache.
 export async function loadAuthorizedTrainingExportSessions(client,profile,ids){
  assertTrainingActor(profile);
+ if(fieldTrainingScope(profile))throw trainingError(403,'field_export_forbidden','Use your own Training history.');
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  if(!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!uuid.test(id)))
   throw trainingError(400,'invalid_session_batch','Select 1 to 25 distinct Training sessions.');
@@ -334,6 +349,7 @@ export async function resolveTrainingMutationProfile(client, profile) {
 }
 export function assertTrainingCategory(profile, categoryCode) {
   assertTrainingActor(profile, {mutation: true});
+  if(fieldTrainingScope(profile)){assertFieldTrainingCategory(profile,categoryCode);return;}
   const role = canonicalTrainingRole(profile.role);
   const allowed = categoryCode === 'hk' ? role === 'FO'
     : categoryCode === 'technical_mep' && ['KAM','OPERATIONSMANAGER','BRANCHHEAD'].includes(role);

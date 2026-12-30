@@ -1,0 +1,61 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const db=new PGlite();
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const p=id(1),auth=id(101),duty=id(401),store=id(201);
+const lit=x=>"'"+x+"'";
+await db.exec(await readFile(new URL('./scope_fixture.sql',import.meta.url),'utf8'));
+await db.exec(`alter table public.fo_site_visits add column local_id text unique,add column metadata jsonb,add column check_in_latitude numeric(10,7),add column check_in_longitude numeric(10,7);
+alter table public.fo_attendance add column login_time timestamptz DEFAULT(now()-interval '1 hour');
+alter table public.reliance_retail_store_master add column latitude numeric(10,7),add column longitude numeric(10,7);`);
+await db.exec(await readFile(new URL('./retail_mis_field_scope_review.sql',import.meta.url),'utf8'));
+await db.exec(await readFile(new URL('./retail_mis_checkin_receipt_review.sql',import.meta.url),'utf8'));
+await db.exec(`insert into profiles values('${p}','${auth}','MIS_MEPC','MIS1',true,true,'Active','Reliance Retail'),('${id(2)}','${id(102)}','FO','FO1',true,true,'Active','Reliance Retail');
+insert into retail_mis_assignments values('${p}','${auth}','MIS1','MIS_MEPC',array['TN'],true,1);
+update retail_mis_field.control set enabled=true;
+insert into retail_mis_field.entitlements values('${p}','${auth}','MIS1','MIS_MEPC',1,true,'fixture-only');
+insert into reliance_retail_store_master values('${store}','S1','TN','Active',13.01,80.01),('${id(202)}','S2','KL','Active',13.02,80.02);
+insert into fo_attendance(id,fo_user_id,employee_code,status,logout_time) values('${duty}','MIS1','MIS1','Active',null),('${id(402)}','FO1','FO1','Active',null);`);
+async function as(role,actor,run){await db.exec('RESET ROLE; SET ROLE '+role);await db.query("select set_config('request.jwt.claim.sub',$1,false)",[actor||'']);try{return await run()}finally{await db.exec('RESET ROLE');}}
+const evidence=()=>({actual_latitude:13.01,actual_longitude:80.01,site_latitude:13.01,site_longitude:80.01,accuracy_meters:9.25,gps_timestamp:new Date().toISOString(),radius_outcome:'normal',calculated_distance_meters:0,minimum_plausible_distance_meters:0,warning_category:null});
+const issue=(local,e,options={})=>as('service_role','',async()=> (await db.query('select public.rpc_retail_mis_issue_checkin($1,$2,$3,$4,$5,$6) receipt',[options.actor||p,options.auth||auth,options.duty||duty,options.store||store,local,e])).rows[0].receipt);
+const insert=(n,local,e,receipt,opts={})=>as('authenticated',opts.auth||auth,()=>db.query('insert into fo_site_visits(id,fo_user_id,employee_code,attendance_id,retail_store_id,store_code,state,business,check_in_time,local_id,metadata,check_in_latitude,check_in_longitude) values($1,$2,$2,$3,$4,$5,$6,\'Reliance Retail\',$7,$8,$9,$10,$11) returning id,metadata',[id(n),opts.code||'MIS1',opts.duty||duty,opts.store||store,opts.storeCode||'S1',opts.state||'TN',e.gps_timestamp,local,{retail_mis_checkin_receipt:receipt,checkin_gps_timestamp:e.gps_timestamp,checkin_accuracy:e.accuracy_meters,checkin_radius_outcome:'FORGED'},opts.lat||e.actual_latitude,e.actual_longitude]));
+test('issue requires service role, scoped active duty and current store',async()=>{
+ const e=evidence();
+ await assert.rejects(as('authenticated',auth,()=>db.query('select public.rpc_retail_mis_issue_checkin($1,$2,$3,$4,$5,$6)',[p,auth,duty,store,'site-x',e])),/permission denied/);
+ await assert.rejects(issue('site-x',e,{auth:id(102)}),/retail_mis_checkin_denied/);
+ await assert.rejects(issue('site-x',e,{duty:id(402)}),/retail_mis_checkin_denied/);
+ await assert.rejects(issue('site-x',e,{store:id(202)}),/retail_mis_checkin_denied/);
+ await assert.rejects(issue('site-x',{...e,gps_timestamp:'2020-01-01T00:00:00Z'}),/evidence_invalid/);
+});
+test('receipt exact-bound and single-use; server overrides metadata',async()=>{
+ const e=evidence(),receipt=await issue('site-a',e);
+ assert.equal(await issue('site-a',e),receipt);
+ await assert.rejects(insert(501,'site-a',e,receipt,{lat:13.02}),/receipt_invalid/);
+ await assert.rejects(insert(501,'site-fake',e,receipt),/receipt_invalid/);
+ await assert.rejects(insert(501,'site-a',e,id(999)),/receipt_invalid/);
+ const r=await insert(501,'site-a',e,receipt);
+ assert.equal(r.rows[0].metadata.checkin_radius_outcome,'normal');
+ assert.equal(r.rows[0].metadata.retail_mis_checkin_receipt_id,receipt);
+ assert.equal(r.rows[0].metadata.retail_mis_checkin_receipt,undefined);
+ await assert.rejects(insert(502,'site-a',e,receipt),/receipt_invalid|unique constraint/);
+ await assert.rejects(issue('site-b',e),/open_visit_exists/);
+ await as('authenticated',auth,async()=>{
+  await assert.rejects(db.exec(`update fo_site_visits set check_in_latitude=14 where id='${id(501)}'`),/facts_immutable/);
+  const r=await db.query(`update fo_site_visits set check_out_time=now(),checkout_time=now(),metadata='{"checkin_radius_outcome":"FORGED"}' where id='${id(501)}' returning metadata`);
+  assert.equal(r.rows[0].metadata.checkin_radius_outcome,'normal');
+ });
+});
+test('receipt expired/revoked fails; ordinary FO unaffected',async()=>{
+ const e=evidence(),receipt=await issue('site-expired',e);
+ await db.query("update retail_mis_field.checkin_receipts set expires_at=now()-interval '1 second' where id=$1",[receipt]);
+ await assert.rejects(insert(503,'site-expired',e,receipt),/receipt_invalid/);
+ const revoked=await issue('site-revoked',e);
+ await db.exec('update retail_mis_assignments set revision=2');
+ await assert.rejects(insert(504,'site-revoked',e,revoked),/checkin_denied/);
+ const r=await insert(505,'site-fo',e,null,{auth:id(102),code:'FO1',duty:id(402)});
+ assert.equal(r.rows[0].id,id(505));
+});
+test.after(()=>db.close());

@@ -6,13 +6,17 @@ const columns = 'id,fo_user_id,employee_code,attendance_date,logout_time,status,
 
 // Attendance closure already creates the transactional outbox job. This endpoint
 // acknowledges that existing workflow; it never claims, enqueues or posts money.
-export async function ownedEndDayKmStatus(client, profile, payload, environment = process.env) {
+export async function ownedEndDayKmStatus(client, profile, payload, environment = process.env, {strictOwnerCode=null} = {}) {
   if (!foKmRecalculationAuthorization.activeProfile(profile) || !uuid(payload.attendance_id) ||
       payload.manual_refresh === true || payload.approval_reason || payload.authorization_reference ||
       payload.dry_run === true || payload.dryRun === true) return null;
+  if(strictOwnerCode!==null && strictOwnerCode!==profile.employee_code)return null;
   const read = async () => {
-    const {data,error} = await client.from('fo_attendance').select(columns).eq('id',payload.attendance_id).maybeSingle();
-    if(error) throw error;
+    let query=client.from('fo_attendance').select(columns).eq('id',payload.attendance_id);
+    if(strictOwnerCode!==null)query=query.eq('fo_user_id',strictOwnerCode).eq('employee_code',strictOwnerCode);
+    const {data,error}=await query.maybeSingle();
+    if(error)throw error;
+    if(strictOwnerCode!==null&&(!data||data.fo_user_id!==strictOwnerCode||data.employee_code!==strictOwnerCode||data.id!==payload.attendance_id))return null;
     return data;
   };
   const attendance = await read();

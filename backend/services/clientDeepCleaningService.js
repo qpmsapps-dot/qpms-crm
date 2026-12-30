@@ -1,3 +1,4 @@
+import {fieldCleaningScope,fieldCleaningUuid,assertFieldCleaningCanonicalStores} from './retailMisFieldCleaningScope.js';
 import { randomUUID } from 'node:crypto';
 import {withCombinedReleaseOperation} from './combinedReleaseGate.js';
 import { removeRetiredEvidenceObject } from './retiredEvidenceStorageService.js';
@@ -92,6 +93,8 @@ export function assertRelianceRetailFo(profile) {
   if (profile.is_active === false || normalizeKey(profile.status) === 'INACTIVE') {
     throw clientDeepCleaningError(403, 'inactive_profile', 'An active employee profile is required.');
   }
+  const field=fieldCleaningScope(profile);
+  if(field)return {userId:field.userId,employeeCode:field.employeeCode};
   if (canonicalRole(profile.role) !== 'FO') {
     throw clientDeepCleaningError(403, 'forbidden_role', 'Only FO users can use this Deep Cleaning workflow.');
   }
@@ -197,8 +200,16 @@ export async function loadAuthorizedRetailZones(client, profile) {
   return (zones || []).filter((zone) => retailStateKey(zone.state) === state);
 }
 
-export async function loadRelianceRetailStore(client, profile, storeCode) {
+export async function loadRelianceRetailStore(client, profile, storeCode, storeId=null) {
   assertRelianceRetailFo(profile);
+  const field=fieldCleaningScope(profile);
+  if(field){
+    if(!fieldCleaningUuid(storeId)||!nullableText(storeCode))throw clientDeepCleaningError(400,'canonical_store_required','Select the exact registered store again.');
+    const {data:store,error}=await client.from('reliance_retail_store_master').select(storeSelect()).eq('id',storeId).eq('store_code',storeCode).eq('status','Active').in('state',field.states).maybeSingle();
+    if(error)throw error;
+    if(!store||store.id!==storeId||store.store_code!==storeCode||store.status!=='Active'||!field.states.includes(store.state))throw clientDeepCleaningError(403,'store_not_authorized','Store is outside your current assigned state.');
+    return store;
+  }
   const code=nullableText(storeCode),states=retailFoStateValues(profile.state);
   if(!code)throw clientDeepCleaningError(400,'store_code_required','Store Code is required.');
   if(!states.length)throw clientDeepCleaningError(403,'state_required','Verified geographic state is required.');
@@ -305,6 +316,18 @@ function safeSearchTerm(value) {
 
 export async function searchRelianceRetailStores(client, profile, filters = {}) {
   assertRelianceRetailFo(profile);
+  const field=fieldCleaningScope(profile);
+  if(field){
+    const page=Number(filters.page||1),limit=Number(filters.limit||20);
+    if(!Number.isSafeInteger(page)||page<1||page>1000||!Number.isSafeInteger(limit)||limit<1||limit>50)throw clientDeepCleaningError(400,'invalid_pagination','Invalid store page.');
+    if(filters.zone_id)throw clientDeepCleaningError(400,'invalid_zone','Choose a store from your assigned states.');
+    const q=text(filters.q).replace(/[^\p{L}\p{N} -]/gu,' ').slice(0,80).trim();
+    let query=client.from('reliance_retail_store_master').select(storeSelect(),{count:'exact'}).in('state',field.states).eq('status','Active').order('store_code').order('id').range((page-1)*limit,page*limit-1);
+    if(q)query=query.or(`store_code.ilike.%${q}%,store_name.ilike.%${q}%`);
+    const {data,error,count}=await query;if(error)throw error;
+    if((data||[]).some(s=>!field.states.includes(s.state)||s.status!=='Active'||!fieldCleaningUuid(s.id)))throw clientDeepCleaningError(503,'cleaning_scope_unverified','Store scope could not be verified.');
+    return {rows:(data||[]).map(serializeRelianceRetailStore),zones:[],zone_required:false,pagination:{page,limit,total:count??data?.length??0}};
+  }
   const states=retailFoStateValues(profile.state);
   const limit=Math.max(1,Math.min(Number(filters.limit||20),50)),page=Math.max(1,Number(filters.page||1));
   if(!states.length)return {rows:[],zones:[],zone_required:true,pagination:{page,limit,total:0}};
@@ -341,6 +364,7 @@ function requireSupportedScheduledWrite(submission, payload = {}) {
 
 export async function createClientDeepCleaningSubmission(client, profile, payload = {}) {
   assertRelianceRetailFo(profile);
+  if (payload.schedule_id && fieldCleaningScope(profile)) throw clientDeepCleaningError(403,'scheduled_executor_required','This scheduled activity belongs to its assigned FO; use independent Deep Cleaning for actual field work.');
   if (payload.schedule_id) {
     return scheduledCleaningCommand(client, profile, 'begin', payload);
   }
@@ -351,7 +375,7 @@ export async function createClientDeepCleaningSubmission(client, profile, payloa
     throw clientDeepCleaningError(409, 'cleaning_upgrade_required', 'Before/After paired evidence is required.');
   }
   const draft = validateDraftPayload(payload, {requireStore: true});
-  const store = await loadRelianceRetailStore(client, profile, draft.storeCode);
+  const store = await loadRelianceRetailStore(client, profile, draft.storeCode, payload.retail_store_id);
   const saved = await cleaningCommand(client, profile, 'begin', {
     request_id: requestId, retail_store_id: store.id, store_code: store.store_code,
     deep_cleaning_date: date, evidence_format: 'paired_v1',
@@ -367,6 +391,8 @@ export async function createClientDeepCleaningSubmission(client, profile, payloa
 
 export async function listClientDeepCleaningSubmissions(client, profile, filters = {}) {
   const actor = assertRelianceRetailFo(profile);
+  const field=fieldCleaningScope(profile);
+  if(field&&(!Number.isSafeInteger(Number(filters.page||1))||Number(filters.page||1)<1||Number(filters.page||1)>10000||!Number.isSafeInteger(Number(filters.limit||25))||Number(filters.limit||25)<1||Number(filters.limit||25)>100))throw clientDeepCleaningError(400,'invalid_pagination','Invalid report page.');
   const limit = Math.max(1, Math.min(Number(filters.limit || 25), 100));
   const page = Math.max(1, Number(filters.page || 1));
   const from = (page - 1) * limit;
@@ -377,12 +403,14 @@ export async function listClientDeepCleaningSubmissions(client, profile, filters
     .eq('submitted_by_user_id', actor.userId)
     .order('created_at', { ascending: false })
     .range(from, to);
+  if(field)query=query.eq('submitted_by_employee_code',actor.employeeCode).eq('business','Reliance Retail').in('state',field.states).is('schedule_id',null).eq('metadata->>contract_version',CLEANING_CONTRACT);
   if (filters.status) query = query.eq('status', text(filters.status));
-  if (filters.store_code) query = query.ilike('store_code', text(filters.store_code));
+  if (filters.store_code) query = field?query.eq('store_code',text(filters.store_code)):query.ilike('store_code', text(filters.store_code));
   if (filters.from) query = query.gte('deep_cleaning_date', validateDate(filters.from));
   if (filters.to) query = query.lte('deep_cleaning_date', validateDate(filters.to));
   const { data, error, count } = await query;
   if (error) throw error;
+  if(field)await assertFieldCleaningCanonicalStores(client,field,data||[],CLEANING_CONTRACT);
   return { rows: data || [], pagination: { page, limit, total: count || 0 } };
 }
 
@@ -399,6 +427,8 @@ export async function loadOwnedSubmission(client, profile, submissionId, { inclu
   if (!data || data.submitted_by_user_id !== actor.userId) {
     throw clientDeepCleaningError(404, 'submission_not_found', 'Deep Cleaning submission was not found.');
   }
+  const field=fieldCleaningScope(profile);
+  if(field)await assertFieldCleaningCanonicalStores(client,field,[data],CLEANING_CONTRACT);
   if (data.metadata?.contract_version === CLEANING_CONTRACT &&
       (data.schedule_id || data.metadata?.source === 'retail-cleaning.v1')) rejectScheduledWrite({}, data);
   // Metadata keeps pre-migration ad-hoc payloads readable without selecting missing columns.
@@ -414,6 +444,7 @@ export async function loadOwnedSubmission(client, profile, submissionId, { inclu
     .order('sequence_no', { ascending: true })
     .order('created_at', { ascending: true });
   if (uploadError) throw uploadError;
+  if(field&&(uploads||[]).some(u=>u.uploaded_by_user_id!==actor.userId||u.submission_id!==data.id||u.storage_bucket!==CLIENT_DEEP_CLEANING_BUCKET||!u.storage_path?.startsWith(expectedStoragePrefix(data))))throw clientDeepCleaningError(403,'evidence_not_authorized','Evidence is outside this owned report.');
   return { ...data, uploads: uploads || [] };
 }
 
@@ -455,7 +486,7 @@ export async function updateClientDeepCleaningDraft(client, profile, submissionI
   if (payload.store_code != null && text(payload.store_code) !== existing.store_code) {
     throw clientDeepCleaningError(409, 'draft_store_locked', 'Keep this evidence with its original store.');
   }
-  await loadRelianceRetailStore(client, profile, existing.store_code);
+  await loadRelianceRetailStore(client, profile, existing.store_code, existing.retail_store_id);
   const patch = {};
   if (Object.hasOwn(payload, 'deep_cleaning_date')) patch.deep_cleaning_date = actualCleaningDate(payload.deep_cleaning_date);
   for (const field of ['vendor_name', 'remarks']) if (Object.hasOwn(payload, field)) patch[field] = nullableText(payload[field]);
@@ -572,7 +603,7 @@ export async function createClientDeepCleaningUploadUrl(client, profile, submiss
   if (!DRAFT_STATUSES.has(submission.status)) {
     throw clientDeepCleaningError(409, 'submitted_record_locked', 'Submitted evidence is read-only.');
   }
-  await loadRelianceRetailStore(client, profile, submission.store_code);
+  await loadRelianceRetailStore(client, profile, submission.store_code, submission.retail_store_id);
   const upload = validateUploadInput(payload);
   const requestId = cleaningUuid(payload.request_id, 'upload request_id');
   const comparison = pairMetadata(payload, {metadata: {evidence_format: 'paired_v1'}}, upload.uploadType);
@@ -770,6 +801,8 @@ export async function createClientDeepCleaningUploadViewUrl(client, profile, sub
   if (!upload) {
     throw clientDeepCleaningError(404, 'upload_not_found', 'Upload was not found.');
   }
+  const field=fieldCleaningScope(profile);
+  if(field&&(upload.uploaded_by_user_id!==field.userId||upload.submission_id!==submission.id))throw clientDeepCleaningError(403,'evidence_not_authorized','Evidence is outside this owned report.');
   if (upload.upload_status !== 'uploaded') {
     throw clientDeepCleaningError(409, 'upload_not_ready', 'Upload is not ready to view.');
   }
@@ -827,7 +860,7 @@ export async function submitClientDeepCleaningSubmission(client, profile, submis
   // SQL replays submitted independent records without changing their timestamp.
   if (submission.status !== 'submitted') {
     actualCleaningDate(submission.deep_cleaning_date);
-    const store = await loadRelianceRetailStore(client, profile, submission.store_code);
+    const store = await loadRelianceRetailStore(client, profile, submission.store_code, submission.retail_store_id);
     if (store.id !== submission.retail_store_id) throw clientDeepCleaningError(403, 'store_not_authorized', 'Store identity changed.');
     for (const upload of submission.uploads) {
       validateUploadInput(upload);

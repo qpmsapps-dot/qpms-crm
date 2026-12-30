@@ -1,0 +1,45 @@
+name: MIS field native PostgreSQL proposal review
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
+      - 'supabase/proposals/20261230_retail_mis_field/**'
+      - '.github/workflows/retail-mis-field-native-review.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    if: github.head_ref == 'review/mis-field-38-default-off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare native PostgreSQL 17 image
+        run: docker pull postgres:17
+      - name: Catalog-shaped atomic proposal, rollback and scan benchmark
+        working-directory: supabase/proposals/20261230_retail_mis_field
+        run: node --test native_catalog_review.test.mjs
+      - name: Run exact archived SQL test assertions on native engine
+        working-directory: supabase/proposals/20261230_retail_mis_field
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cp ./*.sql ./*.test.mjs native_fixture_adapter.mjs "$tmp/"
+          cd "$tmp"
+          # Only replace PGlite driver import in disposable test copies; all
+          # SQL source and existing test bodies/assertions remain exact.
+          for f in scope_fixture.test.mjs training_fixture.test.mjs checkin_fixture.test.mjs training_receipt_integration.test.mjs cleaning_fixture.test.mjs direct_field_fixture.test.mjs admin_channels_fixture.test.mjs; do
+            sed -i "s|from '@electric-sql/pglite'|from './native_fixture_adapter.mjs'|" "$f"
+          done
+          node --test --test-concurrency=1 scope_fixture.test.mjs training_fixture.test.mjs checkin_fixture.test.mjs training_receipt_integration.test.mjs cleaning_fixture.test.mjs direct_field_fixture.test.mjs admin_channels_fixture.test.mjs

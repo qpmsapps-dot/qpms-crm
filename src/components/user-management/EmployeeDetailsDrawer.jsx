@@ -266,7 +266,7 @@ export default function EmployeeDetailsDrawer({
       ['Profile status', employee.status],
       ['Provisioning', employee.provisioningStatus],
       ['Invite status', employee.inviteLabel],
-      ['Mobile access', employee.mobileAccess ? 'Enabled' : 'Disabled'],
+      ['Mobile access', employee.mobileAccessStatus || (employee.mobileAccess ? 'Enabled' : 'Disabled')],
       ['Web access', employee.webAccess ? 'Enabled' : 'Disabled'],
       ['Password change required', employee.requiresPasswordChange ? 'Yes' : 'No'],
     ]],
