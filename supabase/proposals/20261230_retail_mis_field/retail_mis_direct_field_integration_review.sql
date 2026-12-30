@@ -110,15 +110,15 @@ END $$;
 -- Existing MIS API-only policies remain untouched. Do not widen direct
 -- legacy activity rows, including inspections or generic uploads.
 CREATE POLICY retail_mis_field_no_direct_activity ON public.fo_activity_submissions AS RESTRICTIVE FOR ALL TO authenticated
- USING (NOT retail_mis_field.is_mis()) WITH CHECK (NOT retail_mis_field.is_mis());
+ USING (NOT (SELECT retail_mis_field.is_mis())) WITH CHECK (NOT (SELECT retail_mis_field.is_mis()));
 CREATE POLICY retail_mis_field_no_direct_activity ON public.fo_activity_uploads AS RESTRICTIVE FOR ALL TO authenticated
- USING (NOT retail_mis_field.is_mis()) WITH CHECK (NOT retail_mis_field.is_mis());
+ USING (NOT (SELECT retail_mis_field.is_mis())) WITH CHECK (NOT (SELECT retail_mis_field.is_mis()));
 ALTER POLICY retail_mis_field_claims_insert ON public.fo_travel_expense_claims
- WITH CHECK (NOT retail_mis_field.is_mis() OR (retail_mis_field.strict_owns(fo_user_id,employee_code)
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.strict_owns(fo_user_id,employee_code)
  AND retail_mis_field.own_duty(attendance_id) AND (site_visit_id IS NULL OR retail_mis_field.visit_owned(attendance_id,site_visit_id))
  AND status='submitted' AND fare_amount>0 AND retail_mis_field.claim_proof_link(attendance_id,storage_bucket,proof_file_url)));
 ALTER POLICY retail_mis_field_claims_update ON public.fo_travel_expense_claims
- USING (NOT retail_mis_field.is_mis()) WITH CHECK (NOT retail_mis_field.is_mis());
+ USING (NOT (SELECT retail_mis_field.is_mis())) WITH CHECK (NOT (SELECT retail_mis_field.is_mis()));
 -- New permissive lanes for current exact field scope. Restrictive clauses above
 -- and in increment2 remain the second independent check. No legacy role helper
 -- change, no granted DELETE or arbitrary row access.
@@ -135,38 +135,38 @@ BEGIN
  END LOOP;
  FOREACH t IN ARRAY ARRAY['fo_attendance','fo_site_visits','fo_location_logs','fo_travel_legs','fo_travel_expense_claims','fo_live_status','fo_activity_submissions','fo_activity_uploads','store_master']
  LOOP
- EXECUTE format('CREATE POLICY retail_mis_field_no_delete ON public.%I AS RESTRICTIVE FOR DELETE TO authenticated USING (NOT retail_mis_field.is_mis())',t);
+ EXECUTE format('CREATE POLICY retail_mis_field_no_delete ON public.%I AS RESTRICTIVE FOR DELETE TO authenticated USING (NOT (SELECT retail_mis_field.is_mis()))',t);
  END LOOP;
  -- Additional strict identity guards ensure any pre-existing permissive
  -- OR policy cannot admit a new MIS row with one absent identity field.
  FOREACH t IN ARRAY ARRAY['fo_attendance','fo_site_visits','fo_location_logs','fo_travel_legs']
  LOOP
- EXECUTE format('CREATE POLICY retail_mis_field_strict_insert ON public.%I AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (NOT retail_mis_field.is_mis() OR retail_mis_field.strict_owns(fo_user_id,employee_code))',t);
- EXECUTE format('CREATE POLICY retail_mis_field_strict_update ON public.%I AS RESTRICTIVE FOR UPDATE TO authenticated USING (NOT retail_mis_field.is_mis() OR retail_mis_field.strict_owns(fo_user_id,employee_code)) WITH CHECK (NOT retail_mis_field.is_mis() OR retail_mis_field.strict_owns(fo_user_id,employee_code))',t);
+ EXECUTE format('CREATE POLICY retail_mis_field_strict_insert ON public.%I AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.strict_owns(fo_user_id,employee_code))',t);
+ EXECUTE format('CREATE POLICY retail_mis_field_strict_update ON public.%I AS RESTRICTIVE FOR UPDATE TO authenticated USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.strict_owns(fo_user_id,employee_code)) WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.strict_owns(fo_user_id,employee_code))',t);
  END LOOP;
 END $$;
 CREATE POLICY retail_mis_field_live_own_select ON public.fo_live_status FOR SELECT TO authenticated USING(retail_mis_field.owns(fo_user_id,NULL));
 CREATE POLICY retail_mis_field_live_own_insert ON public.fo_live_status FOR INSERT TO authenticated WITH CHECK(retail_mis_field.owns(fo_user_id,NULL));
 CREATE POLICY retail_mis_field_live_own_update ON public.fo_live_status FOR UPDATE TO authenticated USING(retail_mis_field.owns(fo_user_id,NULL)) WITH CHECK(retail_mis_field.owns(fo_user_id,NULL));
 CREATE POLICY retail_mis_field_generic_store_no_update ON public.store_master AS RESTRICTIVE FOR UPDATE TO authenticated
- USING(NOT retail_mis_field.is_mis()) WITH CHECK(NOT retail_mis_field.is_mis());
+ USING(NOT (SELECT retail_mis_field.is_mis())) WITH CHECK(NOT (SELECT retail_mis_field.is_mis()));
 
 -- Preserve pre-existing restrictive private bucket policies. No direct
 -- inspection/Training/Deep Cleaning storage exceptions are granted.
 CREATE POLICY retail_mis_field_no_legacy_storage ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated
- USING (bucket_id <> ALL(ARRAY['fo-activity-uploads','training-evidence','client-deep-cleaning-uploads']) OR NOT retail_mis_field.is_mis())
- WITH CHECK (bucket_id <> ALL(ARRAY['fo-activity-uploads','training-evidence','client-deep-cleaning-uploads']) OR NOT retail_mis_field.is_mis());
+ USING (bucket_id <> ALL(ARRAY['fo-activity-uploads','training-evidence','client-deep-cleaning-uploads']) OR NOT (SELECT retail_mis_field.is_mis()))
+ WITH CHECK (bucket_id <> ALL(ARRAY['fo-activity-uploads','training-evidence','client-deep-cleaning-uploads']) OR NOT (SELECT retail_mis_field.is_mis()));
 CREATE POLICY retail_mis_field_claim_storage_read ON storage.objects AS RESTRICTIVE FOR SELECT TO authenticated
- USING (bucket_id<>'travel-claim-proofs' OR NOT retail_mis_field.is_mis() OR
+ USING (bucket_id<>'travel-claim-proofs' OR NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.claim_object(name,NULL) AND coalesce(owner_id,owner::text)=auth.uid()::text));
 CREATE POLICY retail_mis_field_claim_storage_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (bucket_id<>'travel-claim-proofs' OR NOT retail_mis_field.is_mis() OR
+ WITH CHECK (bucket_id<>'travel-claim-proofs' OR NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.claim_object(name,NULL) AND coalesce(owner_id,owner::text)=auth.uid()::text));
 CREATE POLICY retail_mis_field_claim_storage_no_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (bucket_id<>'travel-claim-proofs' OR NOT retail_mis_field.is_mis())
- WITH CHECK (bucket_id<>'travel-claim-proofs' OR NOT retail_mis_field.is_mis());
+ USING (bucket_id<>'travel-claim-proofs' OR NOT (SELECT retail_mis_field.is_mis()))
+ WITH CHECK (bucket_id<>'travel-claim-proofs' OR NOT (SELECT retail_mis_field.is_mis()));
 CREATE POLICY retail_mis_field_claim_storage_no_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated
- USING (bucket_id<>'travel-claim-proofs' OR NOT retail_mis_field.is_mis());
+ USING (bucket_id<>'travel-claim-proofs' OR NOT (SELECT retail_mis_field.is_mis()));
 CREATE POLICY retail_mis_field_claim_storage_own_read ON storage.objects AS PERMISSIVE FOR SELECT TO authenticated
  USING (bucket_id='travel-claim-proofs' AND retail_mis_field.claim_object(name,NULL) AND coalesce(owner_id,owner::text)=auth.uid()::text);
 CREATE POLICY retail_mis_field_claim_storage_own_insert ON storage.objects AS PERMISSIVE FOR INSERT TO authenticated

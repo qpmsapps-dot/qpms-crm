@@ -174,92 +174,92 @@ END $$;
 -- canonical MIS identities are restricted. Service-role web reports use existing
 -- scoped endpoints. No broad grants, no FO calculation changes.
 CREATE POLICY retail_mis_field_attendance_read ON public.fo_attendance AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,employee_code));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,employee_code));
 CREATE POLICY retail_mis_field_attendance_insert ON public.fo_attendance AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.can_start()
  AND lower(status)='active' AND logout_time IS NULL));
 CREATE POLICY retail_mis_field_attendance_update ON public.fo_attendance AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,employee_code))
- WITH CHECK (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,employee_code));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,employee_code))
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,employee_code));
 
 CREATE POLICY retail_mis_field_visits_read ON public.fo_site_visits AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 CREATE POLICY retail_mis_field_visits_insert ON public.fo_site_visits AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_active_duty(attendance_id)
  AND retail_mis_field.visit_store_allowed(retail_store_id,store_code,state,business,store_id)
  AND check_in_time IS NOT NULL AND check_out_time IS NULL AND checkout_time IS NULL));
 CREATE POLICY retail_mis_field_visits_update ON public.fo_site_visits AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)))
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)))
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)
  AND retail_mis_field.visit_store_allowed(retail_store_id,store_code,state,business,store_id)));
 
 CREATE POLICY retail_mis_field_gps_read ON public.fo_location_logs AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 CREATE POLICY retail_mis_field_gps_insert ON public.fo_location_logs AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)
  AND (site_visit_id IS NULL OR retail_mis_field.visit_owned(attendance_id,site_visit_id))));
 CREATE POLICY retail_mis_field_gps_update ON public.fo_location_logs AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis()) WITH CHECK (NOT retail_mis_field.is_mis());
+ USING (NOT (SELECT retail_mis_field.is_mis())) WITH CHECK (NOT (SELECT retail_mis_field.is_mis()));
 
 CREATE POLICY retail_mis_field_legs_read ON public.fo_travel_legs AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 CREATE POLICY retail_mis_field_legs_insert ON public.fo_travel_legs AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_active_duty(attendance_id)));
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_active_duty(attendance_id)));
 CREATE POLICY retail_mis_field_legs_update ON public.fo_travel_legs AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)))
- WITH CHECK (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)))
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 
 CREATE POLICY retail_mis_field_claims_read ON public.fo_travel_expense_claims AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 CREATE POLICY retail_mis_field_claims_insert ON public.fo_travel_expense_claims AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)
  AND (site_visit_id IS NULL OR retail_mis_field.visit_owned(attendance_id,site_visit_id))
  AND lower(status) IN ('draft','submitted','pending')));
 CREATE POLICY retail_mis_field_claims_update ON public.fo_travel_expense_claims AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id) AND lower(status) IN ('draft','submitted','pending')))
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id) AND lower(status) IN ('draft','submitted','pending')))
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)
  AND (site_visit_id IS NULL OR retail_mis_field.visit_owned(attendance_id,site_visit_id))
  AND lower(status) IN ('draft','submitted','pending')));
 
 CREATE POLICY retail_mis_field_live_read ON public.fo_live_status AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,NULL));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,NULL));
 CREATE POLICY retail_mis_field_live_insert ON public.fo_live_status AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,NULL) AND (attendance_id IS NULL OR retail_mis_field.own_duty(attendance_id))
  AND (active_site_visit_id IS NULL OR retail_mis_field.visit_owned(attendance_id,active_site_visit_id))));
 CREATE POLICY retail_mis_field_live_update ON public.fo_live_status AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,NULL))
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,NULL))
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,NULL) AND (attendance_id IS NULL OR retail_mis_field.own_duty(attendance_id))
  AND (active_site_visit_id IS NULL OR retail_mis_field.visit_owned(attendance_id,active_site_visit_id))));
 
 CREATE POLICY retail_mis_field_activities_read ON public.fo_activity_submissions AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 CREATE POLICY retail_mis_field_activities_insert ON public.fo_activity_submissions AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.activity_allowed(activity_type)
  AND retail_mis_field.active_visit(attendance_id,site_visit_id,retail_store_id)));
 CREATE POLICY retail_mis_field_activities_update ON public.fo_activity_submissions AS RESTRICTIVE FOR UPDATE TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.activity_allowed(activity_type) AND retail_mis_field.active_visit(attendance_id,site_visit_id,retail_store_id)))
- WITH CHECK (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.activity_allowed(activity_type) AND retail_mis_field.active_visit(attendance_id,site_visit_id,retail_store_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.activity_allowed(activity_type) AND retail_mis_field.active_visit(attendance_id,site_visit_id,retail_store_id)))
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.activity_allowed(activity_type) AND retail_mis_field.active_visit(attendance_id,site_visit_id,retail_store_id)));
 CREATE POLICY retail_mis_field_uploads_read ON public.fo_activity_uploads AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.own_duty(attendance_id)));
 CREATE POLICY retail_mis_field_uploads_insert ON public.fo_activity_uploads AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis() OR
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()) OR
  (retail_mis_field.owns(fo_user_id,employee_code) AND retail_mis_field.activity_upload_allowed(submission_id,attendance_id,site_visit_id,activity_type)));
 
 CREATE POLICY retail_mis_field_generic_store_read ON public.store_master AS RESTRICTIVE FOR SELECT TO authenticated
- USING (NOT retail_mis_field.is_mis() OR retail_mis_field.generic_store_allowed(id));
+ USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.generic_store_allowed(id));
 -- Add Site needs a controlled canonical Retail workflow. Do not allow arbitrary
 -- generic store writes via permissive legacy "active profile" policies.
 CREATE POLICY retail_mis_field_generic_store_insert ON public.store_master AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (NOT retail_mis_field.is_mis());
+ WITH CHECK (NOT (SELECT retail_mis_field.is_mis()));
 
 -- Serialize transition away from the older measured-only My Travel start.
 -- Existing legacy days can append/end and history is preserved; no new legacy

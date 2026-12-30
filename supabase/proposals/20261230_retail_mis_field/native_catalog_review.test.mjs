@@ -56,12 +56,14 @@ test('native 17 catalog-shaped install of all eight proposals, authorization and
   assert.equal(await as(db,102,()=>scalar(db,'select count(*)::int value from fo_attendance')),25001);
   assert.equal(await as(db,103,()=>scalar(db,'select count(*)::int value from fo_attendance')),25001);
   await as(db,101,()=>db.exec(`insert into fo_attendance(id,employee_code,fo_user_id,status,attendance_date,login_time) values('${nativeId(202)}','P0','P0','active',current_date,now())`));
-  const currentPredicate=await as(db,101,()=>benchmark(db));
-  // Benchmark alternative only within this disposable DB, without editing
-  // the actual release proposal until native evidence is available.
-  await db.exec('ALTER POLICY retail_mis_field_attendance_read ON public.fo_attendance USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,employee_code));');
+  // Benchmark the actual release proposal's scalar actor predicate. Native
+  // prior run demonstrated a ~44x unhoisted default-off dashboard penalty.
   const hoisted=await as(db,101,()=>benchmark(db));
   assert.match(JSON.stringify(hoisted.plan),/InitPlan/);
+  // Reproduce prior unhoisted alternative ONLY in disposable database.
+  await db.exec('ALTER POLICY retail_mis_field_attendance_read ON public.fo_attendance USING (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,employee_code));');
+  const currentPredicate=await as(db,101,()=>benchmark(db));
+  await db.exec('ALTER POLICY retail_mis_field_attendance_read ON public.fo_attendance USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,employee_code));');
   assert.equal(await as(db,101,()=>scalar(db,'select count(*)::int value from fo_attendance')),25002);
   await db.exec("update retail_mis_field.control set enabled=true; insert into retail_mis_field.entitlements select profile_id,auth_user_id,employee_code,role,revision,true,'synthetic-only' from retail_mis_assignments;");
   assert.equal(await as(db,102,()=>scalar(db,'select count(*)::int value from fo_attendance')),1);
@@ -69,6 +71,7 @@ test('native 17 catalog-shaped install of all eight proposals, authorization and
   const ownHoisted=await as(db,102,()=>benchmark(db,"WHERE employee_code='P1'"));
   await db.exec('ALTER POLICY retail_mis_field_attendance_read ON public.fo_attendance USING (NOT retail_mis_field.is_mis() OR retail_mis_field.owns(fo_user_id,employee_code));');
   const ownOriginal=await as(db,102,()=>benchmark(db,"WHERE employee_code='P1'"));
+  await db.exec('ALTER POLICY retail_mis_field_attendance_read ON public.fo_attendance USING (NOT (SELECT retail_mis_field.is_mis()) OR retail_mis_field.owns(fo_user_id,employee_code));');
   assert.equal(await as(db,102,()=>scalar(db,'select count(*)::int value from fo_attendance')),1);
   await db.exec('UPDATE retail_mis_field.control SET enabled=false;');
   assert.equal(await as(db,102,()=>scalar(db,'select count(*)::int value from fo_attendance')),0);

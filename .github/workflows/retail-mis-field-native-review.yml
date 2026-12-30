@@ -2,6 +2,12 @@ name: MIS field native PostgreSQL proposal review
 on:
   pull_request:
     paths:
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
       - 'supabase/proposals/20261230_retail_mis_field/**'
       - '.github/workflows/retail-mis-field-native-review.yml'
 permissions:
