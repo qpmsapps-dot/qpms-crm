@@ -5,7 +5,7 @@ import test from 'node:test';
 const db=new PGlite(),id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 for(const file of ['scope_fixture.sql','direct_field_fixture.sql','retail_mis_field_scope_review.sql','retail_mis_checkin_receipt_review.sql','rpc_resolve_mobile_login_profile_baseline.sql','retail_mis_central_login_review.sql','retail_mis_direct_field_integration_review.sql','retail_mis_field_transition_integrity_review.sql'])await db.exec(await readFile(new URL(file,import.meta.url),'utf8'));
 const central=id(1),auth=id(101),duty=id(401),store=id(201),visit=id(501),inspection=id(601);
-for(const [n,role,code,states,state] of [[1,'CENTRAL_MIS','CENTRAL',[],'TN'],[2,'MIS_MEPC','MEPC',['TN'],'TN'],[3,'FO','FO1',[],'TN'],[4,'MIS_HK','HK',['AP-1'],'AP-1']]){
+for(const [n,role,code,states,state] of [[1,'CENTRAL_MIS','CENTRAL',[],'TN'],[2,'MIS_MEPC','MEPC',['TN'],'TN'],[3,'FO','FO1',[],'TN'],[4,'MIS_HK','HK',['AP-1'],'AP-1'],[5,'MIS_MEPC','MEPC2',['TN'],'TN']]){
  await db.query("insert into profiles(id,auth_user_id,role,employee_code,is_active,mobile_access_enabled,status,business,state,mobile,email) values($1,$2,$3,$4,true,true,'Active','Reliance Retail',$5,$6,$7)",[id(n),id(n+100),role,code,state,'900000000'+n,code+'@fixture.invalid']);
  if(role!=='FO')await db.query('insert into retail_mis_assignments values($1,$2,$3,$4,$5,true,1)',[id(n),id(n+100),code,role,states]);
 }
@@ -33,12 +33,13 @@ test('Central login default off, scoped activation, unique phone and existing FO
 });
 test('Central direct attendance, GPS, legs and live status work without old FO helper; no foreign or null actor',async()=>{
  await as('authenticated',auth,async()=>{
-  await db.query('insert into fo_attendance(id,fo_user_id,employee_code,status) values($1,$2,$2,\'active\')',[duty,'CENTRAL']);
+  const started=await db.query('insert into fo_attendance(id,fo_user_id,employee_code,status) values($1,$2,$2,\'active\') returning route_sync_status',[duty,'CENTRAL']);
+  assert.equal(started.rows[0].route_sync_status,'pending');
   assert.equal((await db.query('select count(*)::int n from fo_attendance')).rows[0].n,1);
   await deny(db.query("insert into fo_attendance(id,fo_user_id,employee_code,status) values($1,'CENTRAL','CENTRAL','active')",[id(409)]));
   await deny(db.query("update fo_attendance set login_time=login_time-interval '1 hour' where id=$1",[duty]));
   const spoof=await db.query("update fo_attendance set route_sync_status='canonical_v2_incremental_persisted',metadata=$2 where id=$1 returning metadata,route_sync_status",[duty,{shared_km_last_receipt:'fake',km_input_digest:'fake'}]);
-  assert.equal(spoof.rows[0].route_sync_status,null);assert.equal(spoof.rows[0].metadata.shared_km_last_receipt,undefined);
+  assert.equal(spoof.rows[0].route_sync_status,'pending');assert.equal(spoof.rows[0].metadata.shared_km_last_receipt,undefined);
   await db.query("update fo_attendance set status='Completed',logout_time=now() where id=$1",[duty]);
   await deny(db.query("insert into fo_attendance(id,fo_user_id,employee_code,status) values($1,'CENTRAL','CENTRAL','active')",[id(409)]));
   assert.equal((await db.query("update fo_attendance set status='Active',logout_time=null where id=$1 returning id",[duty])).rows[0].id,duty);
@@ -51,6 +52,12 @@ test('Central direct attendance, GPS, legs and live status work without old FO h
   await db.query("insert into fo_live_status values($1,'CENTRAL',$2,null)",[id(721),duty]);
   assert.equal((await db.query('delete from fo_attendance where id=$1 returning id',[duty])).rows.length,0);
   assert.equal((await db.query('select count(*)::int n from fault_tracker_tickets')).rows[0].n,0);
+ });
+});
+test('MEPC Start Day preserves NOT NULL pending status even if client supplies a confirmed value',async()=>{
+ await as('authenticated',id(105),async()=>{
+  const run=await db.query("insert into fo_attendance(id,fo_user_id,employee_code,status,route_sync_status) values($1,'MEPC2','MEPC2','active','canonical_v2_incremental_persisted') returning route_sync_status",[id(412)]);
+  assert.equal(run.rows[0].route_sync_status,'pending');
  });
 });
 test('consumed scoped receipt enables own visit but direct inspection/legacy activity denied',async()=>{
