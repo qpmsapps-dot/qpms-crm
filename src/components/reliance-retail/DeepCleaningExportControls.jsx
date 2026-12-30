@@ -21,7 +21,7 @@ export default function DeepCleaningExportControls({row,from,to,state,store,stat
       const {downloadCleaningExport}=await import('../../utils/deepCleaningExportFiles.js');
       const record=row?data.records[0]:null;
       const scope=[`${loaded.range.from} to ${loaded.range.to} (Asia/Kolkata)`,state&&`State: ${state}`,store&&`Store ID: ${store}`,status&&`Status: ${status}`,query?.trim()&&`Search: ${query.trim()}`].filter(Boolean).join(' | ');
-      await downloadCleaningExport(data,{format,filename:cleaningExportFilename({format,month:monthly?month:null,range:loaded.range,record}),title:row?'Deep Cleaning submission':'Reliance Retail - Deep Cleaning',scope});
+      await downloadCleaningExport(data,{format,monthly,filename:cleaningExportFilename({format,month:monthly?month:null,range:loaded.range,record}),title:row?'Deep Cleaning submission':'Reliance Retail - Deep Cleaning',scope});
       setMessage(`Download prepared: ${data.records.length} persisted submission(s).${data.warnings.length?' Warnings: '+data.warnings.join(' '):''}`);
     }catch(e){setError(e.response?.data?.message||e.message||'Cleaning export failed. Please retry.');setMessage('');}
     finally{running.current=false;setBusy(false);}

@@ -18,7 +18,7 @@ export function cleaningScheduleTotals(data){
  for(const r of data.records)states.get(text(r.state)).reports++;
  return [...states.values()].sort((a,b)=>a.state.localeCompare(b.state));
 }
-export async function buildCleaningWorkbook(data,{title,scope}) {
+export async function buildCleaningWorkbook(data,{title,scope,monthly=false}) {
   const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook();book.creator='myQPMS';book.title=title;
   const sheet=(name,headers,rows)=>{
     const s=book.addWorksheet(name);s.addRow(headers);s.addRows(rows);s.views=[{state:'frozen',ySplit:1}];s.autoFilter={from:{row:1,column:1},to:{row:Math.max(1,s.rowCount),column:headers.length}};
@@ -26,12 +26,32 @@ export async function buildCleaningWorkbook(data,{title,scope}) {
     s.eachRow((r,index)=>{r.alignment={vertical:'top',wrapText:true};r.height=42;if(index===1){r.font={bold:true,color:{argb:'FFFFFFFF'}};r.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF185AA6'}};}else r.eachCell(c=>{if(c.value instanceof Date)c.numFmt=headers[c.col-1].includes('Timestamp')?'yyyy-mm-dd hh:mm:ss "UTC"':'yyyy-mm-dd';});});
     s.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:1'};return s;
   };
-  sheet('Summary',['Metric / State','Submitted records / Value'],[[title,scope],['Persisted submitted records',data.records.length],['Schedules',data.plans?.filter(p=>p.status!=='Cancelled').length??'N/A'],['Completed schedules',data.plans?.filter(p=>p.status==='Completed'&&p.submissionIds.length).length??'N/A'],['Pending schedules',data.plans?.filter(p=>p.status==='Scheduled').length??'N/A'],...cleaningExportTotals(data.records,'state').map(g=>[g.state,g.count]),['Reporting note','Actual cleaning dates; submitted records are independent of scheduled KPIs.'],['Evidence note','Authenticated references require fresh access through myQPMS. No temporary signed Storage URLs are retained.']]);
-  sheet('Store summary',['State','Store Code','Store Name','Submitted Records'],cleaningExportTotals(data.records,'store').map(g=>[g.state,g.storeCode,g.storeName,g.count]));
+  const totals=cleaningScheduleTotals(data);
+  const rate=(completed,scheduled)=>scheduled>0?completed/scheduled:'N/A';
+  if(monthly){
+    const scheduled=data.plans?totals.reduce((sum,r)=>sum+r.scheduled,0):'N/A';
+    const completed=data.records.length;
+    const summary=sheet('Summary',['Metric','Value'],[
+      [title,scope],['Scheduled',scheduled],['Completed',completed],['Completion',rate(completed,scheduled)],
+      ['Counting rule','All reports for the selected cleaning dates count, including repeat and off-schedule reports.'],
+      ['Evidence note','Open myQPMS to access evidence.']
+    ]);
+    summary.getColumn(2).width=60;
+    summary.getCell('B5').numFmt='0.00%';
+  }else{
+    sheet('Summary',['Metric / State','Submitted records / Value'],[[title,scope],['Persisted submitted records',data.records.length],['Schedules',data.plans?.filter(p=>p.status!=='Cancelled').length??'N/A'],['Completed schedules',data.plans?.filter(p=>p.status==='Completed'&&p.submissionIds.length).length??'N/A'],['Pending schedules',data.plans?.filter(p=>p.status==='Scheduled').length??'N/A'],...cleaningExportTotals(data.records,'state').map(g=>[g.state,g.count]),['Reporting note','Actual cleaning dates; submitted records are independent of scheduled KPIs.'],['Evidence note','Authenticated references require fresh access through myQPMS. No temporary signed Storage URLs are retained.']]);
+  }
+  sheet('Store summary',['State','Store Code','Store Name',monthly?'Completed':'Submitted Records'],cleaningExportTotals(data.records,'store').map(g=>[g.state,g.storeCode,g.storeName,g.count]));
   sheet('Submissions',['Submission ID','State','Store Code','Store Name','Actual Cleaning Date','FO Name','Employee Code','Status','Submission Timestamp','Evidence Count','Evidence Availability','Scheduled Date','Reporting Scope','Latest Evidence Uploaded Date'],[...data.records,...(data.linkedRecords||[])].map(r=>[r.id,text(r.state),text(r.storeCode),text(r.storeName),date(r.date),text(r.fo),text(r.employeeCode),text(r.status),date(r.submittedAt),r.evidenceStatus==='Authorized evidence list received'||r.evidenceStatus==='No uploaded evidence recorded'?r.evidence.length:'Not recorded',r.evidenceStatus,date(r.scheduledDate),r.scope||'Actual-period report',date(r.uploadedAt)]));
   sheet('Evidence manifest',['Submission ID','Evidence ID','Type','File Name','MIME Type','Access Status','Authenticated Reference','Uploaded Timestamp'],[...data.records,...(data.linkedRecords||[])].flatMap(r=>r.evidence.length?r.evidence.map(e=>[r.id,text(e.id),text(e.type),text(e.fileName),text(e.mime),e.access,e.reference,date(e.uploadedAt)]):[[r.id,'Not recorded','Not recorded','Not recorded','Not recorded',r.evidenceStatus,'Not recorded']]));
   sheet('Schedule details',['Schedule ID','State','Store Code','Store Name','Scheduled Date','Status','Verified submission IDs','Actual Visit Date','Submitted Date','FO Name','FO Employee Code'],data.plans?data.plans.map(p=>[p.id,text(p.state),text(p.storeCode),text(p.storeName),date(p.scheduledDate),p.status,p.submissionIds.join(', '),date(p.actualDate),date(p.submittedAt),text(p.fo),text(p.employeeCode)]):[['N/A','Schedule data unavailable']]);
-  sheet('State performance',['State','Schedules','Completed schedules','Pending schedules','Submitted reports'],cleaningScheduleTotals(data).map(r=>[r.state,r.scheduled,r.done,r.pending,r.reports]));
+  if(monthly){
+    const performance=sheet('State performance',['State','Scheduled','Completed','Completion'],
+      totals.map(r=>[r.state,r.scheduled,r.reports,rate(r.reports,r.scheduled)]));
+    performance.getColumn(4).numFmt='0.00%';
+  }else{
+    sheet('State performance',['State','Schedules','Completed schedules','Pending schedules','Submitted reports'],totals.map(r=>[r.state,r.scheduled,r.done,r.pending,r.reports]));
+  }
   sheet('Warnings',['Warning'],data.warnings.length?data.warnings.map(w=>[w]):[['No export warnings. Photographs are embedded in PowerPoint, not Excel.']]);
   return book;
 }

@@ -135,3 +135,23 @@ test('multi-record export batches authorization and preserves per-record warning
  }});
  assert.equal(calls,1);assert.equal(result.records.length,25);assert.match(result.records[1].evidenceStatus,/denied/);assert.equal(result.records[0].evidence.length,uploads.length);assert.equal(JSON.stringify(result).includes('NEVER_RETAIN'),false);
 });
+
+test('Monthly Excel counts actual-period reports even without a schedule match',async()=>{
+  const record=i=>({id:String(i),state:'KL',storeCode:'A',status:'submitted',evidence:[]});
+  const records=Array.from({length:18},(_,i)=>record(i));
+  const plans=Array.from({length:57},(_,i)=>({state:'KL',status:i<9?'Completed':'Scheduled',submissionIds:i<9?[String(i)]:[]}));
+  plans.push({state:'KL',status:'Cancelled',submissionIds:[]});
+  const options={title:'Cleaning',scope:'December',monthly:true};
+  const book=await buildCleaningWorkbook({records,plans,linkedRecords:[record(99)],warnings:[]},options);
+  const saved=new ExcelJS.Workbook();
+  await saved.xlsx.load(await book.xlsx.writeBuffer());
+  const summary=saved.getWorksheet('Summary');
+  assert.deepEqual(['B3','B4','B5'].map(key=>summary.getCell(key).value),[57,18,18/57]);
+  assert.equal(summary.getCell('B5').numFmt,'0.00%');
+  assert.deepEqual(saved.getWorksheet('State performance').getRow(2).values.slice(1),['KL',57,18,18/57]);
+  assert.equal(saved.getWorksheet('Submissions').rowCount,20);
+  for(const empty of [null,[]]){
+    const noPlan=await buildCleaningWorkbook({records,plans:empty,warnings:[]},options);
+    assert.equal(noPlan.getWorksheet('Summary').getCell('B5').value,'N/A');
+  }
+});
