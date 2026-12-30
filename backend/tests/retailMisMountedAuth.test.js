@@ -37,6 +37,8 @@ async function fixture({active=true,webAccess}={}){
  const app=express();app.use(express.json());
  app.use('/api/reliance-retail',createRelianceRetailManagementRouter({requireAuth,getClient:()=>client}));
  app.use('/api/admin',(req,res,next)=>requireAuth(req,res,next),(req,res)=>res.json({unexpected:true}));
+ // Representative shared endpoint using the same mounted JWT middleware.
+ app.get('/api/profile/me',requireAuth,(_req,res)=>res.json({ok:true}));
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
  const base='http://127.0.0.1:'+server.address().port;
  return {actor,calls,lookups,paths,request:(path,token='fixture-valid')=>fetch(base+path,{headers:token?{Authorization:'Bearer '+token}:{}}),close:()=>new Promise(resolve=>server.close(resolve))};

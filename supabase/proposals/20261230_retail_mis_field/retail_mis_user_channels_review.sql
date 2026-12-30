@@ -140,10 +140,10 @@ $$;
 REVOKE ALL ON FUNCTION public.rpc_retail_mis_assignments_channels_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_retail_mis_assignments_channels_v1(uuid) TO service_role;
 CREATE FUNCTION public.rpc_retail_mis_user_contract_channels_v1(p_actor uuid)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT public.rpc_retail_mis_user_contract(p_actor)||jsonb_build_object(
     'retail_mis_mobile_access_ready',coalesce((SELECT enabled FROM retail_mis_field.control WHERE singleton),false))
-$;
+$$;
 REVOKE ALL ON FUNCTION public.rpc_retail_mis_user_contract_channels_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_retail_mis_user_contract_channels_v1(uuid) TO service_role;
 COMMIT;
