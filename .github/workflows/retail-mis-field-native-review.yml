@@ -39,7 +39,7 @@ jobs:
           cd "$tmp"
           # Only replace PGlite driver import in disposable test copies; all
           # SQL source and existing test bodies/assertions remain exact.
-          for f in scope_fixture.test.mjs training_fixture.test.mjs checkin_fixture.test.mjs training_receipt_integration.test.mjs cleaning_fixture.test.mjs direct_field_fixture.test.mjs; do
+          for f in scope_fixture.test.mjs training_fixture.test.mjs checkin_fixture.test.mjs training_receipt_integration.test.mjs cleaning_fixture.test.mjs direct_field_fixture.test.mjs admin_channels_fixture.test.mjs; do
             sed -i "s|from '@electric-sql/pglite'|from './native_fixture_adapter.mjs'|" "$f"
           done
-          node --test --test-concurrency=1 scope_fixture.test.mjs training_fixture.test.mjs checkin_fixture.test.mjs training_receipt_integration.test.mjs cleaning_fixture.test.mjs direct_field_fixture.test.mjs
+          node --test --test-concurrency=1 scope_fixture.test.mjs training_fixture.test.mjs checkin_fixture.test.mjs training_receipt_integration.test.mjs cleaning_fixture.test.mjs direct_field_fixture.test.mjs admin_channels_fixture.test.mjs

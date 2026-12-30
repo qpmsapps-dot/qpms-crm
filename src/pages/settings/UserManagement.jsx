@@ -1,5 +1,5 @@
 import {authenticatedApiRequest} from '../../services/api.js';
-import {retailMisRole,retailOosState,RETAIL_MIS_ROLES} from '../../../backend/shared/retailMisAccess.js';
+import {retailMisRole,retailOosState,RETAIL_MIS_ROLES,RETAIL_MIS_ASSIGNABLE_ROLES} from '../../../backend/shared/retailMisAccess.js';
 import { ChevronLeft, ChevronRight, LayoutGrid, List, UserPlus, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import EmployeeCardGrid from '../../components/user-management/EmployeeCardGrid.jsx';
@@ -72,8 +72,12 @@ function inviteLifecycleLabel(profile = {}) {
   return profile.auth_user_id ? 'Login Enabled' : 'Profile Only';
 }
 
-function mapProfile(profile, hierarchy = null, unifiedAccess = [], hospitalTicketingAccess = null) {
+function mapProfile(profile, hierarchy = null, unifiedAccess = [], hospitalTicketingAccess = null, retailMisAssignment = null) {
   const isActive = profile?.is_active === true;
+  const fieldMis = RETAIL_MIS_ASSIGNABLE_ROLES.includes(profile.role);
+  const mobileVerified = typeof retailMisAssignment?.retail_mis_mobile_access_effective === 'boolean';
+  const mobileEffective = mobileVerified && retailMisAssignment.retail_mis_mobile_access_effective === true;
+  const mobileStatus = !fieldMis ? null : !mobileVerified ? 'Not verified' : mobileEffective ? 'Enabled' : retailMisAssignment.retail_mis_mobile_access_enabled === true ? 'Requested (inactive)' : 'Disabled';
   const metadata = profile?.metadata && typeof profile.metadata === 'object' ? profile.metadata : {};
   const mergedHierarchy = {
     ...metadata,
@@ -101,8 +105,10 @@ function mapProfile(profile, hierarchy = null, unifiedAccess = [], hospitalTicke
     loginLabel: profile.auth_user_id ? 'Login Enabled' : 'Profile Only',
     inviteLabel: inviteLifecycleLabel(profile),
     accountStatus: isActive ? 'Active' : 'Inactive',
-    webAccess: profile.web_access_enabled !== false,
-    mobileAccess: profile.mobile_access_enabled !== false,
+    webAccess: fieldMis ? profile.web_access_enabled === true : profile.web_access_enabled !== false,
+    mobileAccess: fieldMis ? mobileEffective : profile.mobile_access_enabled !== false,
+    mobileAccessStatus: mobileStatus,
+    retailMisAssignment,
     provisioningStatus: String(profile.auth_provisioning_status || 'unknown').toLowerCase(),
     provisioningLabel: provisioningLabel(profile.auth_provisioning_status),
     requiresPasswordChange: profile.requires_password_change === true,
@@ -197,9 +203,13 @@ export default function UserManagement() {
         if (value !== '') params[key] = value;
       });
       const result = await getAdminUsers(params);
-      let misAssignments=[];
+      let misAssignments=null;
       if((result.users||[]).some(p=>retailMisRole(p.role))){try{misAssignments=(await authenticatedApiRequest({url:'/api/reliance-retail/mis/assignments'})).data.result.assignments;}catch{/* Existing non-Super Admin user management remains available; no scope is inferred. */}}
-      setUsers((result.users || []).map(profile=>({...mapProfile(profile),...(retailMisRole(profile.role)?{misStates:misAssignments.find(a=>a.profile_id===profile.id)?.states.map(retailOosState)||['Assignments unavailable']}: {})})));
+      setUsers((result.users || []).map(profile=>{
+        const assignment=Array.isArray(misAssignments)?misAssignments.find(a=>a.profile_id===profile.id)||null:null;
+        const status=assignment||(Array.isArray(misAssignments)&&RETAIL_MIS_ASSIGNABLE_ROLES.includes(profile.role)?{retail_mis_mobile_access_effective:false,retail_mis_mobile_access_enabled:false}:null);
+        return {...mapProfile(profile,null,[],null,status),...(retailMisRole(profile.role)?{misStates:assignment?.states.map(retailOosState)||['Assignments unavailable']}: {})};
+      }));
       setTotal(Number(result.total || 0));
       setTotalPages(Number(result.totalPages || 0));
     } catch (error) {
@@ -263,7 +273,7 @@ export default function UserManagement() {
       setBusy(true);
       try {
         const result = await getAdminUser(user.id);
-        completeUser = mapProfile(result.profile, result.hierarchy, result.unifiedAccess, result.hospitalTicketingAccess);
+        completeUser = mapProfile(result.profile, result.hierarchy, result.unifiedAccess, result.hospitalTicketingAccess,user.retailMisAssignment);
       } catch (error) {
         showMessage(apiErrorMessage(error));
         return;
@@ -282,7 +292,7 @@ export default function UserManagement() {
     setDetailLoading(true);
     try {
       const result = await getAdminUser(user.id);
-      setDrawerUser({...mapProfile(result.profile, result.hierarchy, result.unifiedAccess, result.hospitalTicketingAccess),misStates:user.misStates});
+      setDrawerUser({...mapProfile(result.profile, result.hierarchy, result.unifiedAccess, result.hospitalTicketingAccess,user.retailMisAssignment),misStates:user.misStates});
     } catch (error) {
       showMessage(apiErrorMessage(error));
     } finally {

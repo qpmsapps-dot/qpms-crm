@@ -10,6 +10,12 @@ test('exact mounted paths admitted; unrelated routes remain denied',()=>{
  for(const path of ['/api/mobile-access/me','/api/mobile-access/retail-stores','/api/mobile-access/travel/own'])assert.equal(retailMisApiAllowed(p,path),true);
  for(const path of ['/api/fo/activities','/api/mobile-access/travel/other','/api/mobile-access/retail-stores/foreign','/api/training/sessions','/api/admin/users','/api/fo/km/recalculate'])assert.equal(retailMisApiAllowed(p,path),false);
  assert.equal(retailMisApiAllowed({...p,role:'FO'},'/api/fo/activities'),true);
+ for(const role of ['MIS_HK','MIS_MEPC','MIS_OOS','CENTRAL_MIS']){
+  const mobileOnly={...p,role,web_access_enabled:false};
+  for(const path of ['/api/reliance-retail/mis/access','/api/reliance-retail/mis/report/oos','/api/reliance-retail/access','/api/fault-tracker/import'])assert.equal(retailMisApiAllowed(mobileOnly,path),false);
+  for(const path of ['/api/mobile-access/me','/api/mobile-access/retail-stores','/api/mobile-access/travel/own','/api/mobile-access/retail-checkin','/api/mobile-access/training/categories','/api/profile/me'])assert.equal(retailMisApiAllowed(mobileOnly,path),true);
+  assert.equal(retailMisApiAllowed(mobileOnly,'/api/mobile-access/deep-cleaning/stores'),['MIS_HK','CENTRAL_MIS'].includes(role));
+ }
 });
 test('mounted routes require fresh DB grant, preserve other access resolver, no arbitrary employee input',async t=>{
  let active=true,normalCalls=0,storesCalls=0,travelCalls=0;
@@ -21,7 +27,7 @@ test('mounted routes require fresh DB grant, preserve other access resolver, no 
  }};
  const authMiddleware=(req,res,next)=>{
   if(req.get('authorization')!=='Bearer fixture')return res.status(401).json({ok:false});
-  req.authUser=auth;req.profile=req.get('x-role')==='FO'?{...p,role:'FO'}:p;
+  req.authUser=auth;req.profile=req.get('x-role')==='FO'?{...p,role:'FO'}:{...p,...(req.get('x-web-off')==='true'?{web_access_enabled:false}:{})};
   if(!retailMisApiAllowed(req.profile,(req.baseUrl||'')+req.path))return res.status(403).json({ok:false});
   next();
  };
@@ -36,7 +42,7 @@ test('mounted routes require fresh DB grant, preserve other access resolver, no 
  const call=(path,headers={authorization:'Bearer fixture'})=>fetch(root+path,{headers});
  let res=await call('/api/mobile-access/me');assert.equal(res.status,200);assert.equal((await res.json()).access.identity.role,'MIS_MEPC');assert.equal(normalCalls,0);
  res=await call('/api/mobile-access/retail-stores?q=abc');assert.equal(res.status,200);assert.deepEqual((await res.json()).result.stores,[]);assert.equal(storesCalls,1);
- res=await call('/api/mobile-access/travel/own?from=2026-12-01&to=2026-12-31');assert.equal(res.status,200);assert.equal(travelCalls,1);
+ res=await call('/api/mobile-access/travel/own?from=2026-12-01&to=2026-12-31',{authorization:'Bearer fixture','x-web-off':'true'});assert.equal(res.status,200,'mobile-only user still has own approved travel');assert.equal(travelCalls,1);
  assert.equal((await call('/api/mobile-access/travel/other')).status,403);
  assert.equal((await call('/api/mobile-access/retail-stores?q=abc',{})).status,401);
  active=false;

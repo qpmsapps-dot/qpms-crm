@@ -23,7 +23,7 @@ test('MIS user provisioning requires exact server-verified Super Admin, revision
  await assert.rejects(prepareRetailMisUser(client,request,{...body,role:'Admin'},{role:'MIS_OOS'}),/revocation/);
  assert.equal(await prepareRetailMisUser(client,{}, {role:'FO'}),null);
  const plan=await prepareRetailMisUser(client,request,body);await saveRetailMisUser(client,request,{id:'target',auth_user_id:'target-auth',employee_code:'LOCAL'},plan,{full_name:'Edited'});
- const saved=calls.at(-1);assert.equal(saved.name,'rpc_retail_mis_user_save');assert.equal(saved.args.p_actor,profile.id);assert.equal(saved.args.p_auth,'target-auth');assert.deepEqual(saved.args.p_patch,{full_name:'Edited'});
+ const saved=calls.at(-1);assert.equal(saved.name,'rpc_retail_mis_user_save_channels_v1');assert.equal(saved.args.p_actor,profile.id);assert.equal(saved.args.p_auth,'target-auth');assert.deepEqual(saved.args.p_patch,{full_name:'Edited'});
 });
 test('email-only HK MIS edit retains the existing role and requires the authorized actor and exact revision',async()=>{
  const calls=[];
@@ -34,8 +34,33 @@ test('email-only HK MIS edit retains the existing role and requires the authoriz
  await assert.rejects(prepareRetailMisUser(client,request,{...body,retail_mis_revision:undefined},original),/revision/);
  const plan=await prepareRetailMisUser(client,request,body,original);
  await saveRetailMisUser(client,request,original,plan,{email:body.email});
- assert.deepEqual(calls.at(-1),{name:'rpc_retail_mis_user_save',args:{
+ assert.deepEqual(calls.at(-1),{name:'rpc_retail_mis_user_save_channels_v1',args:{
   p_actor:profile.id,p_target:original.id,p_auth:original.auth_user_id,p_employee:original.employee_code,
-  p_role:'MIS_HK',p_states:['KL'],p_reason:body.retail_mis_reason,p_expected:3,p_patch:{email:body.email},
+  p_role:'MIS_HK',p_states:['KL'],p_reason:body.retail_mis_reason,p_expected:3,p_patch:{email:body.email},p_mobile_change:null,
  }});
+});
+
+test('explicit channel intent is admin-controlled; new invite starts off and enables atomically after assignment',async()=>{
+ const calls=[], client={rpc:async(name,args)=>{calls.push({name,args});return {data:{version:1,retail_mis_mobile_access_ready:true}};}};
+ const existing={id:'target',auth_user_id:'target-auth',employee_code:'FIXTURE-KL',role:'MIS_HK'};
+ const body={role:'MIS_HK',retail_mis_states:['KL'],retail_mis_revision:3,retail_mis_reason:'Explicit approved mobile access'};
+ const add={...body,retail_mis_revision:0,mobile_access_enabled:true,web_access_enabled:false,retail_mis_mobile_access_change:true};
+ let plan=await prepareRetailMisUser(client,request,add);
+ assert.equal(plan.mobileChange,true);assert.equal(add.mobile_access_enabled,false);assert.equal(add.web_access_enabled,false);
+ await saveRetailMisUser(client,request,existing,plan);
+ assert.equal(calls.at(-1).args.p_mobile_change,true);
+ assert.deepEqual(calls.at(-1).args.p_patch,{});
+ plan=await prepareRetailMisUser(client,request,{...body,web_access_enabled:false},existing);
+ await saveRetailMisUser(client,request,existing,plan,{web_access_enabled:false});
+ assert.equal(calls.at(-1).args.p_mobile_change,null);
+ assert.deepEqual(calls.at(-1).args.p_patch,{web_access_enabled:false});
+ plan=await prepareRetailMisUser(client,request,{...body,mobile_access_enabled:false,retail_mis_mobile_access_change:false},existing);
+ await saveRetailMisUser(client,request,existing,plan,{mobile_access_enabled:false});
+ assert.equal(calls.at(-1).args.p_mobile_change,false);
+ await assert.rejects(prepareRetailMisUser(client,request,{...body,mobile_access_enabled:false,retail_mis_mobile_access_change:true},existing),/matching boolean/);
+ await assert.rejects(prepareRetailMisUser(client,request,{...body,retail_mis_mobile_access_change:'true'},existing),/matching boolean/);
+ const offClient={rpc:async()=>({data:{retail_mis_mobile_access_ready:false}})};
+ const blocked={...body,mobile_access_enabled:true,retail_mis_mobile_access_change:true};
+ await assert.rejects(prepareRetailMisUser(offClient,request,blocked),/not yet available/);
+ assert.equal(blocked.mobile_access_enabled,true); // No invite/profile mutation even attempted.
 });

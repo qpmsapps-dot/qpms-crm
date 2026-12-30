@@ -15,8 +15,8 @@ const end=source.indexOf('\nfunction requireFoOperationsCommandCenter(',start);
 assert.ok(start>=0&&end>start,'Existing JWT middleware boundaries required');
 const middlewareSource=source.slice(start,end);
 
-async function fixture({active=true}={}){
- const actor={id:'fixture-padma-profile',auth_user_id:'fixture-padma-auth',employee_code:'FIXTURE-OOS',role:'MIS_OOS',is_active:true,status:'Active',business:'Reliance Retail'};
+async function fixture({active=true,webAccess}={}){
+ const actor={id:'fixture-padma-profile',auth_user_id:'fixture-padma-auth',employee_code:'FIXTURE-OOS',role:'MIS_OOS',is_active:true,status:'Active',business:'Reliance Retail',...(typeof webAccess==='boolean'?{web_access_enabled:webAccess}:{})};
  const calls=[],lookups=[],paths=[];
  const client={from:table=>({select:()=>({eq:(key,value)=>({maybeSingle:async()=>{lookups.push({table,key,value});return {data:actor};}})})}),rpc:async(name,args)=>{
   calls.push({name,args});
@@ -73,4 +73,16 @@ test('mounted workspace still rejects missing/invalid JWTs and inactive assignme
   assert.equal((await response.json()).message,'Active verified Retail MIS assignment required.');
   assert.deepEqual(f.calls.map(c=>c.name),['rpc_retail_mis_access']);
  }finally{await f.close();}
+});
+
+test('web switch OFF rejects a previously valid MIS JWT before scoped web reads, without blocking shared profile refresh',async()=>{
+ const f=await fixture({webAccess:false});try{
+  for(const path of ['/api/reliance-retail/mis/access','/api/reliance-retail/mis/oos/register','/api/reliance-retail/mis/report/oos?state=TN','/api/reliance-retail/access'])assert.equal((await f.request(path)).status,403,path);
+  assert.equal(f.calls.length,0,'web-off request must not query any scoped web records');
+  assert.equal((await f.request('/api/profile/me')).status,200);
+ }finally{await f.close();}
+ const enabled=await fixture({webAccess:true});try{
+  assert.equal((await enabled.request('/api/reliance-retail/mis/access')).status,200);
+  assert.equal((await enabled.request('/api/reliance-retail/mis/report/oos?state=KA')).status,403,'web ON does not grant foreign state');
+ }finally{await enabled.close();}
 });

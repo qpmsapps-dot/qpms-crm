@@ -49,7 +49,7 @@ export default function EmployeeTable({ employees, onOpen, onAction }) {
                 <td className="px-4 py-3 text-xs font-semibold text-slate-600">{employee.department || '—'} / {employee.business || '—'}</td>
                 <td className="px-4 py-3 text-sm font-semibold text-slate-600">{employee.misStates?.join(', ')||employee.state || '—'}</td>
                 <td className="px-4 py-3 text-xs font-semibold text-slate-600">
-                  Web: {employee.webAccess ? 'On' : 'Off'}<br />Mobile: {employee.mobileAccess ? 'On' : 'Off'}
+                  Web: {employee.webAccess ? 'On' : 'Off'}<br />Mobile: {employee.mobileAccessStatus || (employee.mobileAccess ? 'On' : 'Off')}
                 </td>
                 <td className="space-y-1 px-4 py-3">
                   <UserStatusBadge status={employee.loginLabel} />

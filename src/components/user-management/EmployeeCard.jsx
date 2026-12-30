@@ -67,7 +67,7 @@ export default function EmployeeCard({ employee, onOpen, onAction }) {
             <UserStatusBadge status={employee.inviteLabel} />
             <UserStatusBadge status={employee.provisioningLabel} />
             {!employee.webAccess ? <UserStatusBadge status="Web disabled" /> : null}
-            {!employee.mobileAccess ? <UserStatusBadge status="Mobile disabled" /> : null}
+            {!employee.mobileAccess ? <UserStatusBadge status={employee.mobileAccessStatus ? `Mobile ${employee.mobileAccessStatus.toLowerCase()}` : 'Mobile disabled'} /> : null}
           </div>
         </div>
       </div>
