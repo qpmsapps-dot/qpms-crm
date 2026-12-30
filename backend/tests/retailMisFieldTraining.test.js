@@ -104,3 +104,43 @@ test('field upload URL stays inside scoped mobile router, and authorization refr
  let r=await run();assert.equal(r.status,200);assert.equal((await r.json()).upload.signed_upload_url,'/api/mobile-access/training/sessions/'+ownSession.id+'/evidence/'+id(701)+'/content');
  enabled=false;assert.equal((await run()).status,403);assert.equal(calls,1);
 });
+
+test('session reads never call evidence URL grants; explicit upload alone rewrites field path, FO unchanged',async t=>{
+ const db=fixture(),off=fixture(baseProfile,{},false);
+ let enabled=true,uploadCalls=0,viewCalls=0,listCalls=0,batchCalls=0,detailCalls=0;
+ const sid=ownSession.id,eid=id(701),oldPath='/api/training/sessions/'+sid+'/evidence/'+eid+'/content';
+ const readServices={
+  listTrainingSessions:async()=>{listCalls++;return [{id:sid}]},
+  getTrainingSessionsForExport:async()=>{batchCalls++;return [{id:sid}]},
+  getTrainingSession:async()=>{detailCalls++;return {session:{id:sid}}},
+ };
+ const evidence={
+  createTrainingEvidenceUploadUrl:async(_client,p,session)=>{
+   uploadCalls++;assert.equal(session,sid);
+   if(p.role==='MIS_MEPC')assert.equal(fieldTrainingScope(p).employee,'MIS1');
+   else assert.equal(fieldTrainingScope(p),null);
+   return {signed_upload_url:oldPath,evidence_id:eid,token:null};
+  },
+  createTrainingEvidenceViewUrl:async()=>{viewCalls++;return {url:'https://fixture.invalid/private'}},
+  createTrainingEvidenceViewUrls:async()=>{viewCalls++;return []},
+ };
+ const app=express();app.use(express.json());
+ const authFor=profile=>(req,res,next)=>{if(req.get('authorization')!=='Bearer fixture')return res.sendStatus(401);req.profile=profile;req.authUser=auth;next()};
+ app.use('/api/mobile-access/training',createTrainingRouter({requireAuth:authFor(baseProfile),getClient:()=>enabled?db:off,fieldOnly:true,service:readServices,evidenceService:evidence}));
+ app.use('/api/training',createTrainingRouter({requireAuth:authFor({...baseProfile,role:'FO'}),getClient:()=>db,service:readServices,evidenceService:evidence}));
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>server.close());
+ const request=(prefix,path,method='GET',authenticated=true)=>fetch('http://127.0.0.1:'+server.address().port+prefix+path,{method,headers:{...(authenticated?{authorization:'Bearer fixture'}:{}),'content-type':'application/json'},...(method==='POST'?{body:'{}'}:{})});
+ const field='/api/mobile-access/training',normal='/api/training';
+ for(const prefix of [field,normal])for(const path of ['/sessions','/sessions/'+sid]){
+  const r=await request(prefix,path);assert.equal(r.status,200);const body=await r.json();assert.doesNotMatch(JSON.stringify(body),/signed_upload_url|signedUrl|https:\/\//);
+ }
+ const batch=await request(normal,'/sessions/batch?ids='+sid);assert.equal(batch.status,200);assert.doesNotMatch(JSON.stringify(await batch.json()),/signed_upload_url|signedUrl|https:\/\//);
+ assert.equal((await request(field,'/sessions/batch?ids='+sid)).status,403);
+ assert.deepEqual({listCalls,batchCalls,detailCalls,uploadCalls,viewCalls},{listCalls:2,batchCalls:1,detailCalls:2,uploadCalls:0,viewCalls:0});
+ const route='/sessions/'+sid+'/evidence/upload-url';
+ assert.equal((await request(field,route,'POST',false)).status,401);
+ const a=await request(field,route,'POST');assert.equal(a.status,200);assert.deepEqual((await a.json()).upload,{signed_upload_url:oldPath.replace('/api/training/','/api/mobile-access/training/'),evidence_id:eid,token:null});
+ const b=await request(normal,route,'POST');assert.equal(b.status,200);assert.deepEqual((await b.json()).upload,{signed_upload_url:oldPath,evidence_id:eid,token:null});
+ enabled=false;assert.equal((await request(field,route,'POST')).status,403);
+ assert.equal(uploadCalls,2);assert.equal(viewCalls,0);
+});

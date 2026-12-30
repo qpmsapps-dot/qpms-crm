@@ -60,3 +60,12 @@ export async function filterFieldTrainingSessions(client,profile,sessions,envelo
   try{assertFieldTrainingVisit(scope,d.get(s.attendance_id),visit);return true}catch{return false}
  });
 }
+
+// Only used by the explicit authenticated upload-grant handler. Never applied
+// to session lists/detail or view responses; no URL signing is performed here.
+export function fieldTrainingUploadResult(upload) {
+ const path=upload?.signed_upload_url;
+ return typeof path==='string'&&path.startsWith('/api/training/sessions/')
+  ? {...upload,signed_upload_url:path.replace('/api/training/','/api/mobile-access/training/')}
+  : upload;
+}

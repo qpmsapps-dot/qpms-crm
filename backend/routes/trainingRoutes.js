@@ -2,7 +2,7 @@ import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import * as defaultTrainingService from '../services/trainingService.js';
 import * as defaultEvidenceService from '../services/trainingEvidenceService.js';
-import { bindFieldTrainingProfile, fieldTrainingPath } from '../services/retailMisFieldTrainingScope.js';
+import { bindFieldTrainingProfile, fieldTrainingPath, fieldTrainingUploadResult } from '../services/retailMisFieldTrainingScope.js';
 import { safeTrainingError } from '../services/trainingAccessService.js';
 import { isRetailHkTrainingReader } from '../services/retailTrainingReadScopeService.js';
 
@@ -48,9 +48,6 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
   const route = (operation, handler, { status = 200 } = {}) => async (request, response) => {
     try {
       const result = await handler(request, getClient());
-      if(fieldOnly && result?.upload?.signed_upload_url?.startsWith('/api/training/sessions/')){
-        result.upload={...result.upload,signed_upload_url:result.upload.signed_upload_url.replace('/api/training/','/api/mobile-access/training/')};
-      }
       trainingLog(request, operation, 'success', result?.session?.id || result?.id);
       response.status(status).json({ ok: true, ...result });
     } catch (error) {
@@ -117,9 +114,10 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
     topic: await service.updateTrainingTopic(client, request.profile, request.params.id, request.params.sessionTopicId, request.body || {}),
   })));
 
-  router.post('/sessions/:id/evidence/upload-url', route('evidence_upload_url', async (request, client) => ({
-    upload: await evidenceService.createTrainingEvidenceUploadUrl(client, request.profile, request.params.id, request.body || {}),
-  })));
+  router.post('/sessions/:id/evidence/upload-url', route('evidence_upload_url', async (request, client) => {
+    const upload = await evidenceService.createTrainingEvidenceUploadUrl(client, request.profile, request.params.id, request.body || {});
+    return {upload: fieldOnly ? fieldTrainingUploadResult(upload) : upload};
+  }));
 
   router.post('/sessions/:id/evidence/complete', route('evidence_complete', async (request, client) => ({
     evidence: await evidenceService.completeTrainingEvidence(client, request.profile, request.params.id, request.body || {}),
