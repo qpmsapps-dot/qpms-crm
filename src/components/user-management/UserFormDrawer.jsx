@@ -113,6 +113,12 @@ function normalizeInitial(initialUser) {
     ...emptyForm,
     ...initialUser.raw,
     ...(initialUser.hierarchy || {}),
+    // Empty database hierarchy fields must be strings before submit trims them.
+    ...Object.fromEntries(['manager_employee_code', 'managers_manager_employee_code',
+      'business_head_employee_code', 'gm_employee_code', 'coo_employee_code'].map(key => [
+      key, String((Object.hasOwn(initialUser.hierarchy || {}, key)
+        ? initialUser.hierarchy[key] : initialUser.raw?.[key]) ?? ''),
+    ])),
     employee_code: initialUser.employeeCode || '',
     full_name: initialUser.fullName || '',
     display_name: initialUser.displayName || '',
