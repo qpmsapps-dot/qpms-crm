@@ -650,7 +650,7 @@ export default function UserManagement() {
         onSave={saveUser}
       />
       <EmployeeDetailsDrawer
-        employee={drawerUser}
+        employee={formOpen ? null : drawerUser}
         loading={detailLoading}
         busy={busy}
         onClose={() => setDrawerUser(null)}
