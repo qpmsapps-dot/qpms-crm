@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   disposable-postgres:
-    if: github.head_ref == 'review/mis-field-38-default-off'
+    if: github.head_ref == 'review/mis-field-38-default-off' || github.head_ref == 'fix/mis-start-day-pending-route-status'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

@@ -40,7 +40,8 @@ BEGIN
        AND (a.attendance_date=today OR (a.logout_time IS NULL AND lower(a.status)='active')))
   THEN RAISE EXCEPTION 'retail_mis_duty_already_exists_or_invalid' USING ERRCODE='42501'; END IF;
   key_metadata:='{}'::jsonb;
-  IF NEW.route_sync_status IS NOT NULL AND NEW.route_sync_status<>'pending_canonical_end_day_recalculation' THEN NEW.route_sync_status:=NULL; END IF;
+  -- fo_attendance.route_sync_status is NOT NULL with the existing 'pending' default.
+  IF NEW.route_sync_status IS DISTINCT FROM 'pending_canonical_end_day_recalculation' THEN NEW.route_sync_status:='pending'; END IF;
  ELSE
   FOREACH k IN ARRAY ARRAY['attendance_date','login_time','start_latitude','start_longitude','start_battery_percentage','local_id']
   LOOP IF (to_jsonb(NEW)->k) IS DISTINCT FROM (to_jsonb(OLD)->k) THEN
