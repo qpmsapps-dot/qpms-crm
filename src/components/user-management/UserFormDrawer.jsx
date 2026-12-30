@@ -109,10 +109,14 @@ function normalizeInitial(initialUser) {
   if (!initialUser) return emptyForm;
   const initialRole = initialUser.raw?.role || initialUser.role || 'FO';
   const fieldMis = RETAIL_MIS_ASSIGNABLE_ROLES.includes(initialRole);
+  const initialFields = { ...emptyForm, ...initialUser.raw, ...(initialUser.hierarchy || {}) };
+  // Database-backed optional text fields may be null; inputs display them as blank,
+  // so keep the same value in form state before trimming the submission payload.
+  for (const [key, fallback] of Object.entries(emptyForm)) {
+    if (typeof fallback === 'string' && initialFields[key] == null) initialFields[key] = fallback;
+  }
   return {
-    ...emptyForm,
-    ...initialUser.raw,
-    ...(initialUser.hierarchy || {}),
+    ...initialFields,
     employee_code: initialUser.employeeCode || '',
     full_name: initialUser.fullName || '',
     display_name: initialUser.displayName || '',
@@ -971,7 +975,7 @@ export default function UserFormDrawer({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30">
+    <div className="fixed inset-0 z-[60] flex justify-end bg-slate-950/30">
       <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white shadow-2xl">
         <div className="sticky top-0 z-10 flex items-start justify-between border-b border-slate-200 bg-white px-5 py-4">
           <div>
