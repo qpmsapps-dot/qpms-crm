@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { resolveOrdinaryFoMobileAccess } from './ordinaryFoMobileAccess.js';
 import { resolveKlRetailManagerMobileAccess } from './klRetailManagerMobileAccess.js';
+import { resolveStandaloneFoMobileAccess } from './klStandaloneFoMobileAccess.js';
 
 // Resolve grants from server-owned configuration and the existing registry,
 // never from user-editable JWT metadata.
@@ -81,7 +82,7 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
 }
 
 export function mobileAccessMeHandler({
-  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash, klRetailManagerCohortHashes, klBranchHeadCohortHashes,
+  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash, klRetailManagerCohortHashes, klBranchHeadCohortHashes, klStandaloneFoCohortHashes,
 }) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -101,7 +102,10 @@ export function mobileAccessMeHandler({
       const klManager = ordinary == null && ordinaryV2 == null ? await resolveKlRetailManagerMobileAccess(
         client, req.authUser, req.profile, klRetailManagerCohortHashes, Date.now(), klBranchHeadCohortHashes,
       ) : null;
-      const access = ordinary ?? ordinaryV2 ?? klManager ?? await resolveAccess(client, req.authUser, req.profile);
+      const standalone = ordinary == null && ordinaryV2 == null && klManager == null ? await resolveStandaloneFoMobileAccess(
+        client, req.authUser, req.profile, klStandaloneFoCohortHashes,
+      ) : null;
+      const access = ordinary ?? ordinaryV2 ?? klManager ?? standalone ?? await resolveAccess(client, req.authUser, req.profile);
       // A ticket database failure closes just the optional Tickets tab. It must
       // not block admission to the existing non-ticket mobile features.
       let capability;
