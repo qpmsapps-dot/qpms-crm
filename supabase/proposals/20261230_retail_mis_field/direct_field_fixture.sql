@@ -14,7 +14,7 @@ ALTER TABLE fo_attendance ADD COLUMN start_latitude numeric;
 ALTER TABLE fo_attendance ADD COLUMN start_longitude numeric;
 ALTER TABLE fo_attendance ADD COLUMN start_battery_percentage integer;
 ALTER TABLE fo_attendance ADD COLUMN metadata jsonb;
-ALTER TABLE fo_attendance ADD COLUMN route_sync_status text;
+ALTER TABLE fo_attendance ADD COLUMN route_sync_status text NOT NULL DEFAULT 'pending';
 ALTER TABLE fo_site_visits ADD COLUMN local_id text UNIQUE;
 ALTER TABLE fo_site_visits ADD COLUMN metadata jsonb;
 ALTER TABLE fo_site_visits ADD COLUMN check_in_latitude numeric(10,7);
