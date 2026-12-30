@@ -11,6 +11,7 @@ import {isRetailLeadership} from './shared/retailSouthHeadAccess.js';
 import {updateRetailFault} from './services/retailFaultUpdateService.js';
 import {requireFaultTrackerEditor} from './services/faultTrackerEditAccess.js';
 import {retailMisApiAllowed} from './shared/retailMisAccess.js';
+import { createRetailMisFieldRouter } from './routes/retailMisFieldRoutes.js';
 import { ownedEndDayKmStatus } from './services/foOwnedEndDayKmService.js';
 import { createKmReconciliationRouter } from './routes/foKmReconciliationRoutes.js';
 import { processKmReconciliationJobs } from './services/foKmReconciliationWorker.js';
@@ -474,6 +475,12 @@ app.use(
   }),
 );
 
+app.use('/api/mobile-access/deep-cleaning', createClientDeepCleaningRouter({
+  requireAuth: requireSupabaseJwt,
+  getClient: requireServiceRoleSupabase,
+  fieldOnly: true,
+}));
+
 app.use(
   '/api/client-deep-cleaning',
   createClientDeepCleaningRouter({
@@ -511,6 +518,12 @@ app.post('/api/reliance-retail/mis/fault/import',requireSupabaseJwt,async(reques
  }catch(e){return respondFaultTrackerError(response,e);}
 });
 app.use('/api/reliance-retail', createRelianceRetailManagementRouter({ requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase }));
+
+app.use('/api/mobile-access/training', createTrainingRouter({
+  requireAuth: requireSupabaseJwt,
+  getClient: requireServiceRoleSupabase,
+  fieldOnly: true,
+}));
 
 app.use(
   '/api/training',
@@ -6438,6 +6451,8 @@ app.put(
     }
   },
 );
+
+app.use('/api/mobile-access', createRetailMisFieldRouter({requireAuth: requireSupabaseJwt, getClient: requireServiceRoleSupabase}));
 
 app.get('/api/mobile-access/me', requireSupabaseJwt,
   mobileAccessMeHandler({

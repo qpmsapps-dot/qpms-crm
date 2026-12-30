@@ -26,7 +26,11 @@ export function isRetailMisOnboardingAdmin(profile,authUser){
  return RETAIL_MIS_ONBOARDING_ADMINS.some(a=>a.profile_id===profile.id&&a.auth_user_id===profile.auth_user_id&&a.employee_code===profile.employee_code);
 }
 export function retailMisRole(value){return Object.hasOwn(RETAIL_MIS_ROLES,value)?value:null;}
-export function retailMisApiAllowed(profile,path){return !retailMisRole(profile?.role)||(profile?.role==='CENTRAL_MIS'&&path==='/api/fault-tracker/import')||/^\/api\/(?:reliance-retail\/(?:mis(?:\/|$)|access$)|profile\/(?:me|password-setup-complete|avatar)$)/.test(path);}
+const retailFieldTrainingPath=/^\/api\/mobile-access\/training\/(?:categories|types|topics|zones|stores|sessions(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:submit|cancel|topics(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|evidence\/(?:upload-url|complete|batch-view|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:content|view-url))?)))?)?)$/i;
+export function retailMisFieldTrainingPath(path){return retailFieldTrainingPath.test(path);}
+const retailFieldCleaningPath=/^\/api\/mobile-access\/deep-cleaning\/(?:stores|submissions(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:upload-url|submit|uploads\/(?:complete|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/view-url)?)))?)?)$/i;
+export function retailMisFieldCleaningPath(path){return retailFieldCleaningPath.test(path);}
+export function retailMisApiAllowed(profile,path){return !retailMisRole(profile?.role)||retailMisFieldTrainingPath(path)||(['MIS_HK','CENTRAL_MIS'].includes(profile?.role)&&retailMisFieldCleaningPath(path))||['/api/mobile-access/me','/api/mobile-access/retail-stores','/api/mobile-access/travel/own','/api/mobile-access/travel/end-day-status','/api/mobile-access/retail-checkin'].includes(path)||(profile?.role==='CENTRAL_MIS'&&path==='/api/fault-tracker/import')||/^\/api\/(?:reliance-retail\/(?:mis(?:\/|$)|access$)|profile\/(?:me|password-setup-complete|avatar)$)/.test(path);}
 export function retailMisState(value){const s=String(value||'').trim().toUpperCase();return s==='KN'?'KA':s==='TS'?'TG':RETAIL_MIS_STATES.includes(s)?s:null;}
 export function retailMisScopeStates(states,{role='MIS_OOS'}={}){
  if(!Array.isArray(states)||!states.length)throw Object.assign(Error('Assign one or more explicit Retail states; AP and All States are not state grants.'),{statusCode:400});

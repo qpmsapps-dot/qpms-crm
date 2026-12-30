@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { resolveOrdinaryFoMobileAccess } from './ordinaryFoMobileAccess.js';
 import { resolveKlRetailManagerMobileAccess } from './klRetailManagerMobileAccess.js';
 import { resolveStandaloneFoMobileAccess } from './klStandaloneFoMobileAccess.js';
+import {retailMisRole} from '../shared/retailMisAccess.js';
+import {resolveRetailMisFieldAccess,isRetailMisFieldProfile} from '../services/retailMisMobileAccessService.js';
 
 // Resolve grants from server-owned configuration and the existing registry,
 // never from user-editable JWT metadata.
@@ -92,6 +94,19 @@ export function mobileAccessMeHandler({
       const loginOnly = gurukulamLoginAccess(req.authUser, req.profile, gurukulamLoginIdentityHash);
       if (loginOnly) return res.json({ ok: true, access: loginOnly });
       const client = getClient();
+      let access;
+      if(retailMisRole(req.profile?.role)){
+        try { access=await resolveRetailMisFieldAccess(client,req.authUser,req.profile); }
+        catch(error){
+          // Unconfigured legacy MIS retains its original admission. A revoked,
+          // stale or configured field entitlement must not silently fall back.
+          if(error.status!==403||!isRetailMisFieldProfile(req.authUser,req.profile))throw error;
+          const {data:configured,error:probeError}=await client.rpc('rpc_retail_mis_field_configured',{p_actor:req.profile.id,p_auth:req.authUser.id});
+          if(probeError||typeof configured!=='boolean')throw failure(503,'mobile_access_unavailable');
+          if(configured)throw error;
+          access=await resolveAccess(client,req.authUser,req.profile);
+        }
+      } else {
       const ordinary = await resolveOrdinaryFoMobileAccess(
         client, req.authUser, req.profile, ordinaryFoCohortHashes,
       );
@@ -105,7 +120,8 @@ export function mobileAccessMeHandler({
       const standalone = ordinary == null && ordinaryV2 == null && klManager == null ? await resolveStandaloneFoMobileAccess(
         client, req.authUser, req.profile, klStandaloneFoCohortHashes,
       ) : null;
-      const access = ordinary ?? ordinaryV2 ?? klManager ?? standalone ?? await resolveAccess(client, req.authUser, req.profile);
+      access = ordinary ?? ordinaryV2 ?? klManager ?? standalone ?? await resolveAccess(client, req.authUser, req.profile);
+      }
       // A ticket database failure closes just the optional Tickets tab. It must
       // not block admission to the existing non-ticket mobile features.
       let capability;

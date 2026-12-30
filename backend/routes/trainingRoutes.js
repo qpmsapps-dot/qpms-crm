@@ -2,6 +2,7 @@ import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import * as defaultTrainingService from '../services/trainingService.js';
 import * as defaultEvidenceService from '../services/trainingEvidenceService.js';
+import { bindFieldTrainingProfile, fieldTrainingPath } from '../services/retailMisFieldTrainingScope.js';
 import { safeTrainingError } from '../services/trainingAccessService.js';
 import { isRetailHkTrainingReader } from '../services/retailTrainingReadScopeService.js';
 
@@ -19,14 +20,25 @@ export function createTrainingRouter({
   getClient,
   service = defaultTrainingService,
   evidenceService = defaultEvidenceService,
+  fieldOnly = false,
+  bindFieldProfile = bindFieldTrainingProfile,
 }) {
   if (typeof requireAuth !== 'function') throw new Error('createTrainingRouter requires requireAuth middleware.');
   if (typeof getClient !== 'function') throw new Error('createTrainingRouter requires getClient.');
   const router = express.Router();
 gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
   router.use(requireAuth);
+  if (fieldOnly) router.use(async (request,response,next)=>{
+    response.set('Cache-Control','private, no-store');
+    if (!fieldTrainingPath('/api/mobile-access/training'+request.path)) {
+      return response.status(403).json({ok:false,code:'training_field_path_forbidden',message:'This action is not available in field Training.'});
+    }
+    try { request.profile = await bindFieldProfile(getClient(),request.authUser,request.profile); }
+    catch(error) { return safeTrainingError(response,error); }
+    return next();
+  });
   router.use((request, response, next) => {
-    if (isRetailHkTrainingReader(request.profile) && (!['GET', 'HEAD'].includes(request.method)
+    if (!fieldOnly && isRetailHkTrainingReader(request.profile) && (!['GET', 'HEAD'].includes(request.method)
         || !/^\/sessions(?:\/[^/]+(?:\/evidence\/(?:[^/]+\/view-url|batch-view))?)?\/?$/.test(request.path))) {
       return response.status(403).json({ ok: false, code: 'training_read_only', message: 'HK MIS Training access is read-only.' });
     }
@@ -36,6 +48,9 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
   const route = (operation, handler, { status = 200 } = {}) => async (request, response) => {
     try {
       const result = await handler(request, getClient());
+      if(fieldOnly && result?.upload?.signed_upload_url?.startsWith('/api/training/sessions/')){
+        result.upload={...result.upload,signed_upload_url:result.upload.signed_upload_url.replace('/api/training/','/api/mobile-access/training/')};
+      }
       trainingLog(request, operation, 'success', result?.session?.id || result?.id);
       response.status(status).json({ ok: true, ...result });
     } catch (error) {

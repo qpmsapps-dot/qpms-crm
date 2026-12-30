@@ -1,6 +1,7 @@
 import express from 'express';
 import {gateCombinedMutationRoutes} from '../services/combinedReleaseGate.js';
 import { listDeliveredCleaningSchedules } from '../services/retailCleaningDeliveryService.js';
+import { bindFieldCleaningProfile, fieldCleaningPath } from '../services/retailMisFieldCleaningScope.js';
 import { retailFoStateKey } from '../services/retailFoStoreScope.js';
 import {
   completeClientDeepCleaningUpload,
@@ -16,7 +17,7 @@ import {
   updateClientDeepCleaningDraft,
 } from '../services/clientDeepCleaningService.js';
 
-export function createClientDeepCleaningRouter({ requireAuth, getClient }) {
+export function createClientDeepCleaningRouter({ requireAuth, getClient, fieldOnly=false, bindFieldProfile=bindFieldCleaningProfile }) {
   if (typeof requireAuth !== 'function') {
     throw new Error('createClientDeepCleaningRouter requires requireAuth middleware.');
   }
@@ -27,6 +28,14 @@ export function createClientDeepCleaningRouter({ requireAuth, getClient }) {
   const router = express.Router();
 gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
   router.use(requireAuth);
+  if(fieldOnly)router.use(async(request,response,next)=>{
+    response.set('Cache-Control','private, no-store');
+    if(!fieldCleaningPath('/api/mobile-access/deep-cleaning'+request.path))
+      return response.status(403).json({ok:false,code:'cleaning_field_path_forbidden',message:'This action is not available for field MIS Deep Cleaning.'});
+    try {request.profile=await bindFieldProfile(getClient(),request.authUser,request.profile);}
+    catch(error){return safeClientDeepCleaningError(response,error);}
+    return next();
+  });
 
   // FO execution and explicitly granted IFMS viewing share one fail-closed contract.
   router.get('/schedules', async (request, response) => {
@@ -50,7 +59,7 @@ gateCombinedMutationRoutes(router,{normalOperations:true,getClient});
       );
       // Older TG pickers hide even eligible stores when the zone list is empty.
       // This response-only option is not a real zone and grants no access.
-      const needsStateWideOption = retailFoStateKey(request.profile.state) === 'TG'
+      const needsStateWideOption = !fieldOnly && retailFoStateKey(request.profile.state) === 'TG'
         && result.zone_required === false && result.zones.length === 0;
       const zones = needsStateWideOption
         ? [{ id: 'STATE_WIDE', zone_code: 'ALL_STORES', zone_name: 'All Telangana stores', state: 'TG' }]

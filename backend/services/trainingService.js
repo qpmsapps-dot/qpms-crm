@@ -1,3 +1,4 @@
+import {fieldTrainingScope, currentFieldTrainingVisit, filterFieldTrainingSessions} from './retailMisFieldTrainingScope.js';
 import {
   RELIANCE_TRAINING_CLIENT_ID,
   RELIANCE_TRAINING_CLIENT_CODE,
@@ -79,12 +80,14 @@ export async function listTrainingTopics(client, profile, input = {}) {
     categoryId = data?.id || '';
   }
   if (!categoryId) throw trainingError(400, 'category_required', 'category_id or category_code is required.');
-  await activeMaster(client, 'training_categories', categoryId, 'category');
+  const category=await activeMaster(client, 'training_categories', categoryId, 'category');
+  if(fieldTrainingScope(profile))assertTrainingCategory(profile,category.code);
   return rows(client.from('training_topics').select('*').eq('category_id', categoryId).eq('is_active', true).order('sort_order').order('module_name'));
 }
 
 export async function searchTrainingSiteStaff(client, profile, input = {}) {
   assertTrainingActor(profile);
+  if(fieldTrainingScope(profile))throw trainingError(403,'field_attendees_unavailable','Field Training uses topic-photo evidence; staff directory is not available.');
   const storeId = cleanTrainingText(input.site_id || input.store_id);
   if (!storeId) throw trainingError(400, 'site_required', 'site_id is required.');
   let { data: store, error } = await client.from('reliance_retail_store_master').select('*').eq('id', storeId).maybeSingle();
@@ -128,7 +131,8 @@ function normalizeSessionInput(input = {}) {
 export async function createTrainingSession(client, profile, input = {}) {
   profile = await resolveTrainingMutationProfile(client, profile);
   assertTrainingActor(profile, { mutation: true });
-  await loadTrainingCreateContext(client, profile, input);
+  const context=await loadTrainingCreateContext(client, profile, input);
+  if(fieldTrainingScope(profile)&&context.visit.retail_store_id!==cleanTrainingText(input.retail_store_id))throw trainingError(403,'store_scope_forbidden','Training must match your checked-in store.');
   const normalized = normalizeSessionInput(input);
   const category = await activeMaster(client, 'training_categories', normalized.categoryId, 'category');
   assertTrainingCategory(profile, category.code);
@@ -154,14 +158,19 @@ export async function createTrainingSession(client, profile, input = {}) {
 
 export async function listTrainingSessions(client, profile, input = {}) {
   const scope = await resolveTrainingReadScope(client, profile);
+  if(scope.fieldTraining){
+    const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    for(const k of ['site_visit_id','category_id','store_id'])if(input[k]&&!uuid.test(String(input[k])))throw trainingError(400,'invalid_field_filter','Invalid Training filter.');
+  }
   const mine = ['1', 'true', 'yes'].includes(cleanTrainingText(input.mine).toLowerCase());
   const actorCode = trainingEmployeeCode(profile);
   const codes = mine ? (scope.retailScope ? [] : [actorCode]) : [...scope.employeeCodes];
   if (!codes.length) return [];
   let envelopeQuery = client.from('fo_activity_submissions')
-    .select('id,employee_code,fo_user_id,created_at')
+    .select(scope.fieldTraining?'id,employee_code,fo_user_id,created_at,attendance_id,site_visit_id,retail_store_id':'id,employee_code,fo_user_id,created_at')
     .eq('activity_type', 'training')
     .in('employee_code', codes).order('created_at', { ascending: false });
+  if(scope.fieldTraining)envelopeQuery=envelopeQuery.eq('fo_user_id',actorCode);
   if (input.site_visit_id) envelopeQuery = envelopeQuery.eq('site_visit_id', cleanTrainingText(input.site_visit_id));
   const envelopes = scope.retailScope
     ? (await retailTrainingEnvelopeIds(client, codes)).map(id => ({ id }))
@@ -188,7 +197,8 @@ export async function listTrainingSessions(client, profile, input = {}) {
   );
   if (hkScope) query = applyRetailTrainingStoreScope(query, hkScope).eq('access_client_code', RELIANCE_TRAINING_CLIENT_CODE);
   if (hkScope && input.site_visit_id) query = query.eq('site_visit_id', cleanTrainingText(input.site_visit_id));
-  const sessions = await rows(query);
+  if(scope.fieldTraining)query=query.in('state_snapshot',scope.fieldTraining.states).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
+  const sessions = await filterFieldTrainingSessions(client,profile,await rows(query),envelopeById);
   if (!sessions.length) return [];
   const ids = sessions.map((row) => row.id);
   const standardStoreIds = [...new Set(sessions.map((row) => row.store_id).filter(Boolean))];
@@ -252,7 +262,7 @@ export async function getTrainingSession(client, profile, sessionId) {
 function shapeTrainingDetail(profile,context,category,type,attendees,selectedTopics,evidence,events,topicById,canEdit=false){
   const session=context.session,uploadedEvidence=evidence.filter(row=>row.metadata?.upload_status==='uploaded');
   // Advertise the HK form only when this authorized FO session uses its saved evidence contract.
-  const usesHkSinglePage = canonicalTrainingRole(profile.role) === 'FO' && category?.code === 'hk'
+  const usesHkSinglePage = (canonicalTrainingRole(profile.role) === 'FO'||fieldTrainingScope(profile)?.categories.includes('hk')) && category?.code === 'hk'
     && session.require_attendee_snapshot === false
     && session.require_selected_topic_snapshot === true
     && session.topic_evidence_policy_snapshot === 'required'
@@ -347,6 +357,7 @@ export async function updateTrainingSession(client, profile, sessionId, input = 
 }
 
 export async function addTrainingAttendee(client, profile, sessionId, input = {}) {
+  if(fieldTrainingScope(profile))throw trainingError(403,'field_attendees_unavailable','Field Training uses topic-photo evidence.');
   await loadAuthorizedTrainingSession(client, profile, sessionId, { editable: true });
   const profileId = cleanTrainingText(input.profile_id);
   if (!profileId) throw trainingError(400, 'profile_id_required', 'profile_id is required.');
@@ -359,6 +370,7 @@ export async function addTrainingAttendee(client, profile, sessionId, input = {}
 }
 
 export async function removeTrainingAttendee(client, profile, sessionId, attendeeId) {
+  if(fieldTrainingScope(profile))throw trainingError(403,'field_attendees_unavailable','Field Training uses topic-photo evidence.');
   await loadAuthorizedTrainingSession(client, profile, sessionId, { editable: true });
   await rpc(client, 'rpc_remove_reliance_training_attendee', {
     p_session_id: sessionId,
@@ -428,6 +440,7 @@ export function trainingIndiaDate(now = new Date()) {
 
 function retailActor(profile) {
   assertTrainingActor(profile);
+  if(fieldTrainingScope(profile))return;
   if ((!isRelianceRetailValue(profile.business) && !profile.trainingRetailVerified) || !cleanTrainingText(profile.state)) {
     throw trainingError(403, 'store_scope_forbidden', 'Reliance Retail business and an assigned state are required.');
   }
@@ -436,7 +449,7 @@ function retailActor(profile) {
 export async function listTrainingZones(client, profile) {
   profile = await resolveTrainingMutationProfile(client, profile);
   retailActor(profile);
-  if(canonicalTrainingRole(profile.role)==='FO')return [];
+  if(canonicalTrainingRole(profile.role)==='FO'||fieldTrainingScope(profile))return [];
   const state=retailStateKey(profile.state);
   if(state==='TN')return trainingAuthorizedZones(client,profile);
   if(!retailStateQueryValues(profile.state).length)throw trainingError(403,'store_scope_forbidden','A verified exact state is required.');
@@ -448,6 +461,12 @@ export async function searchTrainingRetailStores(client, profile, input = {}) {
   profile = await resolveTrainingMutationProfile(client, profile);
   assertTrainingCategory(profile, input.category_code);
   retailActor(profile);
+  if(fieldTrainingScope(profile)){
+    const {store}=await currentFieldTrainingVisit(client,profile);
+    const q=cleanTrainingText(input.q).toLowerCase();
+    const matched=!q||[store.store_code,store.store_name].some(v=>String(v||'').toLowerCase().includes(q));
+    return {stores:matched&&Number(input.offset||0)===0?[{id:store.id,store_name:store.store_name,store_code:store.store_code,state:store.state,zone_id:store.zone_id}]:[],has_more:false,offset:0,limit:1,zone_required:false};
+  }
   const foStateScope=canonicalTrainingRole(profile.role)==='FO';
   const state=retailStateKey(profile.state),states=foStateScope?retailFoStateValues(profile.state):retailStateQueryValues(profile.state);
   if(!states.length)throw trainingError(403,'store_scope_forbidden','A verified exact state is required.');
@@ -479,6 +498,11 @@ export async function loadTrainingRetailStore(client, profile, storeId, category
   profile = await resolveTrainingMutationProfile(client, profile);
   assertTrainingCategory(profile, categoryCode);
   retailActor(profile);
+  if(fieldTrainingScope(profile)){
+    const {store}=await currentFieldTrainingVisit(client,profile);
+    if(store.id!==cleanTrainingText(storeId))throw trainingError(403,'store_scope_forbidden','Training must match your checked-in store.');
+    return store;
+  }
   const foStateScope=canonicalTrainingRole(profile.role)==='FO';
   const state=retailStateKey(profile.state),states=foStateScope?retailFoStateValues(profile.state):retailStateQueryValues(profile.state);
   if(!states.length)throw trainingError(403,'store_scope_forbidden','A verified exact state is required.');
