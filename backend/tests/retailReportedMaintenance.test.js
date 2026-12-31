@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mayReadReportedMaintenance,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
+import {mayReadReportedMaintenance,latestReportedMaintenance,reportedMaintenanceStates} from '../shared/retailReportedMaintenance.js';
 const profile={is_active:true,status:'Active'},stores=[{state:'TN'},{state:'PY'}];
 test('only active admin with complete region scope',()=>{
  assert.equal(mayReadReportedMaintenance({isAdmin:true,profile,stores}),true);
@@ -14,3 +14,5 @@ test('latest only, exact reporting date and region',()=>{
  assert.deepEqual(latestReportedMaintenance(rows,{from:'2026-12-01',to:'2026-12-27'}),[rows[1]]);
  assert.deepEqual(latestReportedMaintenance(rows,{from:'2026-11-01',to:'2026-11-30'}),[]);
 });
+
+test('state references only for authorized geography',()=>{assert.deepEqual(reportedMaintenanceStates({isAdmin:true,profile,stores:[{state:'KA'},{state:'KL'},{state:'TN'}]}),['KN','KL']);assert.deepEqual(reportedMaintenanceStates({isAdmin:true,profile:{...profile,_retailRoleStates:['KL']},stores:[{state:'KA'},{state:'KL'}]}),['KL']);});
