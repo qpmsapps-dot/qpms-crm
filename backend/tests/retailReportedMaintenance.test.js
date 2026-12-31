@@ -48,6 +48,17 @@ test('MIS CM/PM API reads only authorized source references and rejects cross-st
  assert.equal(report.modules.cm.rows[0].state,'KL');assert.equal(referenceReads,1);
  await mepcMaintenanceReport(client,profile,access,{month,client_report_through:date,store:'kl-store'});assert.equal(referenceReads,1);
  await assert.rejects(mepcMaintenanceReport(client,profile,access,{month,state:'TN',client_report_through:date}),{statusCode:403});
- const central=await mepcMaintenanceReport(client,{...profile,role:'CENTRAL_MIS'},{...access,role:'CENTRAL_MIS'},{month});assert.equal(central.reported_maintenance,undefined);assert.equal(referenceReads,1);
+ const central=await mepcMaintenanceReport(client,{...profile,role:'CENTRAL_MIS'},{...access,role:'CENTRAL_MIS'},{month});assert.deepEqual(central.reported_maintenance,[]);assert.equal(referenceReads,1);
  await assert.rejects(mepcMaintenanceReport(client,{...profile,role:'MIS_OOS'},{...access,role:'MIS_OOS'},{month}),{statusCode:403});
+});
+
+test('Central MIS all-state grant can see all six client aggregates; state or store filters still apply',()=>{
+ const states=['TN','PY','KA','KL','TG','AP-1','AP-2'];
+ const profile={role:'CENTRAL_MIS',is_active:true,status:'Active',web_access_enabled:true};
+ const access={role:'CENTRAL_MIS',active:true,states},stores=states.map(state=>({state}));
+ assert.deepEqual(reportedMaintenanceMisStates({profile,access,stores}),['TN','KN','KL','AP-1','AP-2','TG']);
+ assert.deepEqual(reportedMaintenanceMisStates({profile,access,stores,selectedState:'KL'}),['KL']);
+ assert.deepEqual(reportedMaintenanceMisStates({profile,access,stores,selectedState:'PY'}),[]);
+ assert.deepEqual(reportedMaintenanceMisStates({profile,access,stores,store:'some-store'}),[]);
+ assert.deepEqual(reportedMaintenanceMisStates({profile,access:{...access,states:['KL']},stores}),[]);
 });

@@ -117,8 +117,7 @@ export async function mepcMaintenanceReport(client,profile,access,input={}){
  const report=maintenanceReport({today:indiaToday(),stores:source.stores.map(s=>({...s,can_save:s.status==='Active'&&access.read_only!==true})),calls,events},month,{store:input.store});
  const allowedReporting=new Set(access.states.map(s=>s==='KA'?'KN':s==='PY'?'TN':s));
  for(const kind of ['cm','pm'])report.modules[kind].rows=report.modules[kind].rows.filter(r=>allowedReporting.has(r.state));
- if(profile.role!=='MIS_MEPC')return {...await decorateMaintenanceConfirmations(client,report,month),available_states:access.states};
- const today=indiaToday(),through=input.client_report_through|| (last<today?last:today);
+ const today=indiaToday(),through=input.client_report_through|| (profile.role==='CENTRAL_MIS'&&input.to?cutoff:last<today?last:today);
  const refStates=reportedMaintenanceMisStates({profile,access,stores:source.stores,selectedState:state,store:input.store});
  const references=async()=>{
   if(!refStates.length||through<first||through>last||through>today)return [];

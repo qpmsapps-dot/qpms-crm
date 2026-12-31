@@ -42,15 +42,15 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  const reportThrough=referenceCutoff&&referenceCutoff.slice(0,7)===month?referenceCutoff:monthLast<indiaToday()?monthLast:indiaToday();
  const reportKey=JSON.stringify([kind,month,state,store,maintenance?reportThrough:'']);
  const report=loadedReport?.key===reportKey&&isCompleteOperationsReport(loadedReport.data,kind)?loadedReport.data:null;
- const isMepcVisibility=mepcMis&&(user?.rawRole||user?.role)==='MIS_MEPC';
+ const isMisVisibility=mepcMis&&['MIS_MEPC','CENTRAL_MIS'].includes(user?.rawRole||user?.role);
  const canReadReference=reportedMaintenanceScope({maintenance,mepcMis,admin:isPlatformAdmin(user),role:user?.rawRole||user?.role,month,state,store});
  const references=canReadReference&&report?readReportedMaintenance({from:report.client_report_from,to:report.client_report_through,reported_maintenance:report.reported_maintenance},{from:month+'-01',to:reportThrough}).filter(r=>!state||r.reporting_state===reportingState(state)):[];
  useEffect(()=>{
   let live=true;
   queueMicrotask(()=>{if(live){setBusy(true);setReport(null);setError('');setHistory(null);setConfirmation(null);setPage(0);}});
-  authenticatedApiRequest({url:endpoint,params:{month,state,store,...(maintenance&&(!mepcMis||isMepcVisibility)?{client_report_through:reportThrough}:{})}}).then(r=>{if(live){setReport({key:reportKey,data:r.data?.result});if(!isCompleteOperationsReport(r.data?.result,kind))setError('Operational report is incomplete or unavailable. Refresh to try again.');}}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live)setBusy(false);});
+  authenticatedApiRequest({url:endpoint,params:{month,state,store,...(maintenance&&(!mepcMis||isMisVisibility)?{client_report_through:reportThrough}:{})}}).then(r=>{if(live){setReport({key:reportKey,data:r.data?.result});if(!isCompleteOperationsReport(r.data?.result,kind))setError('Operational report is incomplete or unavailable. Refresh to try again.');}}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live)setBusy(false);});
   return()=>{live=false;};
- },[endpoint,kind,month,state,store,refresh,reportKey,maintenance,mepcMis,isMepcVisibility,reportThrough]);
+ },[endpoint,kind,month,state,store,refresh,reportKey,maintenance,mepcMis,isMisVisibility,reportThrough]);
  useEffect(()=>{
   if(entryScope?.kind&&month===entryScope.month)return;
   if(maintenance&&report?.today&&month===report.today.slice(0,7)&&defaultedMonth.current!==month){defaultedMonth.current=month;queueMicrotask(()=>setCallKind(Number(report.today.slice(8,10))<=15?'CM':'PM'));}
@@ -86,7 +86,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
     states.addRow(references.length?[...headings,'CM completion %','PM completion %','CM basis','PM basis']:headings);
     const recorded=references.length?book.addWorksheet('Recorded state summary'):null;
     recorded?.addRow(headings);
-    for(const cm of report.modules.cm.rows.filter(r=>!isMepcVisibility||!state||r.state===reportingState(state))){
+    for(const cm of report.modules.cm.rows.filter(r=>!isMisVisibility||!state||r.state===reportingState(state))){
      const pm=report.modules.pm.rows.find(r=>r.state===cm.state);
      const completed=report.modules.cm.stores.filter(r=>r.reporting_state===cm.state&&completedForReport(r)).length;
      const raw=[cm.state,cm.eligible,completed,cm.eligible-completed,pm?.eligible,pm?.completed,pm?.remaining];
@@ -117,7 +117,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  const performanceSource=unsearchedExcel.length?unsearchedExcel:maintenance?(module?.stores||[]):(report?.rows||[]);
  const statePerformance=summarizeReportedOperations(maintenance&&!unsearchedExcel.length?performanceSource.map(r=>({...r,completed:completedForReport(r)})):performanceSource);
  if(mepcMis)statePerformance.rows=statePerformance.rows.filter(row=>report?.available_states?.some(s=>reportingState(s)===row.state));
- if(state&&(!mepcMis||isMepcVisibility))statePerformance.rows=statePerformance.rows.filter(row=>row.state===reportingState(state));
+ if(state&&(!mepcMis||isMisVisibility))statePerformance.rows=statePerformance.rows.filter(row=>row.state===reportingState(state));
  const selectedReferences=references.filter(r=>r.kind===callKind);
  const selectedReference=selectedReferences.length>0;
  const displayPerformance=withReportedMaintenance(statePerformance,selectedReferences);

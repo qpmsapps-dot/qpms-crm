@@ -23,10 +23,11 @@ export function latestReportedMaintenance(rows,range,states=MAINTENANCE_REPORT_S
 // The state-level client annexure uses the established reporting buckets;
 // TN+PY is the TN aggregate, never a grant to view individual PY records.
 export function reportedMaintenanceMisStates({profile,access,stores,selectedState,store}){
- if(store||profile?.role!=='MIS_MEPC'||profile.role!==access?.role||
+ if(store||!['MIS_MEPC','CENTRAL_MIS'].includes(profile?.role)||profile.role!==access?.role||
    profile.is_active!==true||String(profile.status||'').toUpperCase()!=='ACTIVE'||
    profile.web_access_enabled===false||access.active!==true||!Array.isArray(access.states)||!Array.isArray(stores))return [];
  const assigned=new Set(access.states.map(s=>String(s).toUpperCase()));
+ if(profile.role==='CENTRAL_MIS'&&!['TN','PY','KA','KL','TG','AP-1','AP-2'].every(state=>assigned.has(state)))return [];
  const present=new Set(stores.map(s=>String(s.state).toUpperCase()));
  const selected=selectedState?String(selectedState).toUpperCase():null;
  if(selected==='PY')return []; // A PY-only filter cannot reveal the combined TN/PY figure.

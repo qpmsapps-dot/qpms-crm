@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reportedMaintenanceScope,readReportedMaintenance,withReportedMaintenance,formatReportedMaintenance} from '../src/utils/retailReportedMaintenanceView.js';
-test('authorized Admin or MEPC MIS state scope can show client reference',()=>{
+test('authorized Admin or MEPC/Central MIS state scope can show client reference',()=>{
  const scope={maintenance:true,mepcMis:false,admin:true,month:'2026-12',state:'',store:''};
  assert.equal(reportedMaintenanceScope(scope),true);
  assert.equal(reportedMaintenanceScope({...scope,state:'TN'}),true);
  assert.equal(reportedMaintenanceScope({...scope,month:'2027-01',state:'KL'}),true);
  assert.equal(reportedMaintenanceScope({...scope,admin:false,mepcMis:true,role:'MIS_MEPC',state:'KA'}),true);
  assert.equal(reportedMaintenanceScope({...scope,admin:false,mepcMis:true,role:'MIS_MEPC',state:'PY'}),false);
- assert.equal(reportedMaintenanceScope({...scope,admin:false,mepcMis:true,role:'CENTRAL_MIS',state:'KL'}),false);
+ assert.equal(reportedMaintenanceScope({...scope,admin:false,mepcMis:true,role:'CENTRAL_MIS',state:'KL'}),true);
  for(const bad of [{admin:false},{maintenance:false},{month:'bad'},{state:'XX'},{store:'store1'}])assert.equal(reportedMaintenanceScope({...scope,...bad}),false);
 });
 test('external PM 99.04% stays separate from recorded 39/154 and total',()=>{
