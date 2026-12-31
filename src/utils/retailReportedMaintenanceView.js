@@ -9,6 +9,17 @@ export function readReportedMaintenance(report,{from,to}){
 }
 export function withReportedMaintenance(summary,reference){
  if(!reference)return summary;
- return {...summary,rows:summary.rows.map(r=>r.state==='TN'?{...r,reportedPercentage:reference.reported_percentage}:r)};
+ const hasCounts=reference.completed_tasks!=null&&reference.pending_tasks!=null&&reference.total_tasks!=null;
+ return {...summary,
+  rows:summary.rows.map(r=>r.state==='TN'?{...r,
+   scheduled:hasCounts?Number(reference.total_tasks):null,
+   completed:hasCounts?Number(reference.completed_tasks):null,
+   pending:hasCounts?Number(reference.pending_tasks):null,
+   percentage:Number(reference.reported_percentage),
+   externalReference:true,
+   basis:hasCounts?'Client-reported tasks':'Management-reported percentage'
+  }:r),
+  total:{...summary.total,label:'Recorded calls total'}
+ };
 }
 export const formatReportedMaintenance=value=>Number(value).toFixed(2).replace(/\.00$/,'')+'%';
