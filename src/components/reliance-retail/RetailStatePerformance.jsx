@@ -21,6 +21,7 @@ export default function RetailStatePerformance({
     <span className="retail-state-rate"><strong>{fmt(value)}%</strong><span className="retail-state-track" aria-hidden="true">
      <span style={{width:`${Math.min(100,Math.max(0,value))}%`}}/></span></span>;
   }
+  if(col.format)return row[col.key]==null?'—':col.format(row[col.key]);
   return row[col.key]==null?'—':fmt(row[col.key]);
  };
  return <section className="retail-report-panel retail-state-performance" aria-label={title}>
