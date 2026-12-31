@@ -18,7 +18,7 @@ export default function RetailStatePerformance({
  const render=(row,col)=>{
   if(col.rate){const value=row.percentage??retailPercent(row.completed,row.scheduled);
    return value==null?<span className="retail-state-muted">N/A</span>:
-    <span className="retail-state-rate"><strong>{fmt(value)}%</strong><span className="retail-state-track" aria-hidden="true">
+    <span className="retail-state-rate"><strong>{col.format?col.format(value,row):fmt(value)+'%'}</strong><span className="retail-state-track" aria-hidden="true">
      <span style={{width:`${Math.min(100,Math.max(0,value))}%`}}/></span></span>;
   }
   if(col.format)return row[col.key]==null?'—':col.format(row[col.key]);
@@ -29,10 +29,10 @@ export default function RetailStatePerformance({
   <div className="retail-report-table" role="region" aria-label={title+' table'} tabIndex={0}>
    <table><thead><tr><th scope="col">State</th>{columns.map(col=><th scope="col" key={col.key}>{col.label}</th>)}</tr></thead>
     <tbody>{rows.map(row=><tr key={row.state} className={selectedState===row.state?'retail-state-selected':''}>
-     <th scope="row">{onState?<button type="button" className="retail-report-link" onClick={()=>onState(selectedState===row.state?'':row.state)} title={`Filter details to ${row.label}`}>{row.label}</button>:row.label}</th>
+     <th scope="row">{onState?<button type="button" className="retail-report-link" onClick={()=>onState(selectedState===row.state?'':row.state)} title={`Filter details to ${row.label}`}>{row.label}</button>:row.label}{row.basis&&<div className="retail-state-muted">{row.basis}</div>}</th>
      {columns.map(col=><td key={col.key}>{render(row,col)}</td>)}
     </tr>)}</tbody>
-    <tfoot><tr><th scope="row">Total</th>{columns.map(col=><td key={col.key}>{render(total,col)}</td>)}</tr></tfoot>
+    <tfoot><tr><th scope="row">{total.label||'Total'}</th>{columns.map(col=><td key={col.key}>{render(total,col)}</td>)}</tr></tfoot>
    </table>
   </div>
   {note&&<p className="retail-state-footnote">{note}</p>}

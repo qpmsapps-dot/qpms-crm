@@ -88,7 +88,25 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
    const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook();
    const states=book.addWorksheet('State summary');
    states.addRow(['Reporting month',month,'State',state||'All authorized states','Store',store||'All authorized stores']);
-   if(maintenance){states.addRow(['State','CM applicable','CM completed','CM pending','PM applicable','PM completed','PM pending']);for(const cm of report.modules.cm.rows){const pm=report.modules.pm.rows.find(r=>r.state===cm.state);const completed=report.modules.cm.stores.filter(r=>r.reporting_state===cm.state&&completedForReport(r)).length;states.addRow([cm.state,cm.eligible,completed,cm.eligible-completed,pm?.eligible,pm?.completed,pm?.remaining]);}}
+   if(maintenance){
+    const headings=['State','CM applicable','CM completed','CM pending','PM applicable','PM completed','PM pending'];
+    states.addRow(references.length?[...headings,'CM completion %','PM completion %','CM basis','PM basis']:headings);
+    const recorded=references.length?book.addWorksheet('Recorded state summary'):null;
+    recorded?.addRow(headings);
+    for(const cm of report.modules.cm.rows){
+     const pm=report.modules.pm.rows.find(r=>r.state===cm.state);
+     const completed=report.modules.cm.stores.filter(r=>r.reporting_state===cm.state&&completedForReport(r)).length;
+     const raw=[cm.state,cm.eligible,completed,cm.eligible-completed,pm?.eligible,pm?.completed,pm?.remaining];
+     if(!references.length){states.addRow(raw);continue;}
+     recorded.addRow(raw);
+     const cmRef=cm.state==='TN'?references.find(r=>r.kind==='CM'):null;
+     const pmRef=cm.state==='TN'?references.find(r=>r.kind==='PM'):null;
+     const cmValues=cmRef?[cmRef.total_tasks,cmRef.completed_tasks,cmRef.pending_tasks]:raw.slice(1,4);
+     const pmValues=pmRef?[pmRef.total_tasks,pmRef.completed_tasks,pmRef.pending_tasks]:raw.slice(4,7);
+     const percent=(values,ref)=>ref?Number(ref.reported_percentage):values[0]>0?Math.round(values[1]/values[0]*1000)/10:null;
+     states.addRow([cm.state,...cmValues,...pmValues,percent(cmValues,cmRef),percent(pmValues,pmRef),cmRef?.source_label||'Recorded calls',pmRef?.source_label||'Recorded calls']);
+    }
+   }
    else{states.addRow(['State','Scheduled','Completed awaiting approval','Client Approved','Approval overdue','Approved late']);report.states.forEach(r=>states.addRow([r.state,r.scheduled,r.awaiting,r.approved,r.overdue,r.approved_late]));}
    if(references.length){
     const referenceSheet=book.addWorksheet('Reported maintenance');
@@ -136,14 +154,13 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
    <RetailStatePerformance title={maintenance?`${callKind} — state-wise performance`:'Thermography — state-wise performance'}
     summary={displayPerformance} scopeLabel={mepcMis?"Assigned states":"Six reporting states"} selectedState={mepcMis?reportingState(state):state}
     onState={value=>resetFilters(()=>{setState(mepcMis?report?.available_states?.find(s=>reportingState(s)===value)||'':value);setStore('');})}
-    columns={[{key:'scheduled',label:maintenance?'Store / call rows':'Inspection rows'},
+    columns={[{key:'scheduled',label:maintenance?(selectedReference?'Store / task rows':'Store / call rows'):'Inspection rows'},
      {key:'completed',label:maintenance?'Reported complete':'Reports submitted / completed'},
      {key:'pending',label:'Pending'},
-     {key:'percentage',label:maintenance?'Completion %':'Submission %',rate:true},
-     ...(selectedReference?[{key:'reportedPercentage',label:'Reported % (external)',format:formatReportedMaintenance}]:[])]}
-    note={`${sourceLabel}. ${maintenance?'CM and PM windows remain separate; repeated source rows are preserved.':'Excel report submission does not constitute client approval.'} ${unsearchedExcel.length?'Live records are not added twice to these source totals.':''} Existing verified audit remains authoritative.`}/>
+     {key:'percentage',label:maintenance?'Completion %':'Submission %',rate:true,...(selectedReference?{format:(value,row)=>row.externalReference?formatReportedMaintenance(value):Number(value).toLocaleString('en-IN',{maximumFractionDigits:1})+'%'}:{})}]}
+    note={`${sourceLabel}. ${maintenance?'CM and PM windows remain separate; repeated source rows are preserved.':'Excel report submission does not constitute client approval.'} ${unsearchedExcel.length?'Live records are not added twice to these source totals.':''} Existing verified audit remains authoritative. ${selectedReference?'TN uses the approved reported source; the footer counts recorded calls only (including actual TN calls), not mixed task and store units.':''}`}/>
    {canReadReference&&!selectedReference&&<ReportNotice>{currentReference?'External reported progress unavailable for this scope. Recorded calls are unchanged.':'Loading external reported progress…'}</ReportNotice>}
-   {selectedReference&&<ReportNotice>TN + Puducherry · {callKind} reported {formatReportedMaintenance(selectedReference.reported_percentage)} as of {selectedReference.reported_on}. {selectedReference.completed_tasks!=null?`${selectedReference.completed_tasks.toLocaleString('en-IN')} of ${selectedReference.total_tasks.toLocaleString('en-IN')} tasks completed; ${selectedReference.pending_tasks} pending across ${selectedReference.distinct_stores} stores. `:''}{selectedReference.source_label}. External progress is not added to recorded calls or South totals.</ReportNotice>}
+   {selectedReference&&<ReportNotice>TN + Puducherry · {callKind} reported {formatReportedMaintenance(selectedReference.reported_percentage)} as of {selectedReference.reported_on}. {selectedReference.completed_tasks!=null?`${selectedReference.completed_tasks.toLocaleString('en-IN')} of ${selectedReference.total_tasks.toLocaleString('en-IN')} tasks completed; ${selectedReference.pending_tasks} pending across ${selectedReference.distinct_stores} stores. `:''}{selectedReference.source_label}. Reported figures replace the display for TN only. Recorded calls and South totals remain separate; the Store details below show recorded calls.</ReportNotice>}
    {confirmationSummary?.team_confirmation_available===false&&<ReportNotice error>December CM bulk confirmations are temporarily unavailable. Recorded calls and completion dates are unchanged.</ReportNotice>}
    <form ref={entry} onSubmit={prepare} className="retail-report-filters" aria-label={`${title} entry`}>
     <label>Store Code<select required aria-label={`${title} entry Store Code`} value={form.store_id} onChange={e=>{setConfirmation(null);setForm({...emptyForm(),store_id:e.target.value});}}><option value="">Select authorized store</option>{report.stores.filter(s=>s.can_save&&s.status==='Active').map(s=><option key={s.id} value={s.id}>{s.store_code} · {s.store_name}</option>)}</select></label>
