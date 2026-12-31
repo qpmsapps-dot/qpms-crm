@@ -19,3 +19,19 @@ export function latestReportedMaintenance(rows,range,states=MAINTENANCE_REPORT_S
   seen.add(key);return true;
  });
 }
+
+// The state-level client annexure uses the established reporting buckets;
+// TN+PY is the TN aggregate, never a grant to view individual PY records.
+export function reportedMaintenanceMisStates({profile,access,stores,selectedState,store}){
+ if(store||profile?.role!=='MIS_MEPC'||profile.role!==access?.role||
+   profile.is_active!==true||String(profile.status||'').toUpperCase()!=='ACTIVE'||
+   profile.web_access_enabled===false||access.active!==true||!Array.isArray(access.states)||!Array.isArray(stores))return [];
+ const assigned=new Set(access.states.map(s=>String(s).toUpperCase()));
+ const present=new Set(stores.map(s=>String(s.state).toUpperCase()));
+ const selected=selectedState?String(selectedState).toUpperCase():null;
+ if(selected==='PY')return []; // A PY-only filter cannot reveal the combined TN/PY figure.
+ return MAINTENANCE_REPORT_STATES.filter(state=>{
+  const keys=state==='KN'?['KA','KN']:[state];
+  return keys.some(k=>assigned.has(k))&&keys.some(k=>present.has(k))&&(!selected||keys.includes(selected));
+ });
+}

@@ -1,7 +1,7 @@
 import {assertRetailMis,retailMisState} from '../shared/retailMisAccess.js';
 import {retailMisReport,misRpc} from './retailMisService.js';
 import {assertRetailAccess,retailAccess} from './relianceRetailManagementService.js';
-import {reportedMaintenanceStates,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
+import {reportedMaintenanceStates,reportedMaintenanceMisStates,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
 import {indiaToday,validDate,reportingState} from '../shared/retailAttendance.js';
 import {operationMonth,maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
 
@@ -117,7 +117,20 @@ export async function mepcMaintenanceReport(client,profile,access,input={}){
  const report=maintenanceReport({today:indiaToday(),stores:source.stores.map(s=>({...s,can_save:s.status==='Active'&&access.read_only!==true})),calls,events},month,{store:input.store});
  const allowedReporting=new Set(access.states.map(s=>s==='KA'?'KN':s==='PY'?'TN':s));
  for(const kind of ['cm','pm'])report.modules[kind].rows=report.modules[kind].rows.filter(r=>allowedReporting.has(r.state));
- return {...await decorateMaintenanceConfirmations(client,report,month),available_states:access.states};
+ if(profile.role!=='MIS_MEPC')return {...await decorateMaintenanceConfirmations(client,report,month),available_states:access.states};
+ const today=indiaToday(),through=input.client_report_through|| (last<today?last:today);
+ const refStates=reportedMaintenanceMisStates({profile,access,stores:source.stores,selectedState:state,store:input.store});
+ const references=async()=>{
+  if(!refStates.length||through<first||through>last||through>today)return [];
+  try{validDate(through);const {data,error}=await client.from('retail_maintenance_reported_status')
+   .select('reporting_state,kind,reported_on,received_on,reported_percentage,completed_tasks,pending_tasks,total_tasks,distinct_stores,source_label')
+   .in('reporting_state',refStates).gte('reported_on',first).lte('reported_on',through).order('reported_on',{ascending:false}).limit(400);
+   if(error)throw error;
+   return latestReportedMaintenance(data,{from:first,to:through},refStates);
+  }catch{return [];}
+ };
+ const [decorated,refs]=await Promise.all([decorateMaintenanceConfirmations(client,report,month),references()]);
+ return {...decorated,available_states:access.states,reported_maintenance:refs,client_report_from:first,client_report_through:through};
 }
 export async function mepcMaintenanceComplete(client,profile,access,input){
  if(!['MIS_MEPC','CENTRAL_MIS'].includes(profile.role)||access.role!==profile.role||access.read_only===true)throw fail(403,'MEPC MIS editor required.');

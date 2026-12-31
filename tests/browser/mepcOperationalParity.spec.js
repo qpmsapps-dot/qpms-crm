@@ -13,7 +13,8 @@ const att=stores.flatMap((s,j)=>Array.from({length:23},(_,i)=>({retail_store_id:
 const aop=stores.map(s=>({retail_store_id:s.id,mepc_count:3,hk_count:null,aop_class:'MEPC',effective_from:month+'-01',mepc_cycle_anchor:month+'-01'}));
 const opts={stores,attendance:att,aop,cutoff:today,view:'mtd',classes:['MEPC'],authorizedStates:['AP-1'],catalogStores:stores};
 const attendance={...authorizedAttendanceSummary(opts),scope:'mepc-mis',can_upload:true,trend:authorizedAttendanceTrend(opts),available_states:['AP-1'],attendance_cutoff:today,requested_cutoff:today,latest_imported_date:today};
-const maintenance={...maintenanceReport({today,stores,calls:[{id:'c1',retail_store_id:'s1',kind:'PM',completed_on:'2026-12-21',completed_at:'2026-12-21T10:00:00Z'}],events:[]},month),available_states:['AP-1']};
+const maintenance={...maintenanceReport({today,stores,calls:[{id:'c1',retail_store_id:'s1',kind:'PM',completed_on:'2026-12-21',completed_at:'2026-12-21T10:00:00Z'}],events:[]},month),available_states:['AP-1'],client_report_from:month+'-01',client_report_through:today,reported_maintenance:[{reporting_state:'AP-1',kind:'PM',reported_on:today,reported_percentage:90,completed_tasks:9,pending_tasks:1,total_tasks:10,distinct_stores:3,source_label:'Client Excel · QPMS task rows'}]};
+for(const kind of ['cm','pm'])maintenance.modules[kind].rows=maintenance.modules[kind].rows.filter(r=>r.state==='AP-1');
 const trainingRows=[{id:'tr1',source_kind:'existing_fo_training',training_class:'MEPC',status:'submitted',training_date:'2026-12-21',retail_store_id:'s1',store_code:'DEMO-100',state:'AP-1',topic_names:['Electrical Safety','Preventive Maintenance'],trainer_name_snapshot:'Demo field officer'}];
 const trainingManual={complete:true,can_create:true,stores,rows:[{id:'draft1',store_code:'DEMO-200',store_name:'Demo Digital',activity_date:'2026-12-23',state:'AP-1',topic_id:'topic1',topic_name:'Electrical Safety',trainer_name:'Demo MIS trainer',attendee_count:6,remarks:'Electrical panel safety and tool inspection.',revision:1,status:'draft',can_edit:true}],evidence:[{id:'e1',record_id:'draft1',status:'uploaded'}]};
 const thermo={contract:'thermography.v2',scope_digest:'synthetic',today,month,stores,rows:[{id:'thermal1',retail_store_id:'s1',store_code:'DEMO-100',store_name:'Demo Smart Bazaar',state:'AP-1',scheduled_date:'2026-12-21',pdf_verified:true,status:'Completed',filename:'demo-inspection.pdf',file_size:1240000,can_upload:false,can_replace:true,can_write:true,can_approve:false},{id:'thermal2',retail_store_id:'s2',store_code:'DEMO-200',store_name:'Demo Digital',state:'AP-1',scheduled_date:'2026-12-23',pdf_verified:false,status:'Scheduled',can_upload:true,can_write:true}],chart:[{state:'AP-1',scheduled:2,completed:1}],kpi_from:'2026-12-01',kpi_to:today,summary:{scheduled:2,completed:1,percentage:50},monthly:{total:2,completed:1,scheduled:1},total:2,page:0,limit:25,max_bytes:10000000,can_upload:true,can_schedule:true};
@@ -51,7 +52,18 @@ await page.route('**/api/**',async route=>{
    await expect(page.locator('input[type=file]').first()).toBeAttached();
    await expect(page.getByText('HK Training',{exact:true})).toHaveCount(0);
   }
-  if(module==='maintenance')await expect(page.getByLabel('CM / PM Calls entry Store Code')).toBeVisible();
+  if(module==='maintenance'){
+   await expect(page.getByLabel('CM / PM Calls entry Store Code')).toBeVisible();
+   await page.getByLabel('Maintenance kind').selectOption('PM');
+   await expect(page.getByRole('region',{name:'PM — state-wise performance table'}).getByRole('row').filter({hasText:'Client-reported tasks'})).toContainText('90%');
+   await expect(page.getByRole('button',{name:'Import client Excel',exact:true})).toHaveCount(0);
+   const download=page.waitForEvent('download');await page.getByRole('button',{name:'Export Excel',exact:true}).click();
+   const chunks=[];for await(const chunk of await (await download).createReadStream())chunks.push(chunk);
+   const {default:ExcelJS}=await import('exceljs'),book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.concat(chunks));
+   const row=book.getWorksheet('State summary').getRow(3).values;
+   expect([row[1],row[5],row[6],row[7]]).toEqual(['AP-1',10,9,1]);
+   expect(book.getWorksheet('State summary').rowCount).toBe(3);
+  }
   if(module==='thermography')await expect(page.getByRole('button',{name:'Upload Schedule (Excel)'})).toBeVisible();
   if(module==='fault')await expect(page.getByText('Import Excel',{exact:true})).toBeVisible();
  }
