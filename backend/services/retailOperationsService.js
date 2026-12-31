@@ -1,7 +1,8 @@
 import {assertRetailMis,retailMisState} from '../shared/retailMisAccess.js';
 import {retailMisReport,misRpc} from './retailMisService.js';
-import {assertRetailAccess} from './relianceRetailManagementService.js';
-import {indiaToday,validDate} from '../shared/retailAttendance.js';
+import {assertRetailAccess,retailAccess} from './relianceRetailManagementService.js';
+import {reportedMaintenanceStates,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
+import {indiaToday,validDate,reportingState} from '../shared/retailAttendance.js';
 import {operationMonth,maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
 
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
@@ -32,7 +33,22 @@ export async function retailOperationsReport(client,profile,kind,input={}) {
   const {source,month}=await retailOperationsSource(client,profile,kind,input);
   if(kind!=='maintenance')return thermographyReport(source,month,input);
   const report=maintenanceReport(source,month,input);
-  return decorateMaintenanceConfirmations(client,report,month);
+  // Read the lightweight saved client snapshots from the same authorized store scope.
+  // Never make the user wait for the unrelated full Retail dashboard.
+  const first=operationMonth(month),last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
+  const today=indiaToday(),through=input.client_report_through|| (last<today?last:today);
+  let states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:source.stores});
+  if(input.state)states=states.filter(state=>state===reportingState(input.state));
+  const reference=async()=>{
+   if(input.store||!states.length||through<first||through>last||through>today)return [];
+   try{validDate(through);const {data,error}=await client.from('retail_maintenance_reported_status')
+     .select('reporting_state,kind,reported_on,received_on,reported_percentage,completed_tasks,pending_tasks,total_tasks,distinct_stores,source_label')
+     .in('reporting_state',states).gte('reported_on',first).lte('reported_on',through).order('reported_on',{ascending:false}).limit(400);
+    if(error)throw error;return latestReportedMaintenance(data,{from:first,to:through},states);
+   }catch{return [];}
+  };
+  const [decorated,references]=await Promise.all([decorateMaintenanceConfirmations(client,report,month),reference()]);
+  return {...decorated,reported_maintenance:references,client_report_from:first,client_report_through:through};
 }
 async function decorateMaintenanceConfirmations(client,report,month){
   if(month!=='2026-12')return report;

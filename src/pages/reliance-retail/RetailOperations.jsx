@@ -1,3 +1,4 @@
+import ClientMaintenanceImport from '../../components/reliance-retail/ClientMaintenanceImport.jsx';
 import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
 import { useLocation } from 'react-router-dom';
@@ -26,6 +27,8 @@ export default function RetailOperations({kind='maintenance',mepcMis=false}) {
 function RetailOperationsTracker({kind,mepcMis=false}) {
  const {user}=useAuth();
  const entry=useRef(null);
+ const [importOpen,setImportOpen]=useState(false);
+ const defaultedMonth=useRef('');
  const maintenance=kind==='maintenance',title=maintenance?'CM / PM Calls':'Thermography';
  usePageTitle(`Reliance Retail ${title}`);
  const location=useLocation();
@@ -34,33 +37,22 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  const [loadedReport,setReport]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[refresh,setRefresh]=useState(0);
  const [form,setForm]=useState(emptyForm),[confirmation,setConfirmation]=useState(null),[history,setHistory]=useState(null),[callKind,setCallKind]=useState(entryScope?.kind||'CM'),[page,setPage]=useState(0),[size,setSize]=useState(25);
  const endpoint=mepcMis?'/api/reliance-retail/mis/mepc-standard/maintenance':`/api/reliance-retail/operations/${kind}`;
- const reportKey=JSON.stringify([kind,month,state,store]);
+ const [referenceCutoff,setReferenceCutoff]=useState('');
+ const monthLast=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
+ const reportThrough=referenceCutoff&&referenceCutoff.slice(0,7)===month?referenceCutoff:monthLast<indiaToday()?monthLast:indiaToday();
+ const reportKey=JSON.stringify([kind,month,state,store,maintenance?reportThrough:'']);
  const report=loadedReport?.key===reportKey&&isCompleteOperationsReport(loadedReport.data,kind)?loadedReport.data:null;
  const canReadReference=reportedMaintenanceScope({maintenance,mepcMis,admin:isPlatformAdmin(user),month,state,store});
- const referenceKey=canReadReference?JSON.stringify([month,refresh]):null;
- const [reference,setReference]=useState(null);
- const currentReference=referenceKey&&reference?.key===referenceKey&&reference?.user===user?reference:null;
- const references=currentReference?.rows||[];
- useEffect(()=>{
-  if(!referenceKey)return;
-  let live=true;
-  const controller=new AbortController();
-  const params={from:'2026-12-01',to:'2026-12-31'};
-  authenticatedApiRequest({url:'/api/reliance-retail/module-reports/dashboard',params,signal:controller.signal})
-   .then(r=>{if(live)setReference({key:referenceKey,user,rows:readReportedMaintenance(r.data?.report,params)});})
-   .catch(()=>{if(live)setReference({key:referenceKey,user,rows:[]});});
-  return()=>{live=false;controller.abort();};
- },[referenceKey,user]);
-
+ const references=canReadReference&&report?readReportedMaintenance({from:report.client_report_from,to:report.client_report_through,reported_maintenance:report.reported_maintenance},{from:month+'-01',to:reportThrough}).filter(r=>!state||r.reporting_state===state):[];
  useEffect(()=>{
   let live=true;
   queueMicrotask(()=>{if(live){setBusy(true);setReport(null);setError('');setHistory(null);setConfirmation(null);setPage(0);}});
-  authenticatedApiRequest({url:endpoint,params:{month,state,store}}).then(r=>{if(live){setReport({key:reportKey,data:r.data?.result});if(!isCompleteOperationsReport(r.data?.result,kind))setError('Operational report is incomplete or unavailable. Refresh to try again.');}}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live)setBusy(false);});
+  authenticatedApiRequest({url:endpoint,params:{month,state,store,...(maintenance&&!mepcMis?{client_report_through:reportThrough}:{})}}).then(r=>{if(live){setReport({key:reportKey,data:r.data?.result});if(!isCompleteOperationsReport(r.data?.result,kind))setError('Operational report is incomplete or unavailable. Refresh to try again.');}}).catch(e=>{if(live)setError(e.response?.data?.message||e.message);}).finally(()=>{if(live)setBusy(false);});
   return()=>{live=false;};
- },[endpoint,kind,month,state,store,refresh,reportKey]);
+ },[endpoint,kind,month,state,store,refresh,reportKey,maintenance,mepcMis,reportThrough]);
  useEffect(()=>{
   if(entryScope?.kind&&month===entryScope.month)return;
-  if(maintenance&&report?.today&&month===report.today.slice(0,7))queueMicrotask(()=>setCallKind(Number(report.today.slice(8,10))<=15?'CM':'PM'));
+  if(maintenance&&report?.today&&month===report.today.slice(0,7)&&defaultedMonth.current!==month){defaultedMonth.current=month;queueMicrotask(()=>setCallKind(Number(report.today.slice(8,10))<=15?'CM':'PM'));}
  },[maintenance,report?.today,month,entryScope]);
  function openEntry(){entry.current?.scrollIntoView({behavior:'smooth',block:'center'});entry.current?.querySelector('select')?.focus({preventScroll:true});}
  const selected=report?.stores.find(s=>s.id===form.store_id);
@@ -89,7 +81,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
    const states=book.addWorksheet('State summary');
    states.addRow(['Reporting month',month,'State',state||'All authorized states','Store',store||'All authorized stores']);
    if(maintenance){
-    const headings=['State','CM applicable','CM completed','CM pending','PM applicable','PM completed','PM pending'];
+    const headings=['State','CM scheduled','CM completed','CM pending','PM scheduled','PM completed','PM pending'];
     states.addRow(references.length?[...headings,'CM completion %','PM completion %','CM basis','PM basis']:headings);
     const recorded=references.length?book.addWorksheet('Recorded state summary'):null;
     recorded?.addRow(headings);
@@ -99,8 +91,8 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
      const raw=[cm.state,cm.eligible,completed,cm.eligible-completed,pm?.eligible,pm?.completed,pm?.remaining];
      if(!references.length){states.addRow(raw);continue;}
      recorded.addRow(raw);
-     const cmRef=cm.state==='TN'?references.find(r=>r.kind==='CM'):null;
-     const pmRef=cm.state==='TN'?references.find(r=>r.kind==='PM'):null;
+     const cmRef=references.find(r=>r.reporting_state===cm.state&&r.kind==='CM');
+     const pmRef=references.find(r=>r.reporting_state===cm.state&&r.kind==='PM');
      const cmValues=cmRef?[cmRef.total_tasks,cmRef.completed_tasks,cmRef.pending_tasks]:raw.slice(1,4);
      const pmValues=pmRef?[pmRef.total_tasks,pmRef.completed_tasks,pmRef.pending_tasks]:raw.slice(4,7);
      const percent=(values,ref)=>ref?Number(ref.reported_percentage):values[0]>0?Math.round(values[1]/values[0]*1000)/10:null;
@@ -111,7 +103,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
    if(references.length){
     const referenceSheet=book.addWorksheet('Reported maintenance');
     referenceSheet.addRow(['Region','Kind','As of','Reported %','Completed tasks','Pending tasks','Total tasks','Distinct stores','Source']);
-    for(const r of references)referenceSheet.addRow(['TN + PY',r.kind,r.reported_on,Number(r.reported_percentage),r.completed_tasks,r.pending_tasks,r.total_tasks,r.distinct_stores,r.source_label]);
+    for(const r of references)referenceSheet.addRow([r.reporting_state==='TN'?'TN + PY':r.reporting_state==='KN'?'KA':r.reporting_state,r.kind,r.reported_on,Number(r.reported_percentage),r.completed_tasks,r.pending_tasks,r.total_tasks,r.distinct_stores,r.source_label]);
    }
    const details=book.addWorksheet('Store details');
    if(maintenance){const confirmations=report.modules.cm.team_confirmation_available===true;details.addRow(['Kind','Store Code','Store Name','State','Status','Call count','Completed on','Completed at','Completed by','Source','Evidence verified',...(confirmations?['Confirmation date (not completion date)']:[])]);for(const k of ['cm','pm'])report.modules[k].stores.filter(r=>matchesReportQuery([r.store_code,r.store_name,r.reporting_state],query)).forEach(r=>details.addRow([k.toUpperCase(),r.store_code,r.store_name,r.reporting_state,completedForReport(r)?'Completed':'Pending',r.call_count,r.completed_on,r.completed_at,r.completed_by,r.completed?'Operational':r.team_confirmed_as_of?'Bulk confirmation':'Operational',r.completed?'See audit':null,...(confirmations?[r.team_confirmed_as_of??null]:[])]));}
@@ -124,17 +116,22 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  const performanceSource=unsearchedExcel.length?unsearchedExcel:maintenance?(module?.stores||[]):(report?.rows||[]);
  const statePerformance=summarizeReportedOperations(maintenance&&!unsearchedExcel.length?performanceSource.map(r=>({...r,completed:completedForReport(r)})):performanceSource);
  if(mepcMis)statePerformance.rows=statePerformance.rows.filter(row=>report?.available_states?.some(s=>reportingState(s)===row.state));
- const selectedReference=references.find(r=>r.kind===callKind);
- const displayPerformance=withReportedMaintenance(statePerformance,selectedReference);
+ if(state&&!mepcMis)statePerformance.rows=statePerformance.rows.filter(row=>row.state===reportingState(state));
+ const selectedReferences=references.filter(r=>r.kind===callKind);
+ const selectedReference=selectedReferences.length>0;
+ const displayPerformance=withReportedMaintenance(statePerformance,selectedReferences);
  const sourceLabel=unsearchedExcel.length?'October Excel-reported rows':module?.team_confirmation_available===true?'Recorded calls and bulk-confirmed completions':'Recorded operational rows';
  const confirmationSummary=maintenance&&callKind==='CM'&&month==='2026-12'?module:null;
  return <section className={`retail-report ${maintenance ? "retail-maintenance-report" : "retail-thermography-report"}`}>
   <ReportHeader title={title} description={maintenance?'Record completed CM and PM calls and review monthly progress.':'Schedule inspections, record completion and track client approval within 10 calendar days.'}>
+   {maintenance&&!mepcMis&&isPlatformAdmin(user)&&user?.employeeCode==='QPMSADMIN'&&<button type="button" onClick={()=>setImportOpen(v=>!v)}>Import client Excel</button>}
    <button disabled={!report||busy||saving} onClick={openEntry}>{maintenance?'Record CM/PM Call':'Schedule Thermography'}</button>
    <button onClick={()=>setRefresh(v=>v+1)} disabled={busy||saving}>Refresh</button><button disabled={!report||busy} onClick={()=>void exportReport()}>Export Excel</button>
   </ReportHeader>
+  {importOpen&&<ClientMaintenanceImport key={month} month={month} onClose={()=>setImportOpen(false)} onSaved={receipt=>{setReferenceCutoff('');setNotice(receipt.duplicate?'This exact workbook was already imported; no duplicate counts added.':'Client counts saved. Refreshing report.');setRefresh(v=>v+1);}}/>}
   <ReportFilters>
-   <label>Month<input aria-label={`${title} month`} type="month" value={month} onChange={e=>resetFilters(()=>setMonth(e.target.value))}/></label>
+   <label>Month<input aria-label={`${title} month`} type="month" value={month} onChange={e=>{if(/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value))resetFilters(()=>{setMonth(e.target.value);setReferenceCutoff('');});}}/></label>
+   {canReadReference&&reportThrough>=month+'-01'&&<label>Client report through<input aria-label="Client report through" type="date" min={month+'-01'} max={monthLast<indiaToday()?monthLast:indiaToday()} value={reportThrough} onChange={e=>{if(e.target.value)setReferenceCutoff(e.target.value);}}/></label>}
    <label>State<select aria-label={`${title} state`} value={state} onChange={e=>resetFilters(()=>{setState(e.target.value);setStore('');})}><option value="">All authorized states</option>{(mepcMis?(report?.available_states||[]).map(s=>({code:s,label:s})):REPORTING_STATES).map(s=><option key={s.code} value={s.code}>{s.label}</option>)}</select></label>
    <label>Store Code<select aria-label={`${title} store filter`} value={store} onChange={e=>resetFilters(()=>setStore(e.target.value))}><option value="">All authorized stores</option>{report?.stores.map(s=><option key={s.id} value={s.id}>{s.store_code} · {s.store_name}</option>)}</select></label>
    <label>Search<input aria-label={`${title} search`} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Store Code, name or status"/></label>
@@ -154,13 +151,13 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
    <RetailStatePerformance title={maintenance?`${callKind} — state-wise performance`:'Thermography — state-wise performance'}
     summary={displayPerformance} scopeLabel={mepcMis?"Assigned states":"Six reporting states"} selectedState={mepcMis?reportingState(state):state}
     onState={value=>resetFilters(()=>{setState(mepcMis?report?.available_states?.find(s=>reportingState(s)===value)||'':value);setStore('');})}
-    columns={[{key:'scheduled',label:maintenance?(selectedReference?'Store / task rows':'Store / call rows'):'Inspection rows'},
-     {key:'completed',label:maintenance?'Reported complete':'Reports submitted / completed'},
+    columns={[{key:'scheduled',label:maintenance?'Scheduled':'Inspection rows'},
+     {key:'completed',label:maintenance?'Completed':'Reports submitted / completed'},
      {key:'pending',label:'Pending'},
      {key:'percentage',label:maintenance?'Completion %':'Submission %',rate:true,...(selectedReference?{format:(value,row)=>row.externalReference?formatReportedMaintenance(value):Number(value).toLocaleString('en-IN',{maximumFractionDigits:1})+'%'}:{})}]}
-    note={`${sourceLabel}. ${maintenance?'CM and PM windows remain separate; repeated source rows are preserved.':'Excel report submission does not constitute client approval.'} ${unsearchedExcel.length?'Live records are not added twice to these source totals.':''} Existing verified audit remains authoritative. ${selectedReference?'TN uses the approved reported source; the footer counts recorded calls only (including actual TN calls), not mixed task and store units.':''}`}/>
-   {canReadReference&&!selectedReference&&<ReportNotice>{currentReference?'External reported progress unavailable for this scope. Recorded calls are unchanged.':'Loading external reported progress…'}</ReportNotice>}
-   {selectedReference&&<ReportNotice>TN + Puducherry · {callKind} reported {formatReportedMaintenance(selectedReference.reported_percentage)} as of {selectedReference.reported_on}. {selectedReference.completed_tasks!=null?`${selectedReference.completed_tasks.toLocaleString('en-IN')} of ${selectedReference.total_tasks.toLocaleString('en-IN')} tasks completed; ${selectedReference.pending_tasks} pending across ${selectedReference.distinct_stores} stores. `:''}{selectedReference.source_label}. Reported figures replace the display for TN only. Recorded calls and South totals remain separate; the Store details below show recorded calls.</ReportNotice>}
+    note={`${sourceLabel}. ${maintenance?'CM and PM windows remain separate; repeated source rows are preserved.':'Excel report submission does not constitute client approval.'} ${unsearchedExcel.length?'Live records are not added twice to these source totals.':''} Existing verified audit remains authoritative. ${selectedReference?'Imported states use client task counts; the footer never mixes task and store units. Partial imports retain the recorded-calls total.':''}`}/>
+   {canReadReference&&!selectedReference&&<ReportNotice>No client report imported for this scope and date. Recorded calls are unchanged.</ReportNotice>}
+   {selectedReference&&<ReportNotice>{selectedReferences.map(r=>`${r.reporting_state==='TN'?'TN + PY':r.reporting_state==='KN'?'KA':r.reporting_state}: ${formatReportedMaintenance(r.reported_percentage)} as of ${r.reported_on}`).join(' · ')}. Client task counts replace the display only for imported states; Store details and recorded audit are unchanged.</ReportNotice>}
    {confirmationSummary?.team_confirmation_available===false&&<ReportNotice error>December CM bulk confirmations are temporarily unavailable. Recorded calls and completion dates are unchanged.</ReportNotice>}
    <form ref={entry} onSubmit={prepare} className="retail-report-filters" aria-label={`${title} entry`}>
     <label>Store Code<select required aria-label={`${title} entry Store Code`} value={form.store_id} onChange={e=>{setConfirmation(null);setForm({...emptyForm(),store_id:e.target.value});}}><option value="">Select authorized store</option>{report.stores.filter(s=>s.can_save&&s.status==='Active').map(s=><option key={s.id} value={s.id}>{s.store_code} · {s.store_name}</option>)}</select></label>

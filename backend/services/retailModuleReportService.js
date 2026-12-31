@@ -11,7 +11,7 @@ import {uploadedAttendanceCutoff,authorizedAttendanceSummary} from '../shared/re
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
 import {maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
-import {mayReadReportedMaintenance,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
+import {reportedMaintenanceStates,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
 import {linkedFoCleaningSource,linkedFoCleaningSources,signLinkedFoCleaningEvidence,signVerifiedFoCleaningSource,boundedCleaningReads,reportRead} from './retailCleaningFoLinkService.js';
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 export function moduleReportRange(input={}) {
@@ -261,14 +261,15 @@ export async function retailModuleDashboard(client,profile,input={}) {
  // Keep reported activity percentages separate from store-level completion and South rollups.
  let reported_maintenance=[];
  const reportedRead=(async()=>{
-  if(range.from!=='2026-12-01'||range.to<'2026-12-27'||!mayReadReportedMaintenance({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:snapshot.stores}))return;
+  const states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:snapshot.stores});
+  if(!states.length||range.from.slice(0,7)!==range.to.slice(0,7))return;
   try {
    const {data,error}=await client.from('retail_maintenance_reported_status')
     .select('reporting_state,kind,reported_on,received_on,reported_percentage,completed_tasks,pending_tasks,total_tasks,distinct_stores,source_label')
-    .eq('reporting_state','TN').gte('reported_on',range.from).lte('reported_on',range.to)
-    .order('reported_on',{ascending:false}).limit(62);
+    .in('reporting_state',states).gte('reported_on',range.from).lte('reported_on',range.to)
+    .order('reported_on',{ascending:false}).limit(400);
    if(error)throw error;
-   reported_maintenance=latestReportedMaintenance(data,range);
+   reported_maintenance=latestReportedMaintenance(data,range,states);
   }catch{ /* Reference unavailable: canonical report remains usable. */ }
  })();
  await Promise.all([trainingRead,operationsRead,historicalRead,reportedRead]);
