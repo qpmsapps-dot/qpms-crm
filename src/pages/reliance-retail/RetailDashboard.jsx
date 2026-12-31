@@ -115,7 +115,7 @@ export default function RetailDashboard({ hkMis = false, centralMis=false } = {}
     { id: 'training', title: 'HK Training', route: '/reliance-retail/mis/training-hk', note: 'HK operational sessions' },
   ];
   const modules = hkMis ? hkModules : EXECUTIVE_MODULES;
-  const reportedMaintenance = !hkMis && canOpen('/reliance-retail/cmpm') && !store
+  const reportedMaintenance = !hkMis && (centralMis || canOpen('/reliance-retail/cmpm')) && !store
     ? (Array.isArray(data?.reported_maintenance) ? data.reported_maintenance : []).filter(r => !state || r.reporting_state === state)
     : [];
 

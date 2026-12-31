@@ -1,7 +1,8 @@
 import {MAINTENANCE_REPORT_STATES} from '../../backend/shared/retailReportedMaintenance.js';
+import {reportingState} from '../../backend/shared/retailAttendance.js';
 // Keep imported client tasks separate from the immutable operational audit.
-export function reportedMaintenanceScope({maintenance,mepcMis,admin,month,state,store}){
- return maintenance&&!mepcMis&&admin&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&!store&&(!state||MAINTENANCE_REPORT_STATES.includes(state));
+export function reportedMaintenanceScope({maintenance,mepcMis,admin,role,month,state,store}){
+ return maintenance&&(mepcMis?['MIS_MEPC','CENTRAL_MIS'].includes(role):admin)&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&!store&&(!state||state!=='PY'&&MAINTENANCE_REPORT_STATES.includes(reportingState(state)));
 }
 export function readReportedMaintenance(report,{from,to}){
  if(report?.from!==from||report?.to!==to||!Array.isArray(report.reported_maintenance))return [];
