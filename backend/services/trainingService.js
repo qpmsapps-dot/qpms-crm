@@ -16,7 +16,7 @@ import {
   translateTrainingDatabaseError,
 } from './trainingAccessService.js';
 import { isRelianceRetailStore, isRelianceRetailValue,retailStateKey,retailStateQueryValues,loadAuthorizedRetailZones } from './clientDeepCleaningService.js';
-import { applyRetailTrainingStoreScope, narrowRetailTrainingScope, retailTrainingEnvelopeIds } from './retailTrainingReadScopeService.js';
+import { applyRetailTrainingStoreScope, narrowRetailTrainingScope, retailTrainingEnvelopeIds, isWideRetailTrainingScope, retailTrainingStorePredicate, applyRetailTrainingStateScope } from './retailTrainingReadScopeService.js';
 import { normalizedStateKey } from './workMappingScope.js';
 import { retailFoStateAllows, retailFoStateValues } from './retailFoStoreScope.js';
 
@@ -177,28 +177,43 @@ export async function listTrainingSessions(client, profile, input = {}) {
     : await rows(envelopeQuery.limit(2000));
   const envelopeById = new Map(envelopes.map((row) => [row.id, row]));
   if (!envelopeById.size) return [];
-  let query = client.from('training_sessions').select('*')
-    .eq('access_client_id', RELIANCE_TRAINING_CLIENT_ID)
-    .in('id', [...envelopeById.keys()])
-    .order('created_at', { ascending: false })
-    .limit(Math.min(200, Math.max(1, Number.parseInt(input.limit, 10) || 100)));
+  const limit=Math.min(200, Math.max(1, Number.parseInt(input.limit, 10) || 100));
   let hkScope = scope.retailScope;
+  const wideScope=isWideRetailTrainingScope(hkScope);
   if (hkScope && input.store_id) {
     const legacy = hkScope.legacyStores.find(s => s.id === cleanTrainingText(input.store_id));
     hkScope = narrowRetailTrainingScope(hkScope, hkScope.stores.filter(s => s.id === cleanTrainingText(input.store_id) || (legacy && s.store_code === legacy.store_code && normalizedStateKey(s.state) === normalizedStateKey(legacy.state))).map(s => s.id));
     if (!hkScope.retailStoreIds.length) return [];
   }
-  if (input.status) query = query.eq('status', cleanTrainingText(input.status).toLowerCase());
-  if (input.date_from) query = query.gte('training_date', validDate(input.date_from, 'date_from'));
-  if (input.date_to) query = query.lte('training_date', validDate(input.date_to, 'date_to'));
-  if (input.category_id) query = query.eq('category_id', cleanTrainingText(input.category_id));
-  if (input.store_id && !hkScope) query = query.or(
-    `store_id.eq.${cleanTrainingText(input.store_id)},retail_store_id.eq.${cleanTrainingText(input.store_id)}`,
-  );
-  if (hkScope) query = applyRetailTrainingStoreScope(query, hkScope).eq('access_client_code', RELIANCE_TRAINING_CLIENT_CODE);
-  if (hkScope && input.site_visit_id) query = query.eq('site_visit_id', cleanTrainingText(input.site_visit_id));
-  if(scope.fieldTraining)query=query.in('state_snapshot',scope.fieldTraining.states).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
-  const sessions = await filterFieldTrainingSessions(client,profile,await rows(query),envelopeById);
+  function queryFor(ids,cap){
+    let query=client.from('training_sessions').select('*')
+      .eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).in('id',ids)
+      .order('created_at',{ascending:false}).limit(cap);
+    if (input.status) query=query.eq('status',cleanTrainingText(input.status).toLowerCase());
+    if (input.date_from) query=query.gte('training_date',validDate(input.date_from,'date_from'));
+    if (input.date_to) query=query.lte('training_date',validDate(input.date_to,'date_to'));
+    if (input.category_id) query=query.eq('category_id',cleanTrainingText(input.category_id));
+    if (input.store_id&&!hkScope) query=query.or(
+      `store_id.eq.${cleanTrainingText(input.store_id)},retail_store_id.eq.${cleanTrainingText(input.store_id)}`,
+    );
+    if (hkScope) query=(wideScope?applyRetailTrainingStateScope(query,hkScope):applyRetailTrainingStoreScope(query,hkScope)).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
+    if (hkScope&&input.site_visit_id) query=query.eq('site_visit_id',cleanTrainingText(input.site_visit_id));
+    if (scope.fieldTraining) query=query.in('state_snapshot',scope.fieldTraining.states).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
+    return query;
+  }
+  let candidateSessions;
+  const envelopeIds=[...envelopeById.keys()];
+  if(wideScope){
+    // Never put the full all-state store or session UUID set in a GET URL.
+    // Filter each bounded batch before the global newest-first limit/children.
+    const matches=retailTrainingStorePredicate(hkScope),authorized=new Map();
+    for(let offset=0;offset<envelopeIds.length;offset+=100){
+      const batch=envelopeIds.slice(offset,offset+100),batchIds=new Set(batch);
+      for(const row of await rows(queryFor(batch,100)))if(batchIds.has(row.id)&&matches(row))authorized.set(row.id,row);
+    }
+    candidateSessions=[...authorized.values()].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||String(a.id).localeCompare(String(b.id))).slice(0,limit);
+  } else candidateSessions=await rows(queryFor(envelopeIds,limit));
+  const sessions=await filterFieldTrainingSessions(client,profile,candidateSessions,envelopeById);
   if (!sessions.length) return [];
   const ids = sessions.map((row) => row.id);
   const standardStoreIds = [...new Set(sessions.map((row) => row.store_id).filter(Boolean))];

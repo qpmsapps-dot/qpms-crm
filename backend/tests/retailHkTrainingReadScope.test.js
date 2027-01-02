@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { resolveRetailHkTrainingScope, isRetailHkTrainingReader } from '../services/retailTrainingReadScopeService.js';
-import { loadAuthorizedTrainingSession, resolveTrainingReadScope, RELIANCE_TRAINING_CLIENT_ID } from '../services/trainingAccessService.js';
+import { loadAuthorizedTrainingSession, loadAuthorizedTrainingExportSessions, resolveTrainingReadScope, RELIANCE_TRAINING_CLIENT_ID } from '../services/trainingAccessService.js';
 import { getTrainingSession, listTrainingSessions } from '../services/trainingService.js';
 import { retailDashboard } from '../services/relianceRetailManagementService.js';
 import { retailCompletedTraining } from '../services/retailModuleReportService.js';
@@ -188,4 +188,44 @@ test('Retail FO HK session detail announces the single-page form without changin
   assert.equal((await getTrainingSession(f.client, fo, row.id)).session.hk_training_policy, undefined);
   row.access_client_code = 'standalone';
   await assert.rejects(() => getTrainingSession(f.client, fo, row.id), { code: 'cross_business_forbidden' });
+});
+
+test('Wide South Head reporting bounds UUID queries, preserves canonical precedence and read-only detail/export checks',async()=>{
+  const f=fixture(),south={...hk,role:'South Head',designation:'South Head',_retailRoleStates:['TN'],web_access_enabled:true};
+  f.client.rpc=async(name,args)=>{assert.equal(name,'retail_role_states');assert.equal(args.p_actor,south.id);return {data:['TN'],error:null};};
+  f.tables.training_categories[0].code='hk';
+  f.tables.reliance_retail_store_master.find(s=>s.id===S3).status='Inactive';
+  for(let n=0;n<130;n++)f.tables.reliance_retail_store_master.push({id:'wide-'+n,store_code:'W'+n,state:'TN',status:'Active'});
+  for(const session of f.tables.training_sessions)session.created_at='2026-10-01T08:00:00Z';
+  const source=f.tables.training_sessions[0];
+  f.tables.training_categories.push({id:'technical',code:'technical_mep'});
+  f.tables.profiles.push({id:'retailkam',employee_code:'KAM001',role:'KAM',business:'Reliance Retail'},{id:'otherkam',employee_code:'KAM002',role:'KAM',business:'Standalone'});
+  for(const [id,employee_code] of [['technical-retail','KAM001'],['technical-other','KAM002']]){
+    f.tables.training_sessions.push({...source,id,category_id:'technical',created_at:'2026-10-19T08:00:00Z'});
+    f.tables.fo_activity_submissions.push({id,activity_type:'training',employee_code});
+  }
+  for(let n=0;n<205;n++){
+    // Valid employee envelope, wrong canonical state/store. Even a matching
+    // legacy Store ID must not rescue an unauthorized canonical link.
+    const id='denied-'+n;
+    f.tables.training_sessions.push({...source,id,retail_store_id:S2,store_id:L1,created_at:'2026-10-25T08:00:00Z'});
+    f.tables.fo_activity_submissions.push({id,activity_type:'training',employee_code:'FO001'});
+  }
+  const uuid='12345678-1234-4234-8234-123456789012',bad='12345678-1234-4234-8234-123456789013';
+  f.tables.training_sessions.push({...source,id:uuid,created_at:'2026-10-20T08:00:00Z'},
+    {...source,id:bad,retail_store_id:S2,store_id:L1,created_at:'2026-10-25T08:00:00Z'});
+  f.tables.fo_activity_submissions.push({id:uuid,activity_type:'training',employee_code:'FO001'},{id:bad,activity_type:'training',employee_code:'FO001'});
+  const expected=[uuid,'both','canonical','legacy','technical-retail'].sort();
+  const listed=await listTrainingSessions(f.client,south);
+  assert.deepEqual(listed.map(r=>r.id).sort(),expected);
+  assert.deepEqual((await listTrainingSessions(f.client,south,{limit:1})).map(r=>r.id),[uuid]);
+  const report=await retailCompletedTraining(f.client,south,{from:'2026-10-01',to:'2026-10-31'},{stores:f.tables.reliance_retail_store_master.filter(s=>s.state==='TN')});
+  assert.deepEqual(report.rows.map(r=>r.id).sort(),expected);
+  assert.deepEqual(report.total,{hk:4,mepc:1});
+  assert.equal((await loadAuthorizedTrainingSession(f.client,south,uuid)).session.id,uuid);
+  await assert.rejects(()=>loadAuthorizedTrainingSession(f.client,south,bad),e=>e.statusCode===404);
+  assert.equal((await loadAuthorizedTrainingExportSessions(f.client,south,[uuid]))[0].session.id,uuid);
+  await assert.rejects(()=>loadAuthorizedTrainingExportSessions(f.client,south,[uuid,bad]),e=>e.statusCode===404);
+  assert.equal(f.calls.filter(c=>c.table==='training_sessions'&&c.or).length,0,'no giant store-UUID OR URI');
+  assert.ok(f.calls.filter(c=>c.table==='training_sessions'&&c.ids).every(c=>c.ids.length<=100),'bounded session candidates');
 });

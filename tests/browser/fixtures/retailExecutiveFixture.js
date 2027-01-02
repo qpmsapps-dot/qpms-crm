@@ -13,8 +13,8 @@ export function fixture(from,to,{partial=false,empty=false,attendanceCutoff=to}=
   };
   return {from,to,updated_at:to+'T08:00:00Z',stores,modules,historical_ifms:null};
 }
-export async function seed(page,{failure=false,partial=false,empty=false,denyPhoto=false,delay=0,role='Admin',business='Reliance Retail',attendanceCutoff}={}) {
- await page.addInitScript(({role,business})=>{localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic',profileId:'synthetic',name:'Synthetic Executive',role,rawRole:role,business,status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true}));sessionStorage.setItem('qpms-crm-backend-token','synthetic-token');sessionStorage.setItem('qpms-retail-executive-v3',JSON.stringify({month:'2026-11',cutoff:'2026-11-09'}));},{role,business});
+export async function seed(page,{failure=false,partial=false,empty=false,denyPhoto=false,delay=0,role='Admin',business='Reliance Retail',profileId='synthetic',employeeCode='',attendanceCutoff}={}) {
+ await page.addInitScript(({role,business,profileId,employeeCode})=>{localStorage.setItem('qpms-crm-auth-user',JSON.stringify({id:'synthetic',profileId,employeeCode,name:'Synthetic Executive',role,rawRole:role,business,status:'Active',isActive:true,webAccessEnabled:true,authProvider:'demo-fixture',is_demo:true,isDemoReadOnly:true}));sessionStorage.setItem('qpms-crm-backend-token','synthetic-token');sessionStorage.setItem('qpms-retail-executive-v3',JSON.stringify({month:'2026-11',cutoff:'2026-11-09'}));},{role,business,profileId,employeeCode});
  const requests=[];
  await page.route('**/api/**',async route=>{
    const u=new URL(route.request().url());requests.push({path:u.pathname,params:Object.fromEntries(u.searchParams)});

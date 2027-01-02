@@ -1,3 +1,4 @@
+import {isCooRetailViewer,isCooRetailReportPath} from '../../backend/shared/retailCooViewer.js';
 import {hkMisStandardRoutes,isHkStandardView} from './retailHkMisStandardRoutes.js';
 import {retailMisRole,RETAIL_MIS_MODULES,retailMisRouteModule,RETAIL_MIS_ONBOARDING_ADMINS} from '../../backend/shared/retailMisAccess.js';
 import {isRetailLeadership} from '../../backend/shared/retailSouthHeadAccess.js';
@@ -271,6 +272,7 @@ export function canManageHospitalFeedbackQr(user) {
 
 export function retailWebAccess(user) {
   if (!user) return { dashboard: false };
+  if (isCooRetailViewer(user)) return { dashboard:true, master:false, hk:true, technical:true, oos:false, kam:false, operations:true };
   const mis=retailMisRole(user.rawRole||user.role);
   if(mis)return {dashboard:mis==='CENTRAL_MIS',master:mis!=='MIS_OOS',hk:['CENTRAL_MIS','MIS_HK'].includes(mis),technical:['CENTRAL_MIS','MIS_MEPC'].includes(mis),oos:['CENTRAL_MIS','MIS_OOS'].includes(mis),mis:true};
   if (isPlatformAdmin(user)) return { dashboard: true, master: true, hk: true, technical: true, oos: true, kam: true };
@@ -309,6 +311,7 @@ export function canAccessRoute(user, pathname) {
   // Navigation only. Verified database role plus explicit state grants decide access.
   if (pathname==='/reliance-retail/mis/oos'&&isOos12Specialist({role:user.rawRole||user.role,business:user.business})) return true;
   if (pathname.startsWith('/reliance-retail')) {
+    if (isCooRetailViewer(user)) return isCooRetailReportPath(pathname);
     const access = retailWebAccess(user);
     if (pathname.startsWith('/reliance-retail/store-master')) return Boolean(access.master);
     if (pathname.startsWith('/reliance-retail/deep-cleaning') || pathname.startsWith('/reliance-retail/training') || pathname.startsWith('/reliance-retail/manpower')) return Boolean(access.hk);

@@ -1,3 +1,4 @@
+import {isCooRetailViewer,isCooRetailReportPath} from '../../backend/shared/retailCooViewer.js';
 import { useState } from 'react';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar.jsx';
@@ -95,6 +96,8 @@ export default function MainLayout() {
     return <Navigate to={retailMisRole(user.rawRole||user.role)?retailMisHome(user.rawRole||user.role):'/dashboard'} replace />;
   }
 
+  const cooRetailWorkspace = isCooRetailViewer(user) && isCooRetailReportPath(location.pathname);
+  const cooRetailHome = location.pathname.replace(/\/$/,'') === '/reliance-retail';
   const operationsWorkspace = ['/fo-activities', '/reliance-retail/operations', '/reliance-retail/mis/operations'].includes(location.pathname.replace(/\/$/, ''));
   const standaloneWorkspace = ['/standalone/site-master', '/standalone/tickets', '/standalone/qpms-test-tickets'].includes(location.pathname.replace(/\/$/, ''));
   const usesWideWorkspace = operationsWorkspace || ['/fo-activities', '/dashboard', '/existing-business', '/tickets', '/hospital-ticketing', '/store-master', '/operations/hospital-feedback'].some((path) => location.pathname.startsWith(path));
@@ -102,10 +105,11 @@ export default function MainLayout() {
   return (
     <div className={`min-h-screen ${standaloneWorkspace ? 'bg-[#e6ecf4] dark:bg-[#11131b]' : 'bg-slate-50 dark:bg-slate-950'} transition-colors ${theme === 'dark' ? 'dark' : ''}`}>
       <div className="flex min-h-screen">
-        <Sidebar gurukulamTrackingAllowed={trackingAccess.allowed} isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} collapsed={operationsWorkspace && operationsNavCollapsed} onToggleCollapse={operationsWorkspace ? () => setOperationsNavCollapsed(value => !value) : undefined} />
+        {!cooRetailWorkspace && <Sidebar gurukulamTrackingAllowed={trackingAccess.allowed} isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} collapsed={operationsWorkspace && operationsNavCollapsed} onToggleCollapse={operationsWorkspace ? () => setOperationsNavCollapsed(value => !value) : undefined} />}
         <div className="min-w-0 flex-1">
-          <Navbar onMenuClick={() => setSidebarOpen(true)} theme={theme} compact={operationsWorkspace} onThemeToggle={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))} />
+          <Navbar onMenuClick={cooRetailWorkspace ? undefined : () => setSidebarOpen(true)} theme={theme} compact={operationsWorkspace} onThemeToggle={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))} />
           <main className={operationsWorkspace ? 'ops-main w-full px-3 py-3 sm:px-4 lg:px-5' : standaloneWorkspace ? 'mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 lg:p-8' : usesWideWorkspace ? 'w-full px-3 py-4 sm:px-4 lg:px-5 xl:px-6' : 'mx-auto w-full max-w-[1560px] px-4 py-6 sm:px-6 lg:px-8'}>
+            {cooRetailWorkspace && <div className="mb-4"><Link to={cooRetailHome ? '/dashboard' : '/reliance-retail'} className="focus-ring inline-flex rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 dark:bg-slate-900 dark:text-slate-100">← {cooRetailHome ? 'Back to QPMS' : 'Back to Retail Dashboard'}</Link></div>}
             {isDemoUser(user) ? (
               <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 shadow-sm">
                 <span className="mr-2 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-amber-800">

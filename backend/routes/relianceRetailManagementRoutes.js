@@ -1,3 +1,4 @@
+import {guardCooRetailWrites} from '../shared/retailCooViewer.js';
 import {createThermographyReportsRouter} from './thermographyReportsRoutes.js';
 import {createRetailFoSelfRouter} from './retailFoSelfRoutes.js';
 import {createRetailMisRouter} from './retailMisRoutes.js';
@@ -42,6 +43,7 @@ export function createRelianceRetailManagementRouter({ requireAuth, getClient })
   const router = express.Router();
 gateCombinedMutationRoutes(router,{normalOperations:true,getClient,matches:path=>/^\/deep-cleaning(?:\/|$)|^\/module-reports\/deep-cleaning\//.test(path)});
   router.use(requireAuth);
+  router.use(guardCooRetailWrites);
   // Thermography-specific RPCs retain database-authoritative role/state checks.
   router.use('/mis/thermography',createThermographyReportsRouter({getClient}));
   router.use('/mis',createRetailMisRouter({getClient}));

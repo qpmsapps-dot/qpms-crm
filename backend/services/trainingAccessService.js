@@ -1,8 +1,10 @@
+import {isRetailSouthHead} from '../shared/retailSouthHeadAccess.js';
+import {isCooRetailViewer} from '../shared/retailCooViewer.js';
 import {fieldTrainingScope, assertFieldTrainingCategory, assertFieldTrainingVisit, filterFieldTrainingSessions} from './retailMisFieldTrainingScope.js';
 import { isRelianceRetailStore, isRelianceRetailValue, retailStateKey } from './clientDeepCleaningService.js';
 import { foOperationalAllowedEmployeeCodes } from './foOperationalAccessService.js';
 import { retailFoStateAllows } from './retailFoStoreScope.js';
-import { resolveRetailHkTrainingScope, resolveRetailLeadershipTrainingScope, applyRetailTrainingStoreScope, retailTrainingFoCodes, retailTrainingFoProfiles } from './retailTrainingReadScopeService.js';
+import { resolveRetailHkTrainingScope, resolveRetailLeadershipTrainingScope, applyRetailTrainingStoreScope, isWideRetailTrainingScope, retailTrainingStorePredicate, applyRetailTrainingStateScope, retailTrainingFoCodes, retailTrainingFoProfiles, retailTrainingSouthHeadCodes, retailTrainingSouthHeadProfiles } from './retailTrainingReadScopeService.js';
 
 export const RELIANCE_TRAINING_CLIENT_ID = '369d2d5f-396f-49f9-a47d-bfbc8f7cb922';
 export const RELIANCE_TRAINING_CLIENT_CODE = 'reliance_retail';
@@ -206,8 +208,9 @@ export async function resolveTrainingReadScope(client, profile) {
   const retailScope = await resolveRetailLeadershipTrainingScope(client,profile)
     || await resolveRetailHkTrainingScope(client, profile);
   if (retailScope) {
-    const profiles = await retailTrainingFoProfiles(client);
-    return { profiles, hierarchy: [], retailScope, employeeCodes: new Set(retailTrainingFoCodes(profiles)) };
+    const southHead = isRetailSouthHead(profile);
+    const profiles = await (southHead ? retailTrainingSouthHeadProfiles(client) : retailTrainingFoProfiles(client));
+    return { profiles, hierarchy: [], retailScope, employeeCodes: new Set((southHead ? retailTrainingSouthHeadCodes : retailTrainingFoCodes)(profiles)) };
   }
   const { profiles, hierarchy } = await loadScopeRows(client);
   const codes = foOperationalAllowedEmployeeCodes(profile, profiles, hierarchy);
@@ -226,7 +229,7 @@ function trainingCreator(envelope) {
 }
 function assertTrainingState(profile,session,retailScope,editable=false) {
   // Same global Admin reporting exception as the original single detail.
-  const globalAdminReportRead=!editable&&['ADMIN','QPMSADMIN'].includes(canonicalTrainingRole(profile.role))&&['submitted','completed'].includes(session.status);
+  const globalAdminReportRead=!editable&&(['ADMIN','QPMSADMIN'].includes(canonicalTrainingRole(profile.role))||isCooRetailViewer(profile))&&['submitted','completed'].includes(session.status);
   if(!retailScope&&!globalAdminReportRead&&!stateMatches(profile,session.state_snapshot))
     throw trainingError(403,'cross_state_forbidden','Training session is outside your state scope.');
 }
@@ -245,13 +248,15 @@ export async function loadAuthorizedTrainingSession(client, profile, sessionId, 
     || await resolveRetailHkTrainingScope(client, profile);
   let sessionQuery = client.from('training_sessions').select('*').eq('id', sessionId);
   if(field)sessionQuery=sessionQuery.in('state_snapshot',field.states).eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
-  if (retailScope) sessionQuery = applyRetailTrainingStoreScope(sessionQuery, retailScope)
+  const wideScope=isWideRetailTrainingScope(retailScope);
+  if (retailScope) sessionQuery = (wideScope?applyRetailTrainingStateScope(sessionQuery,retailScope):applyRetailTrainingStoreScope(sessionQuery,retailScope))
     .eq('access_client_id', RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code', RELIANCE_TRAINING_CLIENT_CODE);
   const session = await one(
     sessionQuery,
     'session_not_found',
     'Training session was not found.',
   );
+  if(wideScope&&(session.id!==sessionId||!retailTrainingStorePredicate(retailScope)(session)))throw trainingError(404,'session_not_found','Training session was not found.');
   const envelope = await one(
     client.from('fo_activity_submissions').select('*').eq('id', session.id).eq('activity_type', 'training'),
     'session_not_found',
@@ -300,10 +305,12 @@ export async function loadAuthorizedTrainingExportSessions(client,profile,ids){
   throw trainingError(400,'invalid_session_batch','Select 1 to 25 distinct Training sessions.');
  const retailScope=await resolveRetailLeadershipTrainingScope(client,profile)||await resolveRetailHkTrainingScope(client,profile);
  let query=client.from('training_sessions').select('*').in('id',ids);
- if(retailScope)query=applyRetailTrainingStoreScope(query,retailScope).eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
+ const wideScope=isWideRetailTrainingScope(retailScope);
+ if(retailScope)query=(wideScope?applyRetailTrainingStateScope(query,retailScope):applyRetailTrainingStoreScope(query,retailScope)).eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code',RELIANCE_TRAINING_CLIENT_CODE);
  const rows=async q=>{const {data,error}=await q;if(error)throw error;return data||[];};
  const uniqueById=(items,requested)=>{const map=new Map();for(const item of items){if(!requested.includes(item.id)||map.has(item.id))throw trainingError(503,'training_scope_unverified','Training record identity unavailable.');map.set(item.id,item);}return map;};
- const sessions=uniqueById(await rows(query),ids);
+ const candidateRows=await rows(query);
+ const sessions=uniqueById(wideScope?candidateRows.filter(retailTrainingStorePredicate(retailScope)):candidateRows,ids);
  if(ids.some(id=>!sessions.has(id)))throw trainingError(404,'session_not_found','Training session was not found.');
  for(const session of sessions.values()){
   assertTrainingClient(session);

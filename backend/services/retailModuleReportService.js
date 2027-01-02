@@ -1,9 +1,10 @@
+import {isRetailSouthHead} from '../shared/retailSouthHeadAccess.js';
 import {batchSignedUrls} from './batchSignedUrls.js';
 import {unifiedSnapshot} from './retailUnifiedService.js';
 import {assertRetailAccess,retailAccess} from './relianceRetailManagementService.js';
 import {canonicalActivityStore,cleaningReport,completedTrainingReport,submittedCleaningReport} from '../shared/retailModuleReports.js';
 import {resolveTrainingReadScope,RELIANCE_TRAINING_CLIENT_ID} from './trainingAccessService.js';
-import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope} from './retailTrainingReadScopeService.js';
+import {retailTrainingEnvelopeIds,applyRetailTrainingStoreScope,isWideRetailTrainingScope,retailTrainingStorePredicate,applyRetailTrainingStateScope} from './retailTrainingReadScopeService.js';
 import {indiaToday,validDate,stateLabel,reportingState,storeKey} from '../shared/retailAttendance.js';
 import {attendanceAccess} from './retailAttendanceService.js';
 import {retailMonthlyAopSource} from './retailMonthlyAopSource.js';
@@ -163,14 +164,19 @@ export async function retailCompletedTraining(client,profile,input={},existingSn
  const range=moduleReportRange(input),scope=await resolveTrainingReadScope(client,profile);
  const snapshot=existingSnapshot||await authorizedSnapshot(client,profile,range);
  const ids=await retailTrainingEnvelopeIds(client,[...scope.employeeCodes]),sessions=new Map();
- // Bounded ID batches preserve the existing employee-envelope and verified HK store scope.
- // No 200-row UI cap is used for period totals, and no training mutation workflow changes.
- for(let start=0;start<ids.length;start+=200){
+ const wideScope=isWideRetailTrainingScope(scope.retailScope);
+ const matchesScope=wideScope?retailTrainingStorePredicate(scope.retailScope):null;
+ const batchSize=wideScope?100:200;
+ // Bounded ID batches preserve the employee-envelope and verified store scope.
+ // Wide store grants are checked before any child data/identity is returned.
+ for(let start=0;start<ids.length;start+=batchSize){
   let q=client.from('training_sessions').select('id,store_id,retail_store_id,store_code_snapshot,state_snapshot,training_date,status,category_id,submitted_at,trainer_name_snapshot')
-   .eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code','reliance_retail').in('id',ids.slice(start,start+200))
-   .in('status',['submitted','completed']).gte('training_date',range.from).lte('training_date',range.to).order('id').range(0,199);
-  if(scope.retailScope)q=applyRetailTrainingStoreScope(q,scope.retailScope);
-  const {data,error}=await q;if(error)throw error;for(const s of data||[])sessions.set(s.id,s);
+   .eq('access_client_id',RELIANCE_TRAINING_CLIENT_ID).eq('access_client_code','reliance_retail').in('id',ids.slice(start,start+batchSize))
+   .in('status',['submitted','completed']).gte('training_date',range.from).lte('training_date',range.to).order('id').range(0,batchSize-1);
+  if(scope.retailScope)q=wideScope?applyRetailTrainingStateScope(q,scope.retailScope):applyRetailTrainingStoreScope(q,scope.retailScope);
+  const {data,error}=await q;if(error)throw error;
+  const batchIds=new Set(ids.slice(start,start+batchSize));
+  for(const s of data||[])if(!matchesScope||batchIds.has(s.id)&&matchesScope(s))sessions.set(s.id,s);
  }
  const values=[...sessions.values()],categoryIds=[...new Set(values.map(s=>s.category_id))];
  // Resolve legacy identities only after employee-envelope/client/HK store guards.
@@ -261,7 +267,7 @@ export async function retailModuleDashboard(client,profile,input={}) {
  // Keep reported activity percentages separate from store-level completion and South rollups.
  let reported_maintenance=[];
  const reportedRead=(async()=>{
-  const states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:snapshot.stores});
+  const states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed||(isRetailSouthHead(profile)&&Array.isArray(profile._retailRoleStates)&&profile._retailRoleStates.length>0),profile,stores:snapshot.stores});
   if(!states.length||range.from.slice(0,7)!==range.to.slice(0,7))return;
   try {
    const {data,error}=await client.from('retail_maintenance_reported_status')

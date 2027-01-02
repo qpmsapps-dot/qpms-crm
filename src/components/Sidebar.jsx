@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../../backend/shared/retailCooViewer.js';
 import {hkMisStandardRoutes,isHkStandardView} from '../utils/retailHkMisStandardRoutes.js';
 import {retailMisRole,RETAIL_MIS_MODULES,RETAIL_MIS_ROLES} from '../../backend/shared/retailMisAccess.js';
 import {isOos12Specialist} from '../../backend/shared/retailOos12Workflow.js';
@@ -358,7 +359,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     {...relianceRetailNavGroup,items:relianceRetailNavGroup.items.slice(0,7)},
     {title:'Retail tools',items:relianceRetailNavGroup.items.slice(7)},
     {title:'Workspace',items:[{label:'Back to QPMS',to:'/dashboard',icon:Home}]},
-  ] : isDemoUser(user) ? roleNavGroups : [...roleNavGroups, ...((retailWebAccess(user).dashboard || retailWebAccess(user).master) ? [relianceRetailNavGroup] : [])];
+  ] : isCooRetailViewer(user) ? [...roleNavGroups, {title:'Reliance Retail',items:[{label:'Operations Dashboard',to:'/reliance-retail',icon:Home}]}] : isDemoUser(user) ? roleNavGroups : [...roleNavGroups, ...((retailWebAccess(user).dashboard || retailWebAccess(user).master) ? [relianceRetailNavGroup] : [])];
   const canSeeFaultTracker = canAccessNavRoute(user, '/fault-tracker');
   const navGroups = canSeeFaultTracker && !authorizedNavGroups.some((group) => group.items.some((item) => item.to === '/fault-tracker'))
     ? [
@@ -382,6 +383,7 @@ export default function Sidebar({ isOpen, onClose, collapsed = false, onToggleCo
     ...group,
     items: group.items.filter((item) => {
       const routePath = item.to.split('?')[0];
+      if (isCooRetailViewer(user) && routePath === '/fault-tracker') return false;
       return (isPlatformAdmin(user) || !TEMPORARILY_HIDDEN_NAV_ROUTES.has(routePath))
         && canAccessNavRoute(user, routePath);
     }),
