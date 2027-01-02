@@ -4,7 +4,9 @@ on:
     paths:
       - '.github/**'
       - 'backend/**'
+      - 'src/**'
       - 'supabase/**'
+      - 'tests/**'
       - 'package*.json'
 permissions:
   contents: read
