@@ -2432,16 +2432,37 @@ async function recoverFinalLegEndpoints(client, attendance, visits, effectiveEnd
 
 // The new policy is limited to completed duty days and the shared, audited
 // incremental path. Existing active-job and legacy financial guards stay intact.
-export function verifiedTravelPolicyEnabled(attendance, options = {}) {
+function verifiedTravelScopeEnabled(attendance, options = {}) {
   const env = options.environment || process.env;
   const effectiveFrom = String(env.KM_VERIFIED_DUTY_TRAVEL_EFFECTIVE_FROM || '');
   const scope = String(env.KM_VERIFIED_DUTY_TRAVEL_SCOPE || '');
-  return Boolean(attendance?.logout_time && options.evidenceOnly === true &&
+  return Boolean(attendance && options.evidenceOnly === true &&
     options.sharedRecovery === true && env.KM_VERIFIED_DUTY_TRAVEL_ENABLED === 'true' &&
     /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) &&
     /^\d{4}-\d{2}-\d{2}$/.test(attendance.attendance_date || '') &&
     attendance.attendance_date >= effectiveFrom &&
     (scope === 'ALL' || (/^[0-9a-f-]{36}$/i.test(scope) && scope === attendance.id)));
+}
+
+export function verifiedTravelPolicyEnabled(attendance, options = {}) {
+  return Boolean(attendance?.logout_time && verifiedTravelScopeEnabled(attendance, options));
+}
+
+// The same reviewed scope may protect closed journeys during an active duty,
+// but must not enable the completed-duty wrong-checkout exception.
+const SPARSE_GPS_CHAIN_EFFECTIVE_FROM = '2027-01-02';
+
+export function sparseGpsChainPolicyEnabled(attendance, options = {}) {
+  // Historical receipts are not repriced by the new rule. Previous policy
+  // and any explicitly reviewed historical correction remain separate.
+  return Boolean(attendance?.attendance_date >= SPARSE_GPS_CHAIN_EFFECTIVE_FROM &&
+    verifiedTravelScopeEnabled(attendance, options));
+}
+
+export function activeGpsFirstPolicyEnabled(attendance, options = {}) {
+  return Boolean(attendance && !attendance.logout_time &&
+    String(attendance.status || '').toLowerCase() === 'active' &&
+    sparseGpsChainPolicyEnabled(attendance, options));
 }
 
 function wrongCheckoutDeparture(visit, until, options) {
@@ -2740,7 +2761,16 @@ export async function calculateTravelLegKm({
       };
   const preliminaryKm = Number(preliminaryCalculation.actualTravelKm.toFixed(2));
   const quality = gpsWindowQuality(gpsRows, cleanedPoints, preliminaryKm);
-  const connectedPoints = quality.usable
+  // A small but clean chain of genuine GPS pings can corroborate intermediate
+  // road gaps. Never turn a single fix, unverified anchors, or a contaminated
+  // trace into an assumed full road route merely to meet a point-count threshold.
+  const sparseCandidate = !quality.usable &&
+    options.sparseGpsChain === true &&
+    options.verifiedRoadEndpoints === true &&
+    cleanedPoints.length >= 3 && quality.validRatio >= MIN_WINDOW_VALID_GPS_RATIO &&
+    cleanedPoints.every(point => point.highConfidence && point.accuracy >= 0) &&
+    (normalizedEvidence.riskFlags || []).length === 0;
+  const connectedPoints = quality.usable || sparseCandidate
     ? connectWindowAnchors(cleanedPoints, {
         latitude: normalizeNumber(fromLat),
         longitude: normalizeNumber(fromLng),
@@ -2749,14 +2779,24 @@ export async function calculateTravelLegKm({
         longitude: normalizeNumber(toLng),
       }, legEnd)
     : cleanedPoints;
-  const gpsCalculation = quality.usable
+  const gpsCalculation = quality.usable || sparseCandidate
     ? await calculateActualTravelKm(connectedPoints, options)
     : preliminaryCalculation;
+  // Sparse reconstruction must cover the complete chain without an unresolved
+  // transition, and every road segment must have a plausible measured duration.
+  const sparseChainVerified = sparseCandidate &&
+    gpsCalculation.segmentsRejected === 0 && gpsCalculation.segmentSummary.length >= 2 &&
+    (gpsCalculation.riskFlags || []).length === 0 &&
+    gpsCalculation.segmentSummary.every(segment =>
+      ['accepted', 'ignored'].includes(segment.status) ||
+      (segment.status === 'reconstructed_google' &&
+        Number(segment.route_duration_seconds) > 0 &&
+        Number(segment.route_duration_seconds) <= segment.seconds_gap));
   const gpsBasedKm = Number(gpsCalculation.actualTravelKm.toFixed(2));
   const gpsLogCount = gpsRows.length;
   const validPoints = cleanedPoints.length;
   const rejectedPoints = Math.max(0, gpsLogCount - validPoints);
-  const gpsUsable = quality.usable && gpsBasedKm > 0;
+  const gpsUsable = (quality.usable || sparseChainVerified) && gpsBasedKm > 0;
 
   const from = {
     latitude: normalizeNumber(fromLat),
@@ -2805,11 +2845,13 @@ export async function calculateTravelLegKm({
   // A weak or rejected recorded trace is not the same as no GPS.
   // In the new policy a whole-leg road estimate is allowed only with a
   // genuinely empty evidence window and independently verified endpoints.
-  if (options.verifiedDutyTravel && !gpsUsable && (gpsLogCount > 0 || !options.verifiedRoadEndpoints)) {
+  if ((options.activeGpsFirst && !gpsUsable) ||
+      (options.verifiedDutyTravel && !gpsUsable && (gpsLogCount > 0 || !options.verifiedRoadEndpoints))) {
     return {...fallbackBase,legKm:null,legSource:'UNRESOLVED',payable:false,
       decision:KM_DECISION.MANUAL_REVIEW,gpsLogCount,validPoints,rejectedPoints,
       rawGpsKm,filteredGpsKm:gpsBasedKm,gpsLogBindingSource:evidence.bindingSource,
-      fallbackReason:gpsLogCount>0?'gps_present_but_insufficient_verified_movement':'road_endpoints_unverified',
+      fallbackReason:gpsLogCount>0?'gps_present_but_insufficient_verified_movement':
+        options.activeGpsFirst?'active_road_estimate_held_until_end_day':'road_endpoints_unverified',
       reviewFlags:['VERIFIED_DUTY_TRAVEL_REVIEW_REQUIRED']};
   }
   let googleDirectKm = null;
@@ -2867,6 +2909,7 @@ export async function calculateTravelLegKm({
       existingRiskFlags: [
         ...coverage.riskFlags,
         ...(shortWindowSpeedUncertain ? ['SHORT_WINDOW_SPEED_UNCERTAIN'] : []),
+        ...(sparseChainVerified ? ['SPARSE_GPS_SEGMENT_CHAIN'] : []),
       ],
       policy: options.kmV2Policy,
     });
@@ -2876,7 +2919,8 @@ export async function calculateTravelLegKm({
     return {
       ...fallbackBase,
       legKm: selectedKm,
-      legSource: coverage.classification === 'ROUTE_SUPPORTED' ? 'GPS_ROUTE_SUPPORTED' : 'GPS_BASED',
+      legSource: coverage.classification === 'ROUTE_SUPPORTED' || (sparseChainVerified && gpsCalculation.reconstructedKm > 0)
+        ? 'GPS_ROUTE_SUPPORTED' : 'GPS_BASED',
       payable: [KM_DECISION.ACCEPTED, KM_DECISION.ACCEPTED_WITH_WARNING].includes(decision),
       decision,
       calculationVersion: KM_ENGINE_VERSION,
@@ -2889,11 +2933,14 @@ export async function calculateTravelLegKm({
       acceptedGpsKm: Number(gpsCalculation.acceptedKm.toFixed(2)),
       reconstructedGapKm: Number((gpsCalculation.reconstructedKm + routeSupportedGapKm).toFixed(2)),
       googleDirectRouteKm: googleDirectKm,
-      gpsCoverageClassification: coverage.classification,
+      gpsCoverageClassification: sparseChainVerified && gpsCalculation.reconstructedKm > 0
+        ? 'ROUTE_SUPPORTED' : coverage.classification,
       gpsCoverageTraceKm: coverageTraceKm,
       routeEvidenceSource: routeEvidence?.source || (googleDirectRoute?.ok ? 'google_direct_exact_window' : null),
       gpsLogBindingSource: evidence.bindingSource,
-      payableKmSourceReason: coverage.classification === 'ROUTE_SUPPORTED'
+      payableKmSourceReason: sparseChainVerified
+        ? 'verified_sparse_gps_chain_with_segment_gap_reconstruction'
+        : coverage.classification === 'ROUTE_SUPPORTED'
         ? 'cleaned_gps_trace_recovered_with_exact_window_route_support'
         : coverage.classification === 'MANUAL_REVIEW'
           ? 'gps_undercoverage_requires_manual_review'
@@ -2987,7 +3034,11 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
   const visits=options.evidenceSnapshot?.visits||await loadSiteVisits(client,attendance);
   const travelPolicy = travelModeAllowsPayableKm(attendance);
   const verifiedDutyTravel = verifiedTravelPolicyEnabled(attendance, options);
-  if (verifiedDutyTravel) options = {...options, verifiedDutyTravel:true};
+  const activeGpsFirst = activeGpsFirstPolicyEnabled(attendance, options);
+  const sparseGpsChain = sparseGpsChainPolicyEnabled(attendance, options);
+  if (verifiedDutyTravel || activeGpsFirst || sparseGpsChain) {
+    options = {...options, verifiedDutyTravel, activeGpsFirst, sparseGpsChain};
+  }
   let effectiveEnd = options.evidenceOnly === true && !attendance.logout_time
     ? { time: null, coordinate: null, source: 'active_attendance_closed_windows_only', bindingSource: 'none', rows: [] }
     : await resolveEffectiveAttendanceEnd(client, attendance, { includeEvidence:true,evidenceRows:options.evidenceRows });
@@ -3111,7 +3162,7 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
       expected.fromTime && expected.toTime && expected.fromTime <= leg.fromTime && expected.toTime >= leg.toTime) : null;
     const originVisit = expectedWindow?.fromVisitId ? visits.find(visit => visit.id === expectedWindow.fromVisitId) : null;
     const destinationVisit = expectedWindow?.toVisitId ? visits.find(visit => visit.id === expectedWindow.toVisitId) : null;
-    const policyOptions = verifiedDutyTravel ? {...options,verifiedRoadEndpoints:
+    const policyOptions = verifiedDutyTravel || activeGpsFirst ? {...options,verifiedRoadEndpoints:
       independentlyVerifiedRoadEndpoints(leg,originVisit,destinationVisit,attendance)} : options;
     const calculationOptions = options.sharedRecovery && !legPolicy.payableKmAllowed
       ? { ...policyOptions, googleDirectionsContext: { enabled: false, callsAttempted: 0, maxCalls: 0 }, maxGoogleDirectionsCalls: 0 }
@@ -3227,6 +3278,7 @@ export async function recalculateAttendanceTravelLegs(serviceRoleClient, attenda
       payable_amount: roundedPayableAmount,
       fare_amount: roundedPayableAmount,
       ...(verifiedDutyTravel ? {verified_duty_travel_policy:'verified_duty_travel_v1',checkout_penalty_separated:verifiedWrongCheckoutTravel} : {}),
+      ...(activeGpsFirst ? {verified_duty_travel_policy:'active_gps_first_v1'} : {}),
       review_flags: [...new Set([...(leg.reviewFlags || []), ...(result.reviewFlags || []),
         ...(verifiedWrongCheckoutTravel ? ['WRONG_LOCATION_CHECKOUT_ATTENDANCE_ALERT','VERIFIED_DUTY_TRAVEL_INDEPENDENT_CHECKOUT'] : []),
         ...(checkoutReview ? ['CHECKOUT_ELIGIBILITY_REVIEW_REQUIRED'] : [])])],
@@ -5258,7 +5310,10 @@ export async function decideMissingKmReview(client, reviewId, action, payload = 
       p_admin_user_id: actor.auth_user_id, p_approved_km: Number(approvedKm.toFixed(2)),
       p_reason: remarks, p_manual_override: manualOverride, p_elevated_override: payload.elevated_override === true,
     });
-    if (approvalError) throw Object.assign(new Error(approvalError.message), {
+    if (approvalError) throw Object.assign(new Error(
+      approvalError.message === 'km_missing_partial_overlap_requires_review'
+        ? 'Part of this visit window is already covered by an existing KM credit. Review the credited journey and approve only an independently verified unpaid interval; no KM was added.'
+        : approvalError.message), {
       code: approvalError.code, statusCode: approvalError.code === '42501' ? 403 : approvalError.code === '22023' ? 400
         : ['40001','55000','P0002'].includes(approvalError.code) ? 409 : 500,
     });

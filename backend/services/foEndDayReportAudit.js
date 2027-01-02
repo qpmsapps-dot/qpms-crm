@@ -35,7 +35,12 @@ export function buildEndDayReportAudit(snapshot, credits = []) {
   });
   const latest = [...rows].sort((a, b) => stamp(a.captured_at) - stamp(b.captured_at) || String(a.id).localeCompare(String(b.id))).at(-1);
   const normalized = normalizeGpsEvidence({ rows, attendance });
-  const fullPlan = planGpsSegments(normalized.points);
+  const fullDayPoints = normalized.points.filter(p => finite(p.accuracy) !== null && p.accuracy >= 0);
+  const fullPlan = planGpsSegments(fullDayPoints);
+  const fullObservedSegments = fullPlan.segments.filter(s => ['accepted_gps','ignored'].includes(s.status));
+  const fullObserved = fullObservedSegments.length
+    ? rounded(fullObservedSegments.filter(s => s.status === 'accepted_gps').reduce((sum,s) => sum+s.straightLineKm,0))
+    : null;
   const rejected = new Set(fullPlan.segments.filter(s => s.status === 'rejected').map(s => s.to));
   const qualified = normalized.points.filter(p => !rejected.has(p) && finite(p.accuracy) !== null && p.accuracy >= 0).at(-1);
   const visits = [...(snapshot.visits || [])].sort((a,b) => stamp(a.check_in_time) - stamp(b.check_in_time));
@@ -64,7 +69,18 @@ export function buildEndDayReportAudit(snapshot, credits = []) {
   });
   const finalReceipts = receipts.filter(c => c.type === 'last_checkout_to_end_day' || (!lastVisit && c.type === 'full_day_no_site'));
   const included = list => list.length && list.every(r => r.added_km !== null) ? rounded(list.reduce((s,r)=>s+r.added_km,0)) : null;
+  const sourceTotals = receipts.length && receipts.every(c => c.added_km !== null)
+    ? {
+      gps_based: rounded(receipts.filter(c => ['GPS_BASED','FULL_DAY_GPS_NO_SITE'].includes(c.source)).reduce((s,c)=>s+c.added_km,0)),
+      route_supported: rounded(receipts.filter(c => c.source === 'GPS_ROUTE_SUPPORTED').reduce((s,c)=>s+c.added_km,0)),
+      google_fallback: rounded(receipts.filter(c => c.source === 'GOOGLE_ROUTE_FALLBACK').reduce((s,c)=>s+c.added_km,0)),
+      manual_other: rounded(receipts.filter(c => !['GPS_BASED','FULL_DAY_GPS_NO_SITE','GPS_ROUTE_SUPPORTED','GOOGLE_ROUTE_FALLBACK'].includes(c.source)).reduce((s,c)=>s+c.added_km,0)),
+    } : null;
   return {
+    full_day_observed_gps_km: fullObserved,
+    full_day_observed_points: fullDayPoints.length,
+    full_day_unresolved_gaps: fullPlan.segments.filter(s => ['route_required','rejected'].includes(s.status)).length,
+    credit_source_totals: sourceTotals,
     last_recognized_gps: displayFix(latest,end),
     last_qualified_gps: displayFix(qualified,end),
     accuracy_limit_m: DEFAULT_KM_V2_POLICY.maxAccuracyMeters,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recalculateAttendanceTravelLegs,calculateTravelLegKm,verifiedTravelPolicyEnabled,alignVerifiedCheckoutDeparture} from '../foKmRecalculationService.js';
+import {recalculateAttendanceTravelLegs,calculateTravelLegKm,verifiedTravelPolicyEnabled,activeGpsFirstPolicyEnabled,sparseGpsChainPolicyEnabled,alignVerifiedCheckoutDeparture} from '../foKmRecalculationService.js';
 import {buildIncrementalKmPlan} from '../services/foKmIncrementalReconciliationService.js';
 
 const time=n=>new Date(Date.parse('2026-12-21T03:00:00Z')+n*60000).toISOString();
@@ -125,4 +125,62 @@ test('alignment fails closed for differing anchors, time windows, ownership, mix
   [{...leg,reviewFlags:[]},a,[v],[s],opts],
   [leg,a,[{...v,checkout_location_status:'valid'}],[s],opts]
  ]) assert.equal(alignVerifiedCheckoutDeparture(journey,day,visits,snapshots,options),journey);
+});
+
+
+test('active GPS-first policy uses the same bounded scope and never enables completed-day violations', () => {
+ const active={...a,attendance_date:'2027-01-02',logout_time:null,status:'Active'};
+ const opts=options(active,[],rows);
+ assert.equal(verifiedTravelPolicyEnabled(active,opts),false);
+ assert.equal(activeGpsFirstPolicyEnabled(active,opts),true);
+ assert.equal(activeGpsFirstPolicyEnabled(active,{...opts,environment:{...opts.environment,KM_VERIFIED_DUTY_TRAVEL_SCOPE:''}}),false);
+ assert.equal(activeGpsFirstPolicyEnabled({...active,attendance_date:'2026-11-30'},opts),false);
+ assert.equal(activeGpsFirstPolicyEnabled(a,opts),false);
+ assert.equal(sparseGpsChainPolicyEnabled(a,opts),false);
+ assert.equal(sparseGpsChainPolicyEnabled({...a,attendance_date:'2027-01-02'},opts),true);
+});
+
+test('verified sparse GPS journey uses each plausible road gap instead of a single whole route', async () => {
+ const start=time(0), end=time(35);
+ const sparse=[{minute:10,lng:75.031},{minute:25,lng:75.076},{minute:35,lng:75.102}].map(({minute,lng},i)=>({
+  ...rows[minute],id:'sparse'+i,longitude:lng,latitude:12,accuracy:8,captured_at:time(minute),logged_at:time(minute)
+ }));
+ const day={...a,logout_time:end,end_latitude:12,end_longitude:75.102};
+ const oldFetch=globalThis.fetch;
+ let requests=[];
+ try {
+  globalThis.fetch=async url=>{
+   const u=new URL(url);
+   const origin=Number(u.searchParams.get('origin').split(',')[1]);
+   const destination=Number(u.searchParams.get('destination').split(',')[1]);
+   const delta=Math.round((destination-origin)*1000);
+   const km=delta===31?3.8:delta===45?5:delta===26?3.2:11.2;
+   requests.push(delta);
+   return {ok:true,status:200,json:async()=>({status:'OK',routes:[{legs:[{distance:{value:km*1000},duration:{value:delta===102?900:240}}]}]})};
+  };
+  const opts={verifiedDutyTravel:true,sparseGpsChain:true,verifiedRoadEndpoints:true,evidenceRows:sparse,googleMapsApiKey:'synthetic-only',googleDirectionsContext:{enabled:true,maxCalls:20,callsAttempted:0}};
+  const result=await calculateTravelLegKm({client:db,attendance:day,fromTime:start,toTime:end,fromLat:12,fromLng:75,toLat:12,toLng:75.102,options:opts});
+  assert.equal(result.legSource,'GPS_ROUTE_SUPPORTED',JSON.stringify(result));
+  assert.equal(result.gpsCoverageClassification,'ROUTE_SUPPORTED');
+  assert.equal(result.payable,true,JSON.stringify(result));
+  assert.equal(result.legKm,12);
+  assert.equal(result.reconstructedGapKm,12);
+  assert.ok(result.reviewFlags.includes('SPARSE_GPS_SEGMENT_CHAIN'));
+  assert.ok(requests.includes(31)&&requests.includes(45)&&requests.includes(26));
+  // A missing or unreliable endpoint stays unresolved.
+  const blocked=await calculateTravelLegKm({client:db,attendance:day,fromTime:start,toTime:end,fromLat:12,fromLng:75,toLat:12,toLng:75.102,options:{...opts,verifiedRoadEndpoints:false}});
+  assert.equal(blocked.payable,false);
+ }finally{globalThis.fetch=oldFetch;}
+});
+
+test('active insufficient GPS cannot substitute a whole road route; hold for verification',async()=>{
+ const oldFetch=globalThis.fetch;let calls=0;
+ try{
+ globalThis.fetch=async()=>{calls++;throw Error('Whole road route must not be requested');};
+ for(const gps of [[],[rows[1]]]) {
+ const r=await calculateTravelLegKm({client:db,attendance:{...a,logout_time:null,status:'Active'},fromTime:time(0),toTime:time(20),fromLat:12,fromLng:75,toLat:12,toLng:75.02,options:{activeGpsFirst:true,verifiedRoadEndpoints:true,evidenceRows:gps,googleDirectionsContext:{enabled:true,maxCalls:1,callsAttempted:0}}});
+ assert.equal(r.legSource,'UNRESOLVED');assert.equal(r.payable,false);
+ }
+ assert.equal(calls,0);
+ }finally{globalThis.fetch=oldFetch;}
 });

@@ -95,3 +95,20 @@ test('employee/state authorization precedes new role-restricted evidence selecti
  assert.ok(source.indexOf('await resolveAuthorizedEmployee(client, actor, employeeIdentifier)')<source.indexOf('const includeEndDayAudit'));
  assert.match(source,/const includeEndDayAudit = \['admin','developer','qpms admin','qpmsadmin','it admin','management it admin','md'\]\.includes\(technicalRole\)/);
 });
+
+
+test('full-duty measured GPS and receipt-source totals distinguish recorded and estimated travel',()=>{
+ const first={...credit(20),evidence:{source:'GPS_BASED',type:'start_to_first_checkin',accepted_gps_km:15,reconstructed_gap_km:5}};
+ const second={...credit(3),evidence:{source:'GOOGLE_ROUTE_FALLBACK',type:'last_checkout_to_end_day'}};
+ const third={...credit(2),evidence:{source:'GPS_ROUTE_SUPPORTED'}};
+ const manual={...credit(1),evidence:{type:'checkout_exception_approval'}};
+ const audit=buildEndDayReportAudit(original,[first,second,third,manual,{...credit(999),applied_to_attendance:false}]);
+ assert.ok(audit.full_day_observed_gps_km!==null);
+ assert.deepEqual(audit.credit_source_totals,{gps_based:20,route_supported:2,google_fallback:3,manual_other:1});
+ assert.equal(audit.all_receipt_added_km,26);
+ const data={site_visit_summary:[{row_type:'end_day',attendance_id:'a',attendance_date:'2026-12-01',end_day_report_audit:audit,day_recorded_payable_km:26}]};
+ const view=endDayKmEvidenceRows(data)[0];
+ assert.equal(view.googleFallbackCreditKm,'3.00');
+ assert.equal(view.gpsBasedCreditKm,'20.00');
+ assert.equal(endDayKmExcelRows(data)[0]['Google fallback credit KM'],'3.00');
+});
