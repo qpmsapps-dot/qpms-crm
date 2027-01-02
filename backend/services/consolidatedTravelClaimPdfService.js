@@ -134,7 +134,7 @@ function columnHeaders() {
     { key: 'other_transport_mode_amount', label: 'Other Transport', width: 72, align: 'right', format: money },
     { key: 'parking_amount', label: 'Parking', width: 56, align: 'right', format: money },
     { key: 'calculated_claim', label: 'Calculated Claim', width: 78, align: 'right', format: money },
-    { key: 'finance_adjustment', label: 'Finance Adjustment', width: 80, align: 'right', format: money },
+    { key: 'site_visit_count', label: 'Site Visits', width: 80, align: 'right' },
     { key: 'final_payable', label: 'Final Payable', width: 78, align: 'right', format: money },
   ];
 }
@@ -146,7 +146,7 @@ function summaryColumnHeaders() {
     { key: 'employee_count', label: 'Employees', width: 66, align: 'right' },
     { key: 'total_km_travelled', label: 'Total KM', width: 78, align: 'right', format: km },
     { key: 'calculated_claim', label: 'Calculated Claim', width: 126, align: 'right', format: money },
-    { key: 'finance_adjustment', label: 'Finance Adjustment', width: 126, align: 'right', format: money },
+    { key: 'site_visit_count', label: 'Site Visits', width: 126, align: 'right' },
     { key: 'final_payable', label: 'Final Payable', width: 126, align: 'right', format: money },
   ];
 }
@@ -263,7 +263,7 @@ function drawStateSection(doc, dataset, section, columns, fontName, rupeeFontNam
     parking_amount: section.totals.parking_amount,
     total_claim: section.totals.total_claim,
     calculated_claim: section.totals.calculated_claim,
-    finance_adjustment: section.totals.finance_adjustment,
+    site_visit_count: section.totals.site_visit_count,
     final_payable: section.totals.final_payable,
   };
   const totalHeight = Math.max(MIN_TOTAL_ROW_HEIGHT, rowHeight(doc, columns, totalRow, fontName));
