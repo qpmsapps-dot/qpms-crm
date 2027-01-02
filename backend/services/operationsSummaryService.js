@@ -172,6 +172,7 @@ function stateMatchesFilter(profile, filterState) {
 function emptyTravelClaimTotals() {
   return {
     employee_count: 0,
+    site_visit_count: 0,
     total_km_travelled: 0,
     distance_reimbursement: 0,
     other_transport_mode_amount: 0,
@@ -186,6 +187,7 @@ function emptyTravelClaimTotals() {
 function addTravelClaimTotals(summary, row) {
   return {
     employee_count: summary.employee_count + 1,
+    site_visit_count: summary.site_visit_count + row.site_visit_count,
     total_km_travelled: rounded(summary.total_km_travelled + row.total_km_travelled),
     distance_reimbursement: rounded(summary.distance_reimbursement + row.distance_reimbursement),
     other_transport_mode_amount: rounded(summary.other_transport_mode_amount + row.other_transport_mode_amount),
@@ -458,6 +460,7 @@ export function buildConsolidatedTravelClaimReportDataset({
   hierarchyRows = [],
   liveRows = [],
   claims = [],
+  siteVisits = [],
   settlements = [],
   actor,
   filters,
@@ -504,6 +507,7 @@ export function buildConsolidatedTravelClaimReportDataset({
       parking_amount: 0,
       total_claim: 0,
       attendance_count: 0,
+      site_visit_count: 0,
       recovery_additional_km: 0,
       recovery_additional_amount: 0,
       recovery_records: [],
@@ -517,6 +521,20 @@ export function buildConsolidatedTravelClaimReportDataset({
     if (!attendance.recovery_only) row.attendance_count += 1;
     rowsByEmployee.set(code, row);
     if (attendance.id) attendanceIdToEmployeeCode.set(text(attendance.id), code);
+  }
+
+  // Count actual completed visits linked to the same authorized, filtered duties.
+  // Repeated visits to the same site count separately; repeated records do not.
+  const seenVisitIds = new Set();
+  for (const visit of siteVisits) {
+    const visitId = text(visit.id);
+    const code = attendanceIdToEmployeeCode.get(text(visit.attendance_id));
+    if (!visitId || seenVisitIds.has(visitId) || !code || !text(visit.check_out_time)) continue;
+    if (text(visit.employee_code).toUpperCase() !== code) continue;
+    const row = rowsByEmployee.get(code);
+    if (!row) continue;
+    seenVisitIds.add(visitId);
+    row.site_visit_count += 1;
   }
 
   const seenClaimIds = new Set();
@@ -656,6 +674,18 @@ async function fetchClaimsForAttendanceIds(client, attendanceIds) {
   return rows;
 }
 
+async function fetchSiteVisitsForAttendanceIds(client, attendanceIds) {
+  const rows = [];
+  for (const attendanceIdChunk of chunks([...new Set(attendanceIds)])) {
+    rows.push(...await fetchPaged(() => client
+      .from('fo_site_visits')
+      .select('id,attendance_id,employee_code,check_out_time')
+      .in('attendance_id', attendanceIdChunk)
+      .order('id', { ascending: true })));
+  }
+  return rows;
+}
+
 async function fetchMonthlyTravelSettlements(client, filters) {
   return fetchPaged(() => client
     .from('fo_monthly_travel_settlements')
@@ -709,13 +739,19 @@ export async function buildConsolidatedTravelClaimReport(client, actor, query, t
     .filter((attendance) => includedEmployeeCodes.has(employeeKey(attendance)))
     .map((attendance) => text(attendance.id))
     .filter(Boolean);
-  const claims = attendanceIds.length ? await fetchClaimsForAttendanceIds(client, attendanceIds) : [];
+  const [claims, siteVisits] = attendanceIds.length
+    ? await Promise.all([
+      fetchClaimsForAttendanceIds(client, attendanceIds),
+      fetchSiteVisitsForAttendanceIds(client, attendanceIds),
+    ])
+    : [[], []];
   return buildConsolidatedTravelClaimReportDataset({
     attendances,
     profiles,
     hierarchyRows,
     liveRows,
     claims,
+    siteVisits,
     settlements,
     actor,
     filters,
