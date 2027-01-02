@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mayReadReportedMaintenance,latestReportedMaintenance,reportedMaintenanceStates,reportedMaintenanceMisStates} from '../shared/retailReportedMaintenance.js';
+import {mayReadReportedMaintenance,latestReportedMaintenance,reportedMaintenanceStates,reportedMaintenanceMisStates,readStoreMatchedMaintenance,STORE_MATCHED_PM_LABEL} from '../shared/retailReportedMaintenance.js';
 const profile={is_active:true,status:'Active'},stores=[{state:'TN'},{state:'PY'}];
 test('only active admin with complete region scope',()=>{
  assert.equal(mayReadReportedMaintenance({isAdmin:true,profile,stores}),true);
@@ -61,4 +61,15 @@ test('Central MIS all-state grant can see all six client aggregates; state or st
  assert.deepEqual(reportedMaintenanceMisStates({profile,access,stores,selectedState:'PY'}),[]);
  assert.deepEqual(reportedMaintenanceMisStates({profile,access,stores,store:'some-store'}),[]);
  assert.deepEqual(reportedMaintenanceMisStates({profile,access:{...access,states:['KL']},stores}),[]);
+});
+
+test('store match reader cannot leak out-of-scope, wrong-date or non-PM rows',async()=>{
+ const range={from:'2026-12-01',to:'2026-12-31'};
+ const valid={kind:'PM',reporting_state:'KL',reported_on:range.to,source_label:STORE_MATCHED_PM_LABEL};
+ let reads=0;
+ const client={from(name){reads++;assert.equal(name,'retail_maintenance_store_matched_status');const q={select(){return q},in(k,s){assert.deepEqual(s,['KL']);return q},gte(k,v){assert.equal(v,range.from);return q},lte(k,v){assert.equal(v,range.to);return q},order(){return q},limit(){return Promise.resolve({data:[valid,{...valid,reporting_state:'TN'},{...valid,kind:'CM'},{...valid,reporting_state:'KN',source_label:'wrong'}]})}};return q}};
+ assert.deepEqual(await readStoreMatchedMaintenance(client,range,['KL']),[valid]);
+ assert.deepEqual(await readStoreMatchedMaintenance(client,range,[]),[]);
+ assert.equal(reads,1);
+ assert.deepEqual(await readStoreMatchedMaintenance({from(){throw Error('unavailable')}},range,['KL']),[]);
 });

@@ -36,3 +36,16 @@ export function reportedMaintenanceMisStates({profile,access,stores,selectedStat
   return keys.some(k=>assigned.has(k))&&keys.some(k=>present.has(k))&&(!selected||keys.includes(selected));
  });
 }
+
+export const STORE_MATCHED_PM_LABEL='Store-code matched PM · vendor unverified · not for billing';
+// Separate relation and response property: never replace vendor-confirmed annexures.
+export async function readStoreMatchedMaintenance(client,range,states){
+ if(!states?.length||!range?.from||!range?.to||range.from.slice(0,7)!==range.to.slice(0,7))return [];
+ try{
+  const {data,error}=await client.from('retail_maintenance_store_matched_status')
+   .select('reporting_state,kind,reported_on,received_on,reported_percentage,completed_tasks,pending_tasks,total_tasks,distinct_stores,source_label')
+   .in('reporting_state',states).gte('reported_on',range.from).lte('reported_on',range.to).order('reported_on',{ascending:false}).limit(400);
+  if(error)return [];
+  return latestReportedMaintenance(data,range,states).filter(r=>r.kind==='PM'&&r.source_label===STORE_MATCHED_PM_LABEL);
+ }catch{return [];}
+}

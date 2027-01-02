@@ -2,7 +2,7 @@ import {isRetailSouthHead} from '../shared/retailSouthHeadAccess.js';
 import {assertRetailMis,retailMisState} from '../shared/retailMisAccess.js';
 import {retailMisReport,misRpc} from './retailMisService.js';
 import {assertRetailAccess,retailAccess} from './relianceRetailManagementService.js';
-import {reportedMaintenanceStates,reportedMaintenanceMisStates,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
+import {reportedMaintenanceStates,reportedMaintenanceMisStates,latestReportedMaintenance,readStoreMatchedMaintenance} from '../shared/retailReportedMaintenance.js';
 import {indiaToday,validDate,reportingState} from '../shared/retailAttendance.js';
 import {operationMonth,maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
 
@@ -48,8 +48,9 @@ export async function retailOperationsReport(client,profile,kind,input={}) {
     if(error)throw error;return latestReportedMaintenance(data,{from:first,to:through},states);
    }catch{return [];}
   };
-  const [decorated,references]=await Promise.all([decorateMaintenanceConfirmations(client,report,month),reference()]);
-  return {...decorated,reported_maintenance:references,client_report_from:first,client_report_through:through};
+  const matched=(!input.store&&states.length&&through>=first&&through<=last&&through<=today)?readStoreMatchedMaintenance(client,{from:first,to:through},states):[];
+  const [decorated,references,store_matched_maintenance]=await Promise.all([decorateMaintenanceConfirmations(client,report,month),reference(),matched]);
+  return {...decorated,reported_maintenance:references,...(store_matched_maintenance.length?{store_matched_maintenance}:{}),client_report_from:first,client_report_through:through};
 }
 async function decorateMaintenanceConfirmations(client,report,month){
   if(month!=='2026-12')return report;
@@ -129,8 +130,9 @@ export async function mepcMaintenanceReport(client,profile,access,input={}){
    return latestReportedMaintenance(data,{from:first,to:through},refStates);
   }catch{return [];}
  };
- const [decorated,refs]=await Promise.all([decorateMaintenanceConfirmations(client,report,month),references()]);
- return {...decorated,available_states:access.states,reported_maintenance:refs,client_report_from:first,client_report_through:through};
+ const matched=(refStates.length&&through>=first&&through<=last&&through<=today)?readStoreMatchedMaintenance(client,{from:first,to:through},refStates):[];
+ const [decorated,refs,store_matched_maintenance]=await Promise.all([decorateMaintenanceConfirmations(client,report,month),references(),matched]);
+ return {...decorated,available_states:access.states,reported_maintenance:refs,...(store_matched_maintenance.length?{store_matched_maintenance}:{}),client_report_from:first,client_report_through:through};
 }
 export async function mepcMaintenanceComplete(client,profile,access,input){
  if(!['MIS_MEPC','CENTRAL_MIS'].includes(profile.role)||access.role!==profile.role||access.read_only===true)throw fail(403,'MEPC MIS editor required.');

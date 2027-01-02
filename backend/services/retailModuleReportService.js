@@ -12,7 +12,7 @@ import {uploadedAttendanceCutoff,authorizedAttendanceSummary} from '../shared/re
 import {CLIENT_DEEP_CLEANING_BUCKET,buildClientDeepCleaningStoragePath,verifyClientDeepCleaningStorageObject} from './clientDeepCleaningService.js';
 import {retailOperationsSource} from './retailOperationsService.js';
 import {maintenanceReport,thermographyReport} from '../shared/retailOperations.js';
-import {reportedMaintenanceStates,latestReportedMaintenance} from '../shared/retailReportedMaintenance.js';
+import {reportedMaintenanceStates,latestReportedMaintenance,readStoreMatchedMaintenance} from '../shared/retailReportedMaintenance.js';
 import {linkedFoCleaningSource,linkedFoCleaningSources,signLinkedFoCleaningEvidence,signVerifiedFoCleaningSource,boundedCleaningReads,reportRead} from './retailCleaningFoLinkService.js';
 const fail=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 export function moduleReportRange(input={}) {
@@ -265,10 +265,11 @@ export async function retailModuleDashboard(client,profile,input={}) {
  }
  })();
  // Keep reported activity percentages separate from store-level completion and South rollups.
- let reported_maintenance=[];
+ let reported_maintenance=[],store_matched_maintenance=[];
  const reportedRead=(async()=>{
   const states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed||(isRetailSouthHead(profile)&&Array.isArray(profile._retailRoleStates)&&profile._retailRoleStates.length>0),profile,stores:snapshot.stores});
   if(!states.length||range.from.slice(0,7)!==range.to.slice(0,7))return;
+  const matchedRead=readStoreMatchedMaintenance(client,range,states);
   try {
    const {data,error}=await client.from('retail_maintenance_reported_status')
     .select('reporting_state,kind,reported_on,received_on,reported_percentage,completed_tasks,pending_tasks,total_tasks,distinct_stores,source_label')
@@ -277,7 +278,8 @@ export async function retailModuleDashboard(client,profile,input={}) {
    if(error)throw error;
    reported_maintenance=latestReportedMaintenance(data,range,states);
   }catch{ /* Reference unavailable: canonical report remains usable. */ }
+  store_matched_maintenance=await matchedRead;
  })();
  await Promise.all([trainingRead,operationsRead,historicalRead,reportedRead]);
- return {...range,updated_at:new Date().toISOString(),stores:snapshot.stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state})),modules,historical_ifms,...(reported_maintenance.length?{reported_maintenance}:{})};
+ return {...range,updated_at:new Date().toISOString(),stores:snapshot.stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state})),modules,historical_ifms,...(reported_maintenance.length?{reported_maintenance}:{}),...(store_matched_maintenance.length?{store_matched_maintenance}:{})};
 }
