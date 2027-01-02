@@ -1,8 +1,8 @@
 begin;
 -- Account-specific reporting only. Existing role, hierarchy and grants remain intact.
 DO $$ BEGIN
- IF md5(pg_get_functiondef('public.retail_operations_access(uuid,text,boolean)'::regprocedure)) <> '436cc0f59a905edbafe05423d7be191b'
- OR md5(pg_get_functiondef('public.retail_unified_access(uuid,text,text)'::regprocedure)) <> 'c21ca2feb783690f496cf8d4774f7f90'
+ IF md5(replace(pg_get_functiondef('public.retail_operations_access(uuid,text,boolean)'::regprocedure),chr(13),'')) <> 'b702f4881a5176f270eaa3cb4878329c'
+ OR md5(replace(pg_get_functiondef('public.retail_unified_access(uuid,text,text)'::regprocedure),chr(13),'')) <> '7e4196759d27a4203f841799097834a5'
  THEN RAISE EXCEPTION 'Retail authorization changed since reviewed baseline; stop and re-review'; END IF;
 END $$;
 create function public.retail_coo_report_access(p_actor uuid,p_state text)

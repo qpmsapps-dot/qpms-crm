@@ -95,18 +95,47 @@ export function applyRetailTrainingStoreScope(query, scope) {
   return query.or(parts.join(',')).in('state_snapshot', scope.states).eq('status', 'submitted');
 }
 
+// Large, verified leadership/HK scopes must not become oversized PostgREST URLs.
+// Callers using the bounded session-ID query MUST apply this exact in-process
+// predicate before returning records, reading children, or signing evidence.
+// Keep canonical precedence, submitted-only status and exact state semantics.
+export function isWideRetailTrainingScope(scope) {
+  return Boolean(scope && scope.retailStoreIds.length + scope.legacyStoreIds.length > 100);
+}
+
+export function retailTrainingStorePredicate(scope) {
+  const canonical = new Set(scope.retailStoreIds);
+  const legacy = new Set(scope.legacyStoreIds);
+  const states = new Set(scope.states);
+  if ((!canonical.size && !legacy.size) || !states.size) throw denied();
+  return row => row.status === 'submitted' && states.has(row.state_snapshot)
+    && (row.retail_store_id != null ? canonical.has(row.retail_store_id) : legacy.has(row.store_id));
+}
+
+export function applyRetailTrainingStateScope(query, scope) {
+  // Site access is enforced separately by retailTrainingStorePredicate.
+  if (!(scope.retailStoreIds.length || scope.legacyStoreIds.length) || !scope.states.length) throw denied();
+  return query.in('state_snapshot', scope.states).eq('status', 'submitted');
+}
+
 export function retailTrainingFoCodes(profiles) {
   return [...new Set(profiles.filter(p => retail(p.business) && ['FO', 'FIELDOFFICER'].includes(key(p.role)))
     .map(p => String(p.employee_code || p.username || '').trim().toUpperCase()).filter(Boolean))];
 }
 
-export async function retailTrainingFoProfiles(client) {
+const southHeadCreator = p => retail(p.business) && ['FO','FIELDOFFICER','KAM','KEYACCOUNTMANAGER','OPERATIONSMANAGER','OPERATIONMANAGER','OPSMANAGER','OM','BRANCHHEAD','BH'].includes(key(p.role));
+export function retailTrainingSouthHeadCodes(profiles) {
+  return [...new Set(profiles.filter(southHeadCreator).map(p=>String(p.employee_code||p.username||'').trim().toUpperCase()).filter(Boolean))];
+}
+export const retailTrainingSouthHeadProfiles = client => retailTrainingCreatorProfiles(client,southHeadCreator);
+export const retailTrainingFoProfiles = client => retailTrainingCreatorProfiles(client,p=>retail(p.business)&&['FO','FIELDOFFICER'].includes(key(p.role)));
+async function retailTrainingCreatorProfiles(client,predicate) {
   const profiles = [];
   for (let start = 0; start < 100000; start += 1000) {
     const { data, error } = await client.from('profiles').select('id,employee_code,username,role,business')
       .order('id').range(start, start + 999);
     if (error) throw error;
-    profiles.push(...(data || []).filter(p => retail(p.business) && ['FO', 'FIELDOFFICER'].includes(key(p.role))));
+    profiles.push(...(data || []).filter(predicate));
     if ((data || []).length < 1000) return profiles;
   }
   throw Object.assign(new Error('Training reporting scope exceeds the safe reporting bound.'), { statusCode: 503, code: 'training_scope_too_large' });

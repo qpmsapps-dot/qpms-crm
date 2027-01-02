@@ -1,3 +1,4 @@
+import {isRetailSouthHead} from '../shared/retailSouthHeadAccess.js';
 import {assertRetailMis,retailMisState} from '../shared/retailMisAccess.js';
 import {retailMisReport,misRpc} from './retailMisService.js';
 import {assertRetailAccess,retailAccess} from './relianceRetailManagementService.js';
@@ -37,7 +38,7 @@ export async function retailOperationsReport(client,profile,kind,input={}) {
   // Never make the user wait for the unrelated full Retail dashboard.
   const first=operationMonth(month),last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
   const today=indiaToday(),through=input.client_report_through|| (last<today?last:today);
-  let states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed,profile,stores:source.stores});
+  let states=reportedMaintenanceStates({isAdmin:retailAccess({...profile,business:''}).allowed||(isRetailSouthHead(profile)&&Array.isArray(profile._retailRoleStates)&&profile._retailRoleStates.length>0),profile,stores:source.stores});
   if(input.state)states=states.filter(state=>state===reportingState(input.state));
   const reference=async()=>{
    if(input.store||!states.length||through<first||through>last||through>today)return [];

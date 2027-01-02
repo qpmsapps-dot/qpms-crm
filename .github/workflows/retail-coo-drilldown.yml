@@ -26,6 +26,7 @@ jobs:
       - run: npm ci
         working-directory: backend
       - run: node --test backend/tests/retailCooViewer.test.js backend/tests/retailLeadershipRoleScope.test.js
+      - run: node --test backend/tests/retailLeadershipTrainingScope.test.js backend/tests/retailHkTrainingReadScope.test.js
       - name: Native PostgreSQL 17 access parity
         run: |
           set -euo pipefail
@@ -37,7 +38,7 @@ jobs:
             sleep 2
           done
           docker exec "$name" pg_isready -U postgres
-          for file in supabase/tests/retail_coo_report_access_fixture.sql supabase/proposals/retail_coo_report_access_20270102.sql supabase/tests/retail_coo_report_access_test.sql; do
+          for file in supabase/tests/retail_coo_report_access_fixture.sql supabase/proposals/retail_coo_report_access_20270102.sql supabase/tests/retail_coo_report_access_test.sql supabase/tests/retail_operations_snapshot_scope_performance_fixture.sql supabase/proposals/retail_operations_snapshot_scope_performance_20270102.sql supabase/tests/retail_operations_snapshot_scope_performance_test.sql; do
             docker exec -i "$name" psql -v ON_ERROR_STOP=1 -U postgres < "$file"
           done
       - run: npx playwright install chromium --with-deps
