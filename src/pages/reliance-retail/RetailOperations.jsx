@@ -1,3 +1,4 @@
+import {isRetailSouthHead} from '../../../backend/shared/retailSouthHeadAccess.js';
 import {isCooRetailViewer} from '../../../backend/shared/retailCooViewer.js';
 import ClientMaintenanceImport from '../../components/reliance-retail/ClientMaintenanceImport.jsx';
 import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
@@ -45,7 +46,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  const reportKey=JSON.stringify([kind,month,state,store,maintenance?reportThrough:'']);
  const report=loadedReport?.key===reportKey&&isCompleteOperationsReport(loadedReport.data,kind)?loadedReport.data:null;
  const isMisVisibility=mepcMis&&['MIS_MEPC','CENTRAL_MIS'].includes(user?.rawRole||user?.role);
- const canReadReference=reportedMaintenanceScope({maintenance,mepcMis,admin:isPlatformAdmin(user)||cooView,role:user?.rawRole||user?.role,month,state,store});
+ const canReadReference=reportedMaintenanceScope({maintenance,mepcMis,admin:isPlatformAdmin(user)||cooView||isRetailSouthHead(user),role:user?.rawRole||user?.role,month,state,store});
  const references=canReadReference&&report?readReportedMaintenance({from:report.client_report_from,to:report.client_report_through,reported_maintenance:report.reported_maintenance},{from:month+'-01',to:reportThrough}).filter(r=>!state||r.reporting_state===reportingState(state)):[];
  useEffect(()=>{
   let live=true;

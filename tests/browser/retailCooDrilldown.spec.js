@@ -20,3 +20,25 @@ test('COO Retail dashboard opens six reports and returns without module sidebar'
   await expect(page.getByRole('heading',{name:'Reliance Retail Operations Dashboard'})).toBeVisible();
  }
 });
+
+// South Head keeps the normal Retail menu and sees the same scoped client annexure counts.
+test('South Head keeps module sidebar and can read client-reported CM counts',async({page})=>{
+ await seedCombined(page,{role:'South Head',business:'Reliance Retail',employeeCode:'synthetic-south'});
+ const {maintenanceReport}=await import('../../backend/shared/retailOperations.js');
+ const {fixture}=await import('./fixtures/retailExecutiveFixture.js');
+ const stores=fixture('2026-11-01','2026-11-09').stores;
+ await page.route('**/api/reliance-retail/operations/maintenance*',route=>{
+  const u=new URL(route.request().url()),month=u.searchParams.get('month'),through=u.searchParams.get('client_report_through');
+  const result=maintenanceReport({stores,calls:[],events:[],today:'2026-11-09'},month,{state:u.searchParams.get('state'),store:u.searchParams.get('store')});
+  result.client_report_from=month+'-01';result.client_report_through=through;
+  result.reported_maintenance=[{reporting_state:'TN',kind:'CM',reported_on:month+'-01',reported_percentage:99,completed_tasks:99,pending_tasks:1,total_tasks:100,source_label:'Synthetic client report'}];
+  return route.fulfill({json:{result}});
+ });
+ await page.goto('/reliance-retail/cmpm');
+ await expect(page.getByRole('heading',{name:'CM / PM Calls'})).toBeVisible();
+ await expect(page.locator('aside:has(nav)')).toBeVisible();
+ await expect(page.getByRole('link',{name:'Attendance',exact:true})).toBeVisible();
+ await expect(page.getByLabel('Client report through')).toBeVisible();
+ await page.getByLabel('Maintenance kind').selectOption('CM');
+ await expect(page.getByText('99%',{exact:true}).first()).toBeVisible();
+});
