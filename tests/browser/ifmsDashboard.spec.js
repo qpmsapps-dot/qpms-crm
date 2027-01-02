@@ -178,3 +178,28 @@ test('CM/PM dashboard shows weighted imported client task counts with partial co
  await expect(card.locator('strong')).toHaveText(['100%','50%']);
  await expect(card.getByLabel('Imported CM/PM coverage')).toHaveCount(0);
 });
+
+test('store-matched PM explicitly marked and switch restores verified totals',async({page})=>{
+ await seed(page);
+ const refs=[{reporting_state:'TN',kind:'PM',reported_on:'2026-12-31',reported_percentage:99.04,completed_tasks:2579,pending_tasks:25,total_tasks:2604,source_label:'Synthetic import'}];
+ const matched=[['TN',1774,19],['KN',4877,152],['KL',1700,24],['AP-1',1248,29],['AP-2',2739,77],['TG',1776,0]].map(([reporting_state,completed_tasks,pending_tasks])=>({reporting_state,kind:'PM',reported_on:'2026-12-31',completed_tasks,pending_tasks,total_tasks:completed_tasks+pending_tasks,reported_percentage:Math.round(completed_tasks*10000/(completed_tasks+pending_tasks))/100,source_label:'Store-code matched PM · vendor unverified · not for billing'}));
+ await page.route('**/api/reliance-retail/module-reports/dashboard*',route=>{
+  const url=new URL(route.request().url()),from=url.searchParams.get('from'),to=url.searchParams.get('to');
+  return route.fulfill({json:{report:{...fixture(from,to),reported_maintenance:refs.filter(r=>r.reported_on>=from&&r.reported_on<=to),store_matched_maintenance:matched.filter(r=>r.reported_on>=from&&r.reported_on<=to)}}});
+ });
+ await page.goto('/reliance-retail');
+ await page.getByLabel('Reporting month').fill('2026-12');
+ const card=page.locator('.er-kpi-cm');
+ await expect(card).toContainText('97.91%');
+ await expect(card).toContainText('14,114');
+ await expect(card).toContainText('Not for billing');
+ await expect(card).toContainText('PM: 6/6 regions');
+ await card.getByLabel('PM reporting basis').selectOption('verified');
+ await expect(card).toContainText('99.04%');
+ await expect(card).not.toContainText('97.91%');
+ await card.getByLabel('PM reporting basis').selectOption('matched');
+ await page.getByLabel('Global reporting state').selectOption('TN');
+ await expect(card).toContainText('98.94%');
+ await page.getByLabel('Reporting store').selectOption('s0-0');
+ await expect(card.getByLabel('PM reporting basis')).toHaveCount(0);
+});

@@ -1,4 +1,4 @@
-import {MAINTENANCE_REPORT_STATES} from '../../backend/shared/retailReportedMaintenance.js';
+import {MAINTENANCE_REPORT_STATES,STORE_MATCHED_PM_LABEL} from '../../backend/shared/retailReportedMaintenance.js';
 import {reportingState} from '../../backend/shared/retailAttendance.js';
 // Keep imported client tasks separate from the immutable operational audit.
 export function reportedMaintenanceScope({maintenance,mepcMis,admin,role,month,state,store}){
@@ -14,12 +14,12 @@ export function withReportedMaintenance(summary,references=[]){
  const rows=summary.rows.map(r=>{
   const ref=refs.get(r.state);if(!ref)return r;
   const hasCounts=ref.completed_tasks!=null&&ref.pending_tasks!=null&&ref.total_tasks!=null;
-  return {...r,scheduled:hasCounts?Number(ref.total_tasks):null,completed:hasCounts?Number(ref.completed_tasks):null,pending:hasCounts?Number(ref.pending_tasks):null,percentage:Number(ref.reported_percentage),externalReference:true,basis:hasCounts?'Client-reported tasks':'Management-reported percentage'};
+  return {...r,scheduled:hasCounts?Number(ref.total_tasks):null,completed:hasCounts?Number(ref.completed_tasks):null,pending:hasCounts?Number(ref.pending_tasks):null,percentage:Number(ref.reported_percentage),externalReference:true,basis:hasCounts?(ref.source_label===STORE_MATCHED_PM_LABEL?'Store match · vendor unverified':'Client-reported tasks'):'Management-reported percentage'};
  });
  const allCounts=rows.length>0&&rows.every(r=>r.externalReference&&r.scheduled!=null);
  if(allCounts){
   const scheduled=rows.reduce((n,r)=>n+r.scheduled,0),completed=rows.reduce((n,r)=>n+r.completed,0),pending=rows.reduce((n,r)=>n+r.pending,0);
-  return {...summary,rows,total:{...summary.total,scheduled,completed,pending,percentage:scheduled?Math.round(completed*10000/scheduled)/100:null,label:'Client task total',externalReference:true}};
+  return {...summary,rows,total:{...summary.total,scheduled,completed,pending,percentage:scheduled?Math.round(completed*10000/scheduled)/100:null,label:references.some(r=>r.source_label===STORE_MATCHED_PM_LABEL)?'Store-matched total (vendor unverified)':'Client task total',externalReference:true}};
  }
  return {...summary,rows,total:{...summary.total,label:'Recorded calls total'}};
 }
@@ -48,3 +48,12 @@ export const formatReportedMaintenance=value=>Number(value).toFixed(2).replace(/
    if(![completed,pending,total].every(Number.isSafeInteger))return null;
    return {kind,states,counted,completed,pending,total,percentage:Math.round(completed*10000/total)/100};
  }
+
+export function readStoreMatchedPM(report,range){
+ return readReportedMaintenance({...report,reported_maintenance:report?.store_matched_maintenance},range)
+  .filter(r=>r.kind==='PM'&&r.source_label===STORE_MATCHED_PM_LABEL&&[r.completed_tasks,r.pending_tasks,r.total_tasks].every(safeTaskCount)&&Number(r.total_tasks)>0&&Number(r.completed_tasks)+Number(r.pending_tasks)===Number(r.total_tasks));
+}
+// Selected store-match mode never combines PM vendor-confirmed and store-match task denominators.
+export function selectMaintenanceBasis(verified,matched,useMatched){
+ return useMatched&&matched.length?[...verified.filter(r=>r.kind!=='PM'),...matched]:verified;
+}

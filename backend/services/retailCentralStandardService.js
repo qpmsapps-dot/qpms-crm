@@ -35,7 +35,7 @@ export async function centralDashboard(client,profile,access,input={}){
   read(async()=>await mepcMaintenanceReport(client,profile,access,{month:range.from.slice(0,7),to:range.to})),
   read(async()=>{const r=await retailMisReport(client,profile,access,'thermography',range);if(r.complete!==true||!Array.isArray(r.rows)||r.rows.some(row=>!ids.has(row.retail_store_id)))throw fail(503,'Thermography scope mismatch.');return {status:'ready',rows:thermographyReport({stores,thermography:r.rows,events:[],today:indiaToday()},range.from.slice(0,7)).states};}),
  ]);
- return {...range,updated_at:new Date().toISOString(),stores:stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state})),modules:{attendance,cleaning,soft,technical,cm:maintenance.modules?.cm||unavailable(),pm:maintenance.modules?.pm||unavailable(),thermography},historical_ifms:null,reported_maintenance:Array.isArray(maintenance.reported_maintenance)?maintenance.reported_maintenance:[]};
+ return {...range,updated_at:new Date().toISOString(),stores:stores.map(({id,store_code,store_name,state})=>({id,store_code,store_name,state})),modules:{attendance,cleaning,soft,technical,cm:maintenance.modules?.cm||unavailable(),pm:maintenance.modules?.pm||unavailable(),thermography},historical_ifms:null,reported_maintenance:Array.isArray(maintenance.reported_maintenance)?maintenance.reported_maintenance:[],...(Array.isArray(maintenance.store_matched_maintenance)&&maintenance.store_matched_maintenance.length?{store_matched_maintenance:maintenance.store_matched_maintenance}:{})};
 }
 export async function centralManpowerHistory(client,profile,access,input={}){
  centralStandardProfile(profile,access);
