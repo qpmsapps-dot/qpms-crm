@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { seed } from './fixtures/retailExecutiveFixture.js';
+import { seed, fixture } from './fixtures/retailExecutiveFixture.js';
 
 const title = 'Reliance Retail Operations Dashboard';
 test('executive report is complete, bounded, filtered and keeps the shell intact', async ({ page }, info) => {
@@ -143,4 +143,38 @@ test('other business scope is rejected before dashboard API reads', async ({ pag
   const requests = await seed(page, { role: 'Technical MIS', business: 'Other' }); await page.goto('/reliance-retail');
   await expect(page.locator('.retail-executive')).toHaveCount(0);
   expect(requests.some(r => r.path.endsWith('/module-reports/dashboard'))).toBe(false);
+});
+
+test('CM/PM dashboard shows weighted imported client task counts with partial coverage and scope',async({page})=>{
+ await seed(page);
+ const refs=[
+  {reporting_state:'TN',kind:'CM',reported_on:'2026-12-31',reported_percentage:99.59,completed_tasks:1468,pending_tasks:6,total_tasks:1474,source_label:'Synthetic import'},
+  {reporting_state:'KL',kind:'CM',reported_on:'2026-12-16',reported_percentage:90.48,completed_tasks:1084,pending_tasks:114,total_tasks:1198,source_label:'Synthetic import'},
+  {reporting_state:'TN',kind:'PM',reported_on:'2026-12-30',reported_percentage:99.04,completed_tasks:2579,pending_tasks:25,total_tasks:2604,source_label:'Synthetic import'},
+  {reporting_state:'KL',kind:'PM',reported_on:'2026-12-31',reported_percentage:98.73,completed_tasks:1945,pending_tasks:25,total_tasks:1970,source_label:'Synthetic import'},
+ ];
+ await page.route('**/api/reliance-retail/module-reports/dashboard*',route=>{
+  const url=new URL(route.request().url()),from=url.searchParams.get('from'),to=url.searchParams.get('to');
+  return route.fulfill({json:{report:{...fixture(from,to),reported_maintenance:refs.filter(r=>r.reported_on>=from&&r.reported_on<=to)}}});
+ });
+ await page.goto('/reliance-retail');
+ await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+ await page.getByLabel('Reporting month').fill('2026-12');
+ const card=page.locator('.er-kpi-cm');
+ await expect(card.locator('strong')).toHaveText(['95.51%','98.91%']);
+ await expect(card).toContainText('2,552');
+ await expect(card).toContainText('4,524');
+ await expect(card).toContainText('CM: 2/6 regions');
+ await expect(card).toContainText('PM: 2/6 regions');
+ await expect(page.locator('.rc-total')).toContainText('95.51% †');
+ await expect(page.locator('.rc-total')).toContainText('98.91% †');
+ await page.getByLabel('Global reporting state').selectOption('TN');
+ await expect(card.locator('strong')).toHaveText(['99.59%','99.04%']);
+ await expect(card).toContainText('CM: 1/1 regions');
+ await page.getByLabel('Reporting store').selectOption('s0-0');
+ await expect(card.getByLabel('Imported CM/PM coverage')).toHaveCount(0);
+ await page.getByLabel('Reporting store').selectOption('');
+ await page.getByLabel('Global reporting state').selectOption('KN');
+ await expect(card.locator('strong')).toHaveText(['100%','50%']);
+ await expect(card.getByLabel('Imported CM/PM coverage')).toHaveCount(0);
 });
