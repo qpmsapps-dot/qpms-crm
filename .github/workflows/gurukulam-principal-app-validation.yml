@@ -1,0 +1,24 @@
+name: Gurukulam Principal application validation
+permissions:
+  contents: read
+on:
+  pull_request:
+    paths:
+      - 'Gurukulam_Principal_App/**'
+      - '.github/workflows/gurukulam-principal-app-validation.yml'
+  workflow_dispatch:
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.27.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get
+        working-directory: Gurukulam_Principal_App
+      - run: flutter analyze
+        working-directory: Gurukulam_Principal_App
+      - run: flutter test
+        working-directory: Gurukulam_Principal_App
