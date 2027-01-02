@@ -1,0 +1,51 @@
+name: Gurukulam Principal application validation
+permissions:
+  contents: read
+on:
+  pull_request:
+    paths:
+      - 'Gurukulam_Principal_App/**'
+      - '.github/**'
+      - 'backend/**'
+      - 'src/**'
+      - 'supabase/**'
+      - 'tests/**'
+      - 'package*.json'
+  workflow_dispatch:
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.27.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get
+        working-directory: Gurukulam_Principal_App
+      - run: flutter analyze
+        working-directory: Gurukulam_Principal_App
+      - run: flutter test
+        working-directory: Gurukulam_Principal_App
+
+  native-supply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate supply and checklist proposals against disposable PostgreSQL 17
+        run: |
+          set -euo pipefail
+          name="gurukulam-principal-ci-${GITHUB_RUN_ID}"
+          docker run --name "$name" --rm -d -e POSTGRES_PASSWORD=synthetic-only postgres:17
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for n in $(seq 1 40); do
+            if docker exec "$name" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec "$name" pg_isready -U postgres
+          for file in supabase/tests/ap_gurukulam_principal_supply_fixture.sql supabase/proposals/ap_gurukulam_principal_supply.sql supabase/tests/ap_gurukulam_principal_supply_test.sql supabase/tests/ap_gurukulam_principal_checklist_fixture.sql supabase/proposals/ap_gurukulam_principal_checklist.sql supabase/tests/ap_gurukulam_principal_checklist_test.sql; do
+            docker exec -i "$name" psql -v ON_ERROR_STOP=1 -U postgres < "$file"
+          done
