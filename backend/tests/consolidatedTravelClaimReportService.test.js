@@ -532,7 +532,7 @@ test('PDF text extraction preserves rupee symbol and does not render currency as
   assert.doesNotMatch(extracted.text, /¹\s*(40|110)\.00/);
 });
 
-test('PDF exposes calculated claim, Finance adjustment and final payable', async () => {
+test('PDF replaces Finance Adjustment display with Site Visits but preserves final payable', async () => {
   const client = mockClient({
     profiles,
     employee_hierarchy: hierarchyRows,
@@ -540,6 +540,11 @@ test('PDF exposes calculated claim, Finance adjustment and final payable', async
     fo_attendance: [attendance('a-bike-1', 'BIKE1', '2026-08-01', 10, 40)],
     fo_travel_expense_claims: [claim('c-bus', 'a-bike-1', 70, { travel_mode: 'bus' })],
     fo_monthly_travel_settlements: [settlement('s-bike', 'p-bike', 'BIKE1', 110, 90)],
+    fo_site_visits: [
+      { id: 'v-one', attendance_id: 'a-bike-1', employee_code: 'BIKE1', check_out_time: '2026-08-01T10:00:00Z' },
+      { id: 'v-two', attendance_id: 'a-bike-1', employee_code: 'BIKE1', check_out_time: '2026-08-01T11:00:00Z' },
+      { id: 'v-open', attendance_id: 'a-bike-1', employee_code: 'BIKE1', check_out_time: null },
+    ],
   });
   const result = await buildConsolidatedTravelClaimPdf(client, admin, {
     date_from: '2026-08-01',
@@ -552,9 +557,13 @@ test('PDF exposes calculated claim, Finance adjustment and final payable', async
   const extracted = await parser.getText();
   await parser.destroy();
   assert.match(extracted.text, /Calculated Claim/);
-  assert.match(extracted.text, /Finance Adjustment/);
+  assert.match(extracted.text, /Site Visits/);
+  assert.doesNotMatch(extracted.text, /Finance Adjustment/);
+  assert.equal(result.dataset.rows[0].site_visit_count, 2);
+  assert.equal(result.dataset.state_sections[0].totals.site_visit_count, 2);
+  assert.equal(result.dataset.totals.site_visit_count, 2);
+  assert.equal(result.dataset.rows[0].finance_adjustment, -20);
   assert.match(extracted.text, /Final Payable/);
-  assert.match(extracted.text, /20\.00/);
   assert.match(extracted.text, /90\.00/);
 });
 
@@ -744,4 +753,31 @@ test('migration backfills only null claim_type values using parking remarks fall
   assert.match(sql, /lower\(coalesce\(remarks, ''\)\) like '%parking%'/i);
   assert.match(sql, /then 'parking'/i);
   assert.match(sql, /else 'transport'/i);
+});
+
+
+test('site visit count respects the same authorized attendance and date filters, counts distinct completed visits', () => {
+  const paid = (id, attendance_id, employee_code, check_out_time = '2026-08-01T10:00:00Z') => ({id, attendance_id, employee_code, check_out_time});
+  const report = dataset({
+    actor: { ...branchHead, business: 'Standalone' },
+    profiles: profiles.map(profile => profile.state === 'KL' && profile.business === 'HDFC' ? { ...profile, business: 'Standalone' } : profile),
+    filters: { date_from: '2026-08-01', date_to: '2026-08-01', state: 'KL', business: 'Standalone', status: 'ENDED', roles: ['FO'] },
+    siteVisits: [
+      paid('v1','a-bike-1','BIKE1'),
+      paid('v1','a-bike-1','BIKE1'),
+      paid('v2','a-bike-1','BIKE1'),
+      paid('v3','a-bike-1','BIKE1',null),
+      paid('v4','a-bike-2','BIKE1'),
+      paid('v5','a-bike-1','TRAIN1'),
+      paid('v6','a-tn-1','TN1'),
+      paid('v7','a-jio-1','JIO1'),
+      paid('v8','a-train-1','TRAIN1'),
+      paid('v9','unknown','BIKE1'),
+    ],
+  });
+  assert.equal(report.rows.find(row => row.employee_code === 'BIKE1').site_visit_count, 2);
+  assert.equal(report.rows.find(row => row.employee_code === 'TRAIN1').site_visit_count, 1);
+  assert.equal(report.rows.find(row => row.employee_code === 'MIX1').site_visit_count, 0);
+  assert.equal(report.totals.site_visit_count, 3);
+  assert.equal(report.state_sections[0].totals.site_visit_count, 3);
 });
