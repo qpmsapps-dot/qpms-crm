@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../../backend/shared/retailCooViewer.js';
 import {useEffect,useState} from 'react';
 import {authenticatedApiRequest} from '../services/api.js';
 import {useAuth} from '../context/auth-context.js';
@@ -8,7 +9,7 @@ import {isPlatformAdmin} from './authRoles.js';
 export function useRetailExcelRows(module,enabled=true,month='2026-10'){
  const {user}=useAuth();
  const central=(user?.rawRole||user?.role)==='CENTRAL_MIS'&&['manpower_vacancy','shortage'].includes(module);
- const canRead=(isPlatformAdmin(user)||central)&&enabled&&month==='2026-10';
+ const canRead=(isPlatformAdmin(user)||isCooRetailViewer(user)||central)&&enabled&&month==='2026-10';
  const [value,setValue]=useState({rows:[],loading:false,error:'',key:''});
  useEffect(()=>{
   if(!canRead)return;

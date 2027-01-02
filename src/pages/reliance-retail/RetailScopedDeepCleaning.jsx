@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../../../backend/shared/retailCooViewer.js';
 import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import { useLocation } from 'react-router-dom';
 import { readRetailNavigation } from '../../utils/retailNavigation.js';
@@ -207,6 +208,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
     setQuery('');
   }
   const schedulingAccess = useCallback(async () => {
+    if(isCooRetailViewer(user)){setMonthlyAllowed(false);return;}
     if(hkMis){
       setMonthlyAllowed(!isReadOnlyUser(user)&&(centralMis?hkMisAccess.active===true&&hkMisAccess.modules?.includes('cleaning'):hkMisAccess.hk_monthly_cleaning_import===true));
       return;
@@ -267,7 +269,7 @@ export default function RetailScopedDeepCleaning({hkMisAccess=null}={}) {
       <DeepCleaningOverview view={view} available={Boolean(report&&totals&&!busy)} from={from} to={to} today={today}/>
       <section className="dc-monthly-area" ref={monthlySection} aria-label="Monthly schedule import">
         <div className="thv2-upload-strip"><CalendarDays aria-hidden="true"/><div><h2>Upload Monthly Schedule</h2><p>Excel (.xlsx) / STATE, STORE_CODE, SCHEDULE_DATE / up to 500 rows / FO assignment optional</p></div>
-          {(!hkMis||monthlyAllowed)&&<details className="dc-schedule-menu" onToggle={e=>{if(e.currentTarget.open)void schedulingAccess();}}><summary><CalendarDays size={15}/>Schedule Deep Cleaning<ChevronDown size={14}/></summary><div>{(!hkMis||centralMis)&&<button disabled={isReadOnlyUser(user)} onClick={e=>{e.currentTarget.closest('details').open=false;setScheduling(true);}}>Schedule a visit</button>}{monthlyAllowed&&<button onClick={e=>{e.currentTarget.closest('details').open=false;setMonthly(true);requestAnimationFrame(()=>monthlySection.current?.scrollIntoView({block:'nearest'}));}}>Monthly Excel schedule import</button>}</div></details>}
+          {!isCooRetailViewer(user)&&(!hkMis||monthlyAllowed)&&<details className="dc-schedule-menu" onToggle={e=>{if(e.currentTarget.open)void schedulingAccess();}}><summary><CalendarDays size={15}/>Schedule Deep Cleaning<ChevronDown size={14}/></summary><div>{(!hkMis||centralMis)&&<button disabled={isReadOnlyUser(user)} onClick={e=>{e.currentTarget.closest('details').open=false;setScheduling(true);}}>Schedule a visit</button>}{monthlyAllowed&&<button onClick={e=>{e.currentTarget.closest('details').open=false;setMonthly(true);requestAnimationFrame(()=>monthlySection.current?.scrollIntoView({block:'nearest'}));}}>Monthly Excel schedule import</button>}</div></details>}
         </div>
         {monthlyAllowed?(monthly?<div className="dc-monthly"><div className="dc-import-heading"><h2>Monthly Excel Schedule Import</h2><button onClick={()=>setMonthly(false)}>Close import</button></div><RetailCleaningMonthlyPlan showManagement={false} onImported={()=>setRefresh(value=>value+1)}/></div>:<button className="thv2-primary" onClick={()=>setMonthly(true)}>Monthly Excel schedule import</button>):<p className="dc-permission-note">Monthly import is available only with your existing verified schedule-write permission. Read-only access is unchanged.</p>}
       </section>

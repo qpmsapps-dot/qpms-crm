@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../../../backend/shared/retailCooViewer.js';
 import ClientMaintenanceImport from '../../components/reliance-retail/ClientMaintenanceImport.jsx';
 import RetailLoadingOverlay from '../../components/reliance-retail/RetailLoadingOverlay.jsx';
 import ThermographyReports from '../../components/reliance-retail/ThermographyReports.jsx';
@@ -26,6 +27,7 @@ export default function RetailOperations({kind='maintenance',mepcMis=false}) {
 }
 function RetailOperationsTracker({kind,mepcMis=false}) {
  const {user}=useAuth();
+ const cooView=isCooRetailViewer(user);
  const entry=useRef(null);
  const [importOpen,setImportOpen]=useState(false);
  const defaultedMonth=useRef('');
@@ -43,7 +45,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  const reportKey=JSON.stringify([kind,month,state,store,maintenance?reportThrough:'']);
  const report=loadedReport?.key===reportKey&&isCompleteOperationsReport(loadedReport.data,kind)?loadedReport.data:null;
  const isMisVisibility=mepcMis&&['MIS_MEPC','CENTRAL_MIS'].includes(user?.rawRole||user?.role);
- const canReadReference=reportedMaintenanceScope({maintenance,mepcMis,admin:isPlatformAdmin(user),role:user?.rawRole||user?.role,month,state,store});
+ const canReadReference=reportedMaintenanceScope({maintenance,mepcMis,admin:isPlatformAdmin(user)||cooView,role:user?.rawRole||user?.role,month,state,store});
  const references=canReadReference&&report?readReportedMaintenance({from:report.client_report_from,to:report.client_report_through,reported_maintenance:report.reported_maintenance},{from:month+'-01',to:reportThrough}).filter(r=>!state||r.reporting_state===reportingState(state)):[];
  useEffect(()=>{
   let live=true;
@@ -126,7 +128,7 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
  return <section className={`retail-report ${maintenance ? "retail-maintenance-report" : "retail-thermography-report"}`}>
   <ReportHeader title={title} description={maintenance?'Record completed CM and PM calls and review monthly progress.':'Schedule inspections, record completion and track client approval within 10 calendar days.'}>
    {maintenance&&!mepcMis&&isPlatformAdmin(user)&&user?.employeeCode==='QPMSADMIN'&&<button type="button" onClick={()=>setImportOpen(v=>!v)}>Import client Excel</button>}
-   <button disabled={!report||busy||saving} onClick={openEntry}>{maintenance?'Record CM/PM Call':'Schedule Thermography'}</button>
+   {!cooView&&<button disabled={!report||busy||saving} onClick={openEntry}>{maintenance?'Record CM/PM Call':'Schedule Thermography'}</button>}
    <button onClick={()=>setRefresh(v=>v+1)} disabled={busy||saving}>Refresh</button><button disabled={!report||busy} onClick={()=>void exportReport()}>Export Excel</button>
   </ReportHeader>
   {importOpen&&<ClientMaintenanceImport key={month} month={month} onClose={()=>setImportOpen(false)} onSaved={receipt=>{setReferenceCutoff('');setNotice(receipt.duplicate?'This exact workbook was already imported; no duplicate counts added.':'Client counts saved. Refreshing report.');setRefresh(v=>v+1);}}/>}
@@ -160,12 +162,12 @@ function RetailOperationsTracker({kind,mepcMis=false}) {
    {canReadReference&&!selectedReference&&<ReportNotice>No client report imported for this scope and date. Recorded calls are unchanged.</ReportNotice>}
    {selectedReference&&<ReportNotice>{selectedReferences.map(r=>`${r.reporting_state==='TN'?'TN + PY':r.reporting_state==='KN'?'KA':r.reporting_state}: ${formatReportedMaintenance(r.reported_percentage)} as of ${r.reported_on}`).join(' · ')}. Client task counts replace the display only for imported states; Store details and recorded audit are unchanged.</ReportNotice>}
    {confirmationSummary?.team_confirmation_available===false&&<ReportNotice error>December CM bulk confirmations are temporarily unavailable. Recorded calls and completion dates are unchanged.</ReportNotice>}
-   <form ref={entry} onSubmit={prepare} className="retail-report-filters" aria-label={`${title} entry`}>
+   {!cooView&&<form ref={entry} onSubmit={prepare} className="retail-report-filters" aria-label={`${title} entry`}>
     <label>Store Code<select required aria-label={`${title} entry Store Code`} value={form.store_id} onChange={e=>{setConfirmation(null);setForm({...emptyForm(),store_id:e.target.value});}}><option value="">Select authorized store</option>{report.stores.filter(s=>s.can_save&&s.status==='Active').map(s=><option key={s.id} value={s.id}>{s.store_code} · {s.store_name}</option>)}</select></label>
     {!maintenance&&<label>Scheduled Date<input required aria-label="Thermography Scheduled Date" type="date" value={form.scheduled_date} onChange={e=>setForm(f=>({...f,scheduled_date:e.target.value,request_id:crypto.randomUUID()}))}/></label>}
     <button disabled={saving||busy||!(maintenance?canComplete:canSchedule)}>{maintenance?`Record ${callKind} Call`:'Save scheduled inspection'}</button>
     {selected&&<p>{selected.store_code} · {selected.store_name} · {REPORTING_STATES.find(s=>s.code===reportingState(selected.state))?.label} · {selected.store_format||'Format unavailable'} · {selected.city||'City unavailable'}</p>}
-   </form>
+   </form>}
    <section className="retail-report-panel retail-report-table" aria-label={`${title} store details`}><table><thead><tr>{(maintenance?['Store Code','Store Name','State','Status','Call logs','Completed on','History']:['Store Code','Store Name','Scheduled','Status','Completed','Approval due','Approved','Overdue history','Actions']).map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.id}>
     <td>{r.store_code||r.store?.store_code}</td><td>{r.store_name||r.store?.store_name}</td>
     {maintenance?<><td>{REPORTING_STATES.find(s=>s.code===r.reporting_state)?.label||r.reporting_state}</td>

@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../shared/retailCooViewer.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import XLSX from 'xlsx';
@@ -24,6 +25,10 @@ export function attendanceAccess(profile, write = false) {
   }
   assertRetailAccess(profile, 'dashboard');
   if (profile.is_active === false || (profile.status && storeKey(profile.status) !== 'ACTIVE')) throw attendanceError(403, 'Active profile required.');
+  if(isCooRetailViewer(profile)) {
+    if(write)throw attendanceError(403,'COO Retail reports are read-only.');
+    return {admin:false,state:null};
+  }
   // Reuse the existing global Retail administrator role mapping, not browser claims.
   const admin = retailAccess({ ...profile, business: '' }).allowed;
   if (write && !admin) throw attendanceError(403, 'Only authorized administrators may upload or correct attendance.');

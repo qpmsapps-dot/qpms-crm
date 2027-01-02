@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../../backend/shared/retailCooViewer.js';
 import { useAuth } from '../context/auth-context.js';
 import {isHkStandardView} from '../utils/retailHkMisStandardRoutes.js';
 import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
@@ -155,7 +156,7 @@ const productionRoutes = [
           { path: 'settings/retail-mis-access', element: <RetailMisAssignments /> },
           { path: 'reliance-retail/store-master', element: <CentralMisAlias module="stores"><RetailStoreMaster /></CentralMisAlias> },
           { path: 'reliance-retail/deep-cleaning', element: <CentralMisAlias module="cleaning"><RetailScopedDeepCleaning /></CentralMisAlias> },
-          { path: 'reliance-retail/fault-tracker', element: <Navigate to="/fault-tracker" replace /> },
+          { path: 'reliance-retail/fault-tracker', element: <RetailFaultDrilldown /> },
           { path: 'reliance-retail/training', element: <CentralMisAlias module="training-hk"><RetailTraining /></CentralMisAlias> },
           { path: 'reliance-retail/operations', element: <CentralMisAlias module="operations"><RetailSharedOperationsRoute /></CentralMisAlias> },
           { path: 'reliance-retail/attendance', element: <CentralMisAlias module="attendance-hk"><RetailAttendance /></CentralMisAlias> },
@@ -204,4 +205,9 @@ function CentralMisAlias({module,children}){
  const {user}=useAuth();
  const location=useLocation();
  return (user?.rawRole||user?.role)==='CENTRAL_MIS'?<Navigate to={'/reliance-retail/mis/'+module} replace state={location.state}/>:children;
+}
+
+function RetailFaultDrilldown(){
+ const {user}=useAuth();
+ return isCooRetailViewer(user)?<FaultTracker retailScope/>:<Navigate to="/fault-tracker" replace/>;
 }

@@ -197,14 +197,14 @@ export default function Navbar({ onMenuClick, theme = 'light', onThemeToggle, co
   return (
     <header className={`sticky top-0 z-20 border-b border-slate-200/80 dark:border-slate-800 ${compact ? "bg-white dark:bg-slate-950" : "bg-white/92 backdrop-blur-xl dark:bg-slate-950/86"}`}>
       <div className={`flex items-center gap-3 px-4 sm:px-6 lg:px-8 ${compact ? "min-h-12 py-1.5" : "h-18 py-3"}`}>
-        <button
+        {onMenuClick && <button
           type="button"
           onClick={onMenuClick}
           className="focus-ring rounded-xl border border-slate-200 p-2 text-slate-600 shadow-sm dark:border-slate-800 dark:text-slate-300 lg:hidden"
           aria-label="Open sidebar"
         >
           <Menu className="h-5 w-5" />
-        </button>
+        </button>}
 
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />

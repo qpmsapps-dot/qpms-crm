@@ -1,3 +1,4 @@
+import {isCooRetailViewer} from '../shared/retailCooViewer.js';
 import {fieldTrainingScope, assertFieldTrainingCategory, assertFieldTrainingVisit, filterFieldTrainingSessions} from './retailMisFieldTrainingScope.js';
 import { isRelianceRetailStore, isRelianceRetailValue, retailStateKey } from './clientDeepCleaningService.js';
 import { foOperationalAllowedEmployeeCodes } from './foOperationalAccessService.js';
@@ -226,7 +227,7 @@ function trainingCreator(envelope) {
 }
 function assertTrainingState(profile,session,retailScope,editable=false) {
   // Same global Admin reporting exception as the original single detail.
-  const globalAdminReportRead=!editable&&['ADMIN','QPMSADMIN'].includes(canonicalTrainingRole(profile.role))&&['submitted','completed'].includes(session.status);
+  const globalAdminReportRead=!editable&&(['ADMIN','QPMSADMIN'].includes(canonicalTrainingRole(profile.role))||isCooRetailViewer(profile))&&['submitted','completed'].includes(session.status);
   if(!retailScope&&!globalAdminReportRead&&!stateMatches(profile,session.state_snapshot))
     throw trainingError(403,'cross_state_forbidden','Training session is outside your state scope.');
 }
