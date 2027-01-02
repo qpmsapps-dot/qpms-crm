@@ -84,7 +84,7 @@ export async function resolveMobileAccessMe(client, authUser, now = Date.now()) 
 }
 
 export function mobileAccessMeHandler({
-  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash, klRetailManagerCohortHashes, klBranchHeadCohortHashes, klStandaloneFoCohortHashes,
+  getClient, ticketCapability, resolveAccess = resolveMobileAccessMe, gurukulamLoginIdentityHash, ordinaryFoCohortHashes, ordinaryFoV2CohortHashes, ordinaryFoV2PilotIdentityHash, klRetailManagerCohortHashes, klBranchHeadCohortHashes, klStandaloneFoCohortHashes, standaloneAllStateFoCohortHashes,
 }) {
   return async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -94,7 +94,7 @@ export function mobileAccessMeHandler({
       const loginOnly = gurukulamLoginAccess(req.authUser, req.profile, gurukulamLoginIdentityHash);
       if (loginOnly) return res.json({ ok: true, access: loginOnly });
       const client = getClient();
-      let access;
+      let access, newStandaloneOperationalAdmission=false;
       if(retailMisRole(req.profile?.role)){
         try { access=await resolveRetailMisFieldAccess(client,req.authUser,req.profile); }
         catch(error){
@@ -120,12 +120,30 @@ export function mobileAccessMeHandler({
       const standalone = ordinary == null && ordinaryV2 == null && klManager == null ? await resolveStandaloneFoMobileAccess(
         client, req.authUser, req.profile, klStandaloneFoCohortHashes,
       ) : null;
-      access = ordinary ?? ordinaryV2 ?? klManager ?? standalone ?? await resolveAccess(client, req.authUser, req.profile);
+      access = ordinary ?? ordinaryV2 ?? klManager ?? standalone;
+      if (!access) {
+        // Existing valid ticket-only and controlled pilot admission remains authoritative.
+        // A normal admission denial may enter the independently enrolled all-state
+        // Standalone operational lane; auth/service failure never opens new access.
+        try { access = await resolveAccess(client, req.authUser, req.profile); }
+        catch (error) {
+          if (error.status !== 403) throw error;
+          access = await resolveStandaloneFoMobileAccess(
+            client, req.authUser, req.profile, standaloneAllStateFoCohortHashes,
+            Date.now(), { allStates: true },
+          );
+          if (!access) throw error;
+          newStandaloneOperationalAdmission = true;
+        }
+      }
       }
       // A ticket database failure closes just the optional Tickets tab. It must
       // not block admission to the existing non-ticket mobile features.
       let capability;
-      if (ticketCapability) {
+      if (newStandaloneOperationalAdmission) {
+        // This lane is field operations only, not the distinct ticket pilot.
+        capability = { can_view: false, can_update: false };
+      } else if (ticketCapability) {
         try { capability = await ticketCapability(client, req.profile, access); }
         catch { capability = { can_view: false, can_update: false }; }
       }

@@ -1,0 +1,31 @@
+name: Standalone FO all-state mobile access
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'backend/**'
+      - 'supabase/**'
+      - 'package*.json'
+permissions:
+  contents: read
+jobs:
+  scoped-mobile-access:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Mounted mobile admission regression and new Standalone scope
+        run: |
+          node --check backend/server.js
+          node --test backend/tests/standaloneAllStateFoMobileAccess.test.js backend/tests/klStandaloneFoMobileAccess.test.js backend/tests/mobileAccessMe.test.js backend/tests/ordinaryFoFleetAccess.test.js backend/tests/klRetailManagerMobileAccess.test.js backend/tests/standaloneMobileAccess.test.js backend/tests/retailMisMobileAccessService.test.js
+      - name: Isolated SQL privilege and scope fixtures
+        run: |
+          node supabase/proposals/20261229_kl_standalone_fo_mobile_scope_test.mjs
+          node supabase/proposals/20270102_standalone_fo_mobile_scope_v2_test.mjs

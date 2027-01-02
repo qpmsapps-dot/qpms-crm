@@ -6464,6 +6464,7 @@ app.get('/api/mobile-access/me', requireSupabaseJwt,
     klRetailManagerCohortHashes: process.env.RETAIL_KL_MANAGER_MOBILE_IDENTITY_HASHES,
     klBranchHeadCohortHashes: process.env.RETAIL_KL_BRANCH_HEAD_MOBILE_IDENTITY_HASHES,
     klStandaloneFoCohortHashes: process.env.KL_STANDALONE_FO_MOBILE_IDENTITY_HASHES,
+    standaloneAllStateFoCohortHashes: process.env.STANDALONE_FO_MOBILE_IDENTITY_HASHES,
     ticketCapability: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
       process.env.STANDALONE_MOBILE_TICKETS_ENABLED === 'true' ? standaloneMobileTicketCapability : undefined,
     resolveAccess: process.env.STANDALONE_TICKET_OPERATIONS_ENABLED === 'true' &&
