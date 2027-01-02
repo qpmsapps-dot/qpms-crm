@@ -24,3 +24,27 @@ export function withReportedMaintenance(summary,references=[]){
  return {...summary,rows,total:{...summary.total,label:'Recorded calls total'}};
 }
 export const formatReportedMaintenance=value=>Number(value).toFixed(2).replace(/\.00$/,'')+'%';
+
+ // Dashboard-only aggregation: never combine recorded store counts with client task counts.
+ // A state/call kind contributes at most its newest authoritative counted reference.
+ const safeTaskCount = value => ((typeof value==='number')||(typeof value==='string'&&/^[0-9]+$/.test(value)))&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
+ export function clientMaintenanceTaskTotals(references,kind) {
+   const latest=new Map();
+   for(const r of Array.isArray(references)?references:[]){
+     if(r?.kind!==kind||!MAINTENANCE_REPORT_STATES.includes(r.reporting_state)||typeof r.reported_on!=='string')continue;
+     const prior=latest.get(r.reporting_state);
+     if(!prior||r.reported_on>prior.reported_on||(r.reported_on===prior.reported_on&&String(r.received_on||'')>String(prior.received_on||'')))latest.set(r.reporting_state,r);
+   }
+   const states={};
+   for(const [state,r] of latest){
+     if(![r.completed_tasks,r.pending_tasks,r.total_tasks].every(safeTaskCount))continue;
+     const completed=Number(r.completed_tasks),pending=Number(r.pending_tasks),total=Number(r.total_tasks);
+     if(total<=0||completed+pending!==total)continue;
+     states[state]={completed,pending,total,percentage:Math.round(completed*10000/total)/100,reportedOn:r.reported_on};
+   }
+   const counted=MAINTENANCE_REPORT_STATES.filter(s=>states[s]);
+   if(!counted.length)return null;
+   const completed=counted.reduce((sum,s)=>sum+states[s].completed,0),pending=counted.reduce((sum,s)=>sum+states[s].pending,0),total=counted.reduce((sum,s)=>sum+states[s].total,0);
+   if(![completed,pending,total].every(Number.isSafeInteger))return null;
+   return {kind,states,counted,completed,pending,total,percentage:Math.round(completed*10000/total)/100};
+ }
