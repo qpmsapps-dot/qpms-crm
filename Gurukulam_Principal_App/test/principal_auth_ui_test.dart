@@ -11,7 +11,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Mobile Number:'), findsOneWidget);
     expect(find.text('Password:'), findsOneWidget);
-    await tester.pageBack();
+    // The approved screen has no app bar; exercise the Android/system back route.
+    expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
     expect(find.text('Welcome, Principal'), findsOneWidget);
     expect(tester.takeException(), isNull);
